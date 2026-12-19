@@ -222,6 +222,7 @@ class ControllerActivity : Activity() {
         touchpad.hint = when {
             VisionSession.pocketLocked -> HINT_POCKET
             airMouse -> HINT_AIR_MOUSE
+            VisionSession.headPointerWaiting -> HINT_HEAD_WAITING
             prefs.controlMode == ControlMode.HEAD -> HINT_HEAD
             else -> HINT_TOUCHPAD
         }
@@ -452,6 +453,11 @@ class ControllerActivity : Activity() {
                 "Левый край картинки — панель: назад, домой, прокрутка\n" +
                 "С телефоном в руке: тап — нажатие, палец — прокрутка\n" +
                 "Три пальца удерживать — экран телефона"
+
+        const val HINT_HEAD_WAITING =
+            "Нет данных гироскопа очков: разрешите доступ к очкам по USB\n" +
+                "(главный экран приложения → «Управление очками по USB»)\n" +
+                "Пока курсор двигает палец, как на обычном тачпаде"
 
         const val HINT_POCKET =
             "Датчик приближения закрыт — касания отключены,\n" +

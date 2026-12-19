@@ -654,7 +654,17 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // A phone that is put away or dark is not being pointed with.
         airMouse.phoneLocked = pocketLocked || engine.blocked
         if (active && glassesDisplay != null && mode != ControlMode.TOUCHPAD) airMouse.start() else airMouse.stop()
+        // Without a working sensor behind them these modes would leave nothing to move the
+        // cursor with, so the touchpad stays a touchpad until there is one.
+        engine.pointedElsewhere = when (mode) {
+            ControlMode.TOUCHPAD -> false
+            ControlMode.AIR_MOUSE -> airMouse.isRunning
+            ControlMode.HEAD -> headTracked
+        }
     }
+
+    /** True when the head is meant to point but the glasses' sensor is not heard. */
+    val headPointerWaiting: Boolean get() = active && headPointing && !headTracked
 
     /** Everything that follows from the session running, or not, with the glasses attached. */
     private fun syncHelpers() {
@@ -753,6 +763,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (tracked != headTracked) {
             headTracked = tracked
             syncSpaceAndLayout()
+            updateAirMouse()
             notifyChanged()
         }
 

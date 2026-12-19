@@ -3,7 +3,6 @@ package com.unrealvision.input
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.unrealvision.ControlMode
 import com.unrealvision.Prefs
 import com.unrealvision.core.IRect
 import com.unrealvision.core.input.PointerBallistics
@@ -64,6 +63,12 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
             field = value
         }
 
+    /**
+     * Set by the host while something other than a finger moves the cursor (the air mouse, the
+     * head). A finger on the touchpad then scrolls; otherwise it is what moves the cursor.
+     */
+    var pointedElsewhere = false
+
     private val handler = Handler(Looper.getMainLooper())
     private val ballistics = PointerBallistics()
     private var activeTarget: PointerTarget? = null
@@ -97,7 +102,7 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     /** Configures a gesture detector for the current control mode. */
     fun configure(config: TouchpadGestureDetector.Config) {
         config.tapDrag = prefs.tapDrag
-        config.oneFingerScrolls = prefs.controlMode != ControlMode.TOUCHPAD
+        config.oneFingerScrolls = pointedElsewhere
     }
 
     /** Puts the cursor in the middle of its area, e.g. after the display changed. */
