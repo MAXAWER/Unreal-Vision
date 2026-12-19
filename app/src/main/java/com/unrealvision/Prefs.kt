@@ -27,9 +27,33 @@ enum class WindowMode(val needsPrivileges: Boolean) {
 
 enum class PointerStyle { TOUCH, MOUSE }
 
-enum class ControlMode { TOUCHPAD, AIR_MOUSE }
+enum class ControlMode {
+    /** The phone's screen is a touchpad. */
+    TOUCHPAD,
+
+    /** The phone is waved like a remote. */
+    AIR_MOUSE,
+
+    /** The head points, nothing has to be held: for a phone that stays in the pocket. */
+    HEAD,
+}
 
 enum class GyroSource { PHONE, GLASSES }
+
+/** How the picture drawn by this app is held against head movement. */
+enum class Stabilization {
+    /** The picture is glued to the glasses, as on any monitor. */
+    OFF,
+
+    /** The screen floats in front of the user: shake is taken out, turning away brings it along. */
+    FOLLOW,
+
+    /** The screen is pinned in space until it is re-centred. */
+    FIXED,
+}
+
+/** When the row of hands-free buttons is shown on the glasses. */
+enum class DockMode { AUTO, ALWAYS, OFF }
 
 /** All user settings, persisted in SharedPreferences. Read and written on the main thread. */
 class Prefs(context: Context) {
@@ -51,6 +75,24 @@ class Prefs(context: Context) {
     var screenScale: Int by intPref("screen_scale", 100)
     var screenOffsetX: Int by intPref("screen_offset_x", 0)
     var screenOffsetY: Int by intPref("screen_offset_y", 0)
+
+    // Screen in space (head tracking through the glasses' IMU)
+    var stabilization: Stabilization by enumPref("stabilization", Stabilization.OFF)
+    var stabFollowTime: Float by floatPref("stab_follow_time", 0.3f)
+    var stabDeadZone: Int by intPref("stab_dead_zone", 6)
+    var stabHorizonLock: Boolean by boolPref("stab_horizon_lock", true)
+    var stabAutoRecenter: Boolean by boolPref("stab_auto_recenter", true)
+
+    /** Milliseconds the head pose is predicted ahead; 0 picks a value from the refresh rate. */
+    var stabPredictionMs: Int by intPref("stab_prediction_ms", 0)
+
+    /** Diagonal field of view of the glasses, degrees. */
+    var glassesFov: Int by intPref("glasses_fov", 46)
+
+    // Flips the sense of one axis of the glasses' gyroscope, should a model report it the other way.
+    var stabInvertYaw: Boolean by boolPref("stab_invert_yaw", false)
+    var stabInvertPitch: Boolean by boolPref("stab_invert_pitch", false)
+    var stabInvertRoll: Boolean by boolPref("stab_invert_roll", false)
 
     // Floating windows
     var floatWidth: Int by intPref("float_width", 1000)
@@ -91,6 +133,14 @@ class Prefs(context: Context) {
     var gyroInvertY: Boolean by boolPref("gyro_invert_y", false)
     var gyroRollCompensation: Boolean by boolPref("gyro_roll_compensation", true)
 
+    // Hands-free control
+    var headPointerGain: Float by floatPref("head_pointer_gain", 1.6f)
+    var dwellClick: Boolean by boolPref("dwell_click", true)
+    var dwellMs: Int by intPref("dwell_ms", 900)
+    var dockMode: DockMode by enumPref("dock_mode", DockMode.AUTO)
+    var pocketLock: Boolean by boolPref("pocket_lock", true)
+    var externalMouse: Boolean by boolPref("external_mouse", true)
+
     // Behaviour
     var keyboardOnPhone: Boolean by boolPref("keyboard_on_phone", true)
     var closeAppsWithWindow: Boolean by boolPref("close_apps_with_window", true)
@@ -107,6 +157,22 @@ class Prefs(context: Context) {
         get() = store.getBoolean("density_overridden", false)
         set(value) {
             store.edit().putBoolean("density_overridden", value).apply()
+        }
+
+    /**
+     * Not a setting: the resting offset of the glasses' gyroscope (rad/s per axis) as last
+     * learned, so that tracking is steady from the first second of the next session.
+     */
+    var gyroBias: FloatArray?
+        get() {
+            val parts = store.getString("gyro_bias", null)?.split(',') ?: return null
+            if (parts.size != 3) return null
+            val values = parts.map { it.toFloatOrNull() ?: return null }
+            return floatArrayOf(values[0], values[1], values[2])
+        }
+        set(value) {
+            val text = value?.takeIf { it.size == 3 }?.joinToString(",")
+            store.edit().putString("gyro_bias", text).apply()
         }
 
     /** Packages launched recently, most recent first. */

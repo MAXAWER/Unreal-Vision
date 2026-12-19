@@ -7,9 +7,11 @@ import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Parcel
 import android.os.Process
 import android.system.Os
 import android.util.Log
@@ -18,24 +20,29 @@ import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
-import androidx.annotation.Keep
 import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
- * Runs in a process started by Shizuku with shell (or root) identity and performs everything a
+ * Runs in the helper process [ServerMain] starts with shell identity and performs everything a
  * normal app is not allowed to do: creating virtual displays other apps can run on, injecting
  * input into any display, switching the phone's panel off while the device stays awake, and
  * starting activities on a chosen display.
  *
  * The process is not a regular app process: there are no hidden-API restrictions, but also no
  * usable application context of its own. Framework managers are created from [ShellContext].
+ *
+ * Only the app that started the helper ([appUid]) may call it. The helper outlives the app: when
+ * the app's process dies, everything done on its behalf is undone and the helper waits for it to
+ * come back.
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi", "BlockedPrivateApi")
-class PrivilegedService : IPrivilegedService.Stub {
+class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
 
-    private val context: Context
+    private val context: Context = ShellContext(
+        ShellContext.systemContext() ?: throw IllegalStateException("No context available in the privileged process"),
+    )
     private val displays = HashMap<Int, VirtualDisplay>()
     private val mouseButtons = HashMap<Int, Int>()
     @Volatile private var panelOff = false
@@ -45,23 +52,31 @@ class PrivilegedService : IPrivilegedService.Stub {
 
     /** Held on to: a death link ends when the proxy it was made on is garbage collected. */
     private var clientToken: IBinder? = null
+    private var clientDeath: IBinder.DeathRecipient? = null
 
-    /** Used by old Shizuku versions. */
-    @Keep
-    constructor() : this(null)
-
-    /** Used by Shizuku 13+, which passes a context for our own package. */
-    @Keep
-    constructor(context: Context?) : super() {
-        val base = context ?: ShellContext.systemContext()
-            ?: throw IllegalStateException("No context available in the privileged process")
-        this.context = ShellContext(base)
-        Log.i(TAG, "started, uid=${Process.myUid()}, sdk=${Build.VERSION.SDK_INT}")
+    init {
+        Log.i(TAG, "started, uid=${Process.myUid()}, sdk=${Build.VERSION.SDK_INT}, serving uid $appUid")
     }
+
+    /** True while an app process is attached; the helper idles otherwise. */
+    val hasClient: Boolean get() = clientToken != null
 
     // ---------------------------------------------------------------- lifecycle
 
+    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        val caller = Binder.getCallingUid()
+        if (caller != appUid && caller != Process.myUid() && caller != 0) {
+            throw SecurityException("uid $caller may not use this service")
+        }
+        return super.onTransact(code, data, reply, flags)
+    }
+
     override fun destroy() {
+        shutdown()
+    }
+
+    /** Undoes everything and ends the process. */
+    fun shutdown() {
         cleanup()
         exitProcess(0)
     }
@@ -70,20 +85,35 @@ class PrivilegedService : IPrivilegedService.Stub {
 
     override fun getUid(): Int = Process.myUid()
 
+    @Synchronized
     override fun attachClient(token: IBinder?) {
         token ?: return
+        val previous = clientToken
+        val previousDeath = clientDeath
+        if (previous != null && previousDeath != null) {
+            try {
+                previous.unlinkToDeath(previousDeath, 0)
+            } catch (ignored: Throwable) {
+            }
+        }
+        val death = IBinder.DeathRecipient { onClientDied(token) }
         clientToken = token
+        clientDeath = death
         try {
-            token.linkToDeath({
-                Log.w(TAG, "client died, cleaning up")
-                cleanup()
-                exitProcess(0)
-            }, 0)
+            token.linkToDeath(death, 0)
         } catch (t: Throwable) {
             Log.w(TAG, "client already gone", t)
-            cleanup()
-            exitProcess(0)
+            onClientDied(token)
         }
+    }
+
+    @Synchronized
+    private fun onClientDied(token: IBinder) {
+        if (clientToken !== token) return
+        Log.w(TAG, "client died, cleaning up")
+        clientToken = null
+        clientDeath = null
+        cleanup()
     }
 
     private fun cleanup() {
@@ -523,7 +553,7 @@ class PrivilegedService : IPrivilegedService.Stub {
     }
 
     companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         private const val TAG = "UnrealVisionPriv"
 
         const val IME_POLICY_LOCAL = 0

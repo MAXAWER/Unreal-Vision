@@ -31,7 +31,7 @@ internal class ShellContext(base: Context) : ContextWrapper(base) {
     companion object {
         const val PACKAGE_NAME = "com.android.shell"
 
-        /** The system context of the current process, for when Shizuku did not hand one over. */
+        /** The system context of the current (non-app) process. */
         fun systemContext(): Context? = try {
             val activityThreadClass = Class.forName("android.app.ActivityThread")
             val thread = activityThreadClass.getMethod("currentActivityThread").invoke(null)

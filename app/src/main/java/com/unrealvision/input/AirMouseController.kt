@@ -41,6 +41,36 @@ class AirMouseController(
             if (!value) airMouse.reset()
         }
 
+    /**
+     * The head is the pointer (control without hands): only the glasses' own sensor counts, and a
+     * phone that may well be in a pocket is never used instead.
+     */
+    var headOnly = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (running && source != effectiveSource()) restart()
+        }
+
+    /** Movement is dropped while true: something else is placing the cursor right now. */
+    var muted = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) airMouse.reset()
+        }
+
+    /** The phone is put away (pocket) or dark: its own gyroscope must not move the cursor. */
+    var phoneLocked = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) airMouse.reset()
+        }
+
+    /** True while the cursor follows the glasses' sensor rather than the phone's. */
+    val usesGlasses: Boolean get() = running && source == GyroSource.GLASSES
+
     val hasPhoneGyroscope: Boolean get() = gyroscope != null
 
     val isRunning: Boolean get() = running
@@ -54,10 +84,12 @@ class AirMouseController(
         airMouse.invertX = prefs.gyroInvertX
         airMouse.invertY = prefs.gyroInvertY
         airMouse.rollCompensation = prefs.gyroRollCompensation
-        if (running && source != effectiveSource()) {
-            stop()
-            start()
-        }
+        if (running && source != effectiveSource()) restart()
+    }
+
+    private fun restart() {
+        stop()
+        start()
     }
 
     fun start() {
@@ -86,8 +118,12 @@ class AirMouseController(
     }
 
     /** The glasses' IMU is only an option while their control interface is open. */
-    private fun effectiveSource(): GyroSource =
-        if (prefs.gyroSource == GyroSource.GLASSES && usb.isConnected) GyroSource.GLASSES else GyroSource.PHONE
+    private fun effectiveSource(): GyroSource = when {
+        // Without a link the stream simply starts once the glasses are connected.
+        headOnly -> GyroSource.GLASSES
+        prefs.gyroSource == GyroSource.GLASSES && usb.isConnected -> GyroSource.GLASSES
+        else -> GyroSource.PHONE
+    }
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!running) return
@@ -97,7 +133,7 @@ class AirMouseController(
             Sensor.TYPE_GYROSCOPE -> {
                 val previous = lastGyroTimestamp
                 lastGyroTimestamp = event.timestamp
-                if (previous == 0L || paused) return
+                if (previous == 0L || paused || muted || phoneLocked) return
                 val dt = (event.timestamp - previous) / 1e9f
                 airMouse.updateFromPhoneGyro(event.values[0], event.values[1], event.values[2], dt)
                 engine.moveBy(airMouse.outDx, airMouse.outDy)
@@ -108,7 +144,7 @@ class AirMouseController(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onHeadMotion(yawRate: Float, pitchRate: Float, dtSeconds: Float) {
-        if (!running || paused || source != GyroSource.GLASSES) return
+        if (!running || paused || muted || source != GyroSource.GLASSES) return
         airMouse.updateFromRates(yawRate, pitchRate, dtSeconds)
         engine.moveBy(airMouse.outDx, airMouse.outDy)
     }

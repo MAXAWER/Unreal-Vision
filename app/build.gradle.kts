@@ -11,8 +11,12 @@ android {
         applicationId = "com.unrealvision"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+
+        // Phones with a DisplayPort output are all 64-bit ARM; this keeps the bundled TLS
+        // library (needed to pair with wireless debugging) from quadrupling the APK.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     signingConfigs {
@@ -64,8 +68,10 @@ kotlin {
 }
 
 dependencies {
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // ADB client used to start our own shell-uid helper through the phone's wireless debugging.
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    // Its pairing handshake needs TLS keying-material export, which only Conscrypt offers publicly.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     implementation("androidx.annotation:annotation:1.9.1")
 
     testImplementation("junit:junit:4.13.2")

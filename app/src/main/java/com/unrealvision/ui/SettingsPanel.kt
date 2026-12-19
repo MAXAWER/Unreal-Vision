@@ -12,9 +12,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.unrealvision.ControlMode
+import com.unrealvision.DockMode
 import com.unrealvision.GyroSource
 import com.unrealvision.PointerStyle
 import com.unrealvision.Prefs
+import com.unrealvision.Stabilization
 import com.unrealvision.WindowMode
 import com.unrealvision.core.layout.Anchor
 import com.unrealvision.core.layout.Eye
@@ -91,7 +93,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
             { prefs.windowMode },
             { VisionSession.setMode(it) },
         )
-        note("Прямой вывод — приложения идут сразу на экран очков: родные 120 Гц и защищённое видео. Остальные режимы используют виртуальные дисплеи и требуют Shizuku.")
+        note("Прямой вывод — приложения идут сразу на экран очков: родные 120 Гц и защищённое видео. Остальные режимы используют виртуальные дисплеи и требуют встроенный доступ (настраивается на главном экране приложения).")
         choice(
             "Частота обновления",
             listOf("60 Гц" to 60, "72 Гц" to 72, "90 Гц" to 90, "120 Гц" to 120),
@@ -129,10 +131,37 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         intStepper("Ширина", 480..3840, 40, { "$it px" }, { prefs.virtualWidth }, { prefs.virtualWidth = it })
         intStepper("Высота", 360..2160, 40, { "$it px" }, { prefs.virtualHeight }, { prefs.virtualHeight = it })
         intStepper("Плотность (DPI)", 100..640, 20, { "$it" }, { prefs.virtualDpi }, { prefs.virtualDpi = it })
-        intStepper("Размер экрана", 25..100, 5, { "$it%" }, { prefs.screenScale }, { prefs.screenScale = it })
+        intStepper("Размер экрана", 25..250, 5, { "$it%" }, { prefs.screenScale }, { prefs.screenScale = it })
         intStepper("Сдвиг по горизонтали", -100..100, 10, { "$it" }, { prefs.screenOffsetX }, { prefs.screenOffsetX = it })
         intStepper("Сдвиг по вертикали", -100..100, 10, { "$it" }, { prefs.screenOffsetY }, { prefs.screenOffsetY = it })
-        note("Размер и сдвиг действуют также на область плавающих окон и разделённого экрана. Всё вокруг остаётся чёрным — на очках это прозрачные участки.")
+        note("Размер и сдвиг действуют также на область плавающих окон и разделённого экрана. Всё вокруг остаётся чёрным — на очках это прозрачные участки. Размер больше 100% — экран шире поля зрения очков: он работает при включённой стабилизации, и его осматривают поворотом головы.")
+
+        section("Экран в пространстве (стабилизация)")
+        choice(
+            "Стабилизация по гироскопу очков",
+            listOf(
+                "Выкл" to Stabilization.OFF,
+                "Плавное следование" to Stabilization.FOLLOW,
+                "Закреплён в пространстве" to Stabilization.FIXED,
+            ),
+            { prefs.stabilization },
+            { prefs.stabilization = it },
+        )
+        note("Картинка остаётся на месте, когда двигается голова: пропадает тряска при ходьбе и в транспорте. «Плавное следование» — экран мягко возвращается в центр взгляда, стоит отвернуться. «Закреплён» — висит там, где его оставили, пока его не отцентрируют. Действует на лаунчер, виртуальный экран, плавающие окна и разделённый экран; приложения в прямом выводе и мини-окно остаются привязанными к очкам. Нужна связь с очками по USB. После подключения дайте очкам пару секунд полежать или постоять неподвижно — гироскоп откалибруется.")
+        floatStepper("Плавность следования", 0.1f, 1.5f, 0.05f, { "%.2f с".format(it) },
+            { prefs.stabFollowTime }, { prefs.stabFollowTime = it })
+        intStepper("Свободный поворот до следования", 1..20, 1, { "$it°" }, { prefs.stabDeadZone }, { prefs.stabDeadZone = it })
+        toggle("Держать экран по горизонту", { prefs.stabHorizonLock }, { prefs.stabHorizonLock = it })
+        toggle("Закреплённый экран сам возвращается, если отвернуться", { prefs.stabAutoRecenter }, { prefs.stabAutoRecenter = it })
+        intStepper("Упреждение движения головы", 0..80, 5, { if (it == 0) "Авто" else "$it мс" },
+            { prefs.stabPredictionMs }, { prefs.stabPredictionMs = it })
+        intStepper("Поле зрения очков по диагонали", 30..60, 1, { "$it°" }, { prefs.glassesFov }, { prefs.glassesFov = it })
+        action("Экран и курсор — по центру взгляда", "Центрировать") { VisionSession.recenterView() }
+        note("Упреждение убирает «резиновое» отставание картинки: если она при повороте головы сначала уезжает, а потом догоняет — увеличьте; если дрожит и перелетает — уменьшите. Поле зрения задаёт, на сколько градусов сдвигать картинку: если экран плывёт вслед за головой — уменьшите, если убегает навстречу — увеличьте.")
+        toggle("Инверсия оси: повороты влево-вправо", { prefs.stabInvertYaw }, { prefs.stabInvertYaw = it })
+        toggle("Инверсия оси: наклоны вверх-вниз", { prefs.stabInvertPitch }, { prefs.stabInvertPitch = it })
+        toggle("Инверсия оси: наклон к плечу", { prefs.stabInvertRoll }, { prefs.stabInvertRoll = it })
+        note("Инверсии нужны, только если по какой-то оси картинка не стоит на месте, а уезжает вдвое быстрее головы.")
 
         section("Плавающие окна")
         intStepper("Ширина нового окна", 320..1920, 40, { "$it px" }, { prefs.floatWidth }, { prefs.floatWidth = it })
@@ -163,10 +192,15 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         section("Управление")
         choice(
             "Способ",
-            listOf("Тачпад" to ControlMode.TOUCHPAD, "Аэромышь (гироскоп)" to ControlMode.AIR_MOUSE),
+            listOf(
+                "Тачпад" to ControlMode.TOUCHPAD,
+                "Аэромышь (телефон как пульт)" to ControlMode.AIR_MOUSE,
+                "Головой (без рук)" to ControlMode.HEAD,
+            ),
             { prefs.controlMode },
             { prefs.controlMode = it },
         )
+        note("«Головой» — курсор ведёт гироскоп очков, а телефон может лежать в кармане: нажатие — задержкой курсора, кнопкой громкости или тапом по телефону. Настройки — в разделе «Управление без рук».")
         choice(
             "Указатель",
             listOf("Касание" to PointerStyle.TOUCH, "Мышь" to PointerStyle.MOUSE),
@@ -186,8 +220,26 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         intStepper("Скрывать курсор", 0..30, 2, { if (it == 0) "Никогда" else "$it с" },
             { prefs.cursorAutoHideSeconds }, { prefs.cursorAutoHideSeconds = it })
         toggle("Виброотклик", { prefs.haptics }, { prefs.haptics = it })
-        toggle("Кнопки громкости: клик и «назад»", { prefs.volumeKeysAsButtons }, { prefs.volumeKeysAsButtons = it })
-        note("Кнопки громкости работают как кнопки мыши при включённой службе специальных возможностей — удобно с аэромышью и выключенным экраном.")
+        toggle("Кнопки громкости как кнопки управления", { prefs.volumeKeysAsButtons }, { prefs.volumeKeysAsButtons = it })
+        note("Громкость «+» — нажатие (удержание — перетаскивание). Громкость «−» — назад, удержание — домой. Обе вместе — экран и курсор по центру взгляда. Работают вслепую, с телефоном в кармане; нужна включённая служба специальных возможностей.")
+
+        section("Управление без рук")
+        floatStepper("Усиление поворота головы", 1f, 3f, 0.1f, { "×%.1f".format(it) },
+            { prefs.headPointerGain }, { prefs.headPointerGain = it })
+        note("На стабилизированном экране курсор стоит там, куда повёрнута голова; усиление позволяет достать до краёв небольшим поворотом. Без стабилизации голова толкает курсор, как аэромышь, — там действуют настройки раздела «Гироскоп».")
+        toggle("Нажатие задержкой курсора", { prefs.dwellClick }, { prefs.dwellClick = it })
+        intStepper("Время задержки", 400..2500, 100, { "%.1f с".format(it / 1000f) }, { prefs.dwellMs }, { prefs.dwellMs = it })
+        choice(
+            "Панель кнопок на очках",
+            listOf("Авто" to DockMode.AUTO, "Всегда" to DockMode.ALWAYS, "Выкл" to DockMode.OFF),
+            { prefs.dockMode },
+            { prefs.dockMode = it },
+        )
+        note("Панель спрятана у левого края картинки и раскрывается, когда курсор подведён к краю: назад, домой, переключение окон, прокрутка, перетаскивание, центрирование и пауза нажатий задержкой. «Авто» — в режиме «Головой» и при работе мышью.")
+        toggle("Не реагировать на касания в кармане", { prefs.pocketLock }, { prefs.pocketLock = it })
+        note("Пока датчик приближения телефона закрыт (карман, сумка, экраном вниз), тачпад и гироскоп телефона отключены.")
+        toggle("Мышь Bluetooth/USB управляет курсором очков", { prefs.externalMouse }, { prefs.externalMouse = it })
+        note("Нужны Android 14+ и включённая служба специальных возможностей. Левая кнопка — нажатие, правая — назад, средняя — домой, колесо — прокрутка. Клавиатура Bluetooth печатает в приложение на очках без настройки.")
 
         section("Гироскоп")
         choice(
@@ -196,6 +248,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
             { prefs.gyroSource },
             { prefs.gyroSource = it },
         )
+        note("Источник выбирается для способа «Аэромышь»; способ «Головой» всегда использует очки.")
         floatStepper("Чувствительность по горизонтали", 0.2f, 4f, 0.1f, { "×%.1f".format(it) },
             { prefs.gyroSensitivityX }, { prefs.gyroSensitivityX = it })
         floatStepper("Чувствительность по вертикали", 0.2f, 4f, 0.1f, { "×%.1f".format(it) },

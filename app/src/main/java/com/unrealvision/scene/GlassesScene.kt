@@ -2,6 +2,7 @@ package com.unrealvision.scene
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Matrix
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -9,6 +10,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import com.unrealvision.WindowMode
 import com.unrealvision.core.IRect
+import com.unrealvision.input.Dock
+import com.unrealvision.input.DockAction
 import com.unrealvision.input.EventDispatcher
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.LauncherView
@@ -17,7 +20,12 @@ import com.unrealvision.ui.Ui
 
 /**
  * Everything drawn on the glasses by this app: the app windows, the launcher and the cursor, on
- * a black (see-through) background. Its coordinate space is the display's pixel grid.
+ * a black (see-through) background.
+ *
+ * Normally the scene covers the display and shares its pixel grid. While it hangs in space it
+ * may be larger than the display and is drawn through a perspective matrix that follows the
+ * head; the cursor and all input then live in the scene's own pixels, which that matrix leaves
+ * untouched.
  */
 @SuppressLint("ViewConstructor")
 class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
@@ -26,6 +34,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private val divider = View(context)
     private val launcherHost = FrameLayout(context)
     private val message = TextView(context)
+    private val dockView = DockView(context)
     private val cursor = CursorView(context)
     private val views = HashMap<VdWindow, VdWindowView>()
 
@@ -34,6 +43,12 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private var builtDensity = 0f
     private val location = IntArray(2)
     private val hideMessage = Runnable { message.visibility = View.GONE }
+
+    /** Where this view's parent starts on the display; the cursor's coordinates count from there. */
+    private var originX = 0f
+    private var originY = 0f
+    private val warp = Matrix()
+    private var warped = false
 
     init {
         setBackgroundColor(Palette.BLACK)
@@ -51,14 +66,37 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         message.visibility = View.GONE
         addView(message, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
 
+        addView(dockView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
         cursor.visibility = View.INVISIBLE
         addView(cursor, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         rebuild()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applySceneSize()
+    }
+
+    /** Gives the scene the size the controller wants: the display's, or larger and centred on it. */
+    private fun applySceneSize() {
+        val params = layoutParams as? LayoutParams ?: return
+        val size = controller.sceneSize
+        val oversized = size != controller.displaySize
+        val width = if (oversized) size.width else LayoutParams.MATCH_PARENT
+        val height = if (oversized) size.height else LayoutParams.MATCH_PARENT
+        if (params.width == width && params.height == height && params.gravity == Gravity.CENTER) return
+        params.width = width
+        params.height = height
+        params.gravity = Gravity.CENTER
+        layoutParams = params
+    }
+
     /** Rebuilds what depends on the mode, the display size or the interface scale. */
     fun rebuild() {
-        val viewport = controller.viewport
+        applySceneSize()
+        // The launcher and messages stay in the part of the scene that is in view by default.
+        val viewport = controller.homeArea
         val density = controller.uiDensity
         if (density != builtDensity || launcher == null) {
             builtDensity = density
@@ -150,21 +188,59 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         postDelayed(hideMessage, MESSAGE_DURATION_MS)
     }
 
-    fun updateCursor(x: Float, y: Float, visible: Boolean, pressed: Boolean, size: Int) {
+    fun updateCursor(x: Float, y: Float, visible: Boolean, pressed: Boolean, size: Int, progress: Float) {
         if (!visible) {
             if (cursor.visibility == View.VISIBLE) cursor.visibility = View.INVISIBLE
             return
         }
         cursor.setSize(size)
         cursor.setPressed(pressed, redraw = true)
-        cursor.translationX = x - location[0]
-        cursor.translationY = y - location[1]
+        cursor.setProgress(progress)
+        cursor.translationX = x - originX - cursor.hotSpotInset
+        cursor.translationY = y - originY - cursor.hotSpotInset
         if (cursor.visibility != View.VISIBLE) cursor.visibility = View.VISIBLE
+    }
+
+    /** Shows [dock] (or nothing, with null), with the [active] actions drawn as switched on. */
+    fun showDock(dock: Dock?, active: Set<DockAction>) {
+        dockView.dock = dock
+        dockView.active = active
+        dockView.originX = -originX
+        dockView.originY = -originY
+        dockView.invalidate()
+    }
+
+    /**
+     * Draws the scene through [sceneToDisplay], a row-major 3×3 matrix from scene pixels to
+     * display pixels, or hides it while it is out of sight. Null goes back to drawing plainly.
+     * Only drawing is affected: input keeps using the scene's own pixels.
+     */
+    fun setWarp(sceneToDisplay: FloatArray?, inSight: Boolean) {
+        if (sceneToDisplay == null) {
+            if (!warped) return
+            warped = false
+            setAnimationMatrix(null)
+            alpha = 1f
+            return
+        }
+        warped = true
+        if (!inSight) {
+            if (alpha != 0f) alpha = 0f
+            return
+        }
+        warp.setValues(sceneToDisplay)
+        warp.postTranslate(-location[0].toFloat(), -location[1].toFloat())
+        setAnimationMatrix(warp)
+        if (alpha != 1f) alpha = 1f
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         getLocationOnScreen(location)
+        originX = (location[0] - left).toFloat()
+        originY = (location[1] - top).toFloat()
+        dockView.originX = -originX
+        dockView.originY = -originY
     }
 
     // ------------------------------------------------------------ EventDispatcher
@@ -181,7 +257,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
     override fun dispatch(event: MotionEvent) {
         if (!isAttachedToWindow) return
-        event.offsetLocation(-location[0].toFloat(), -location[1].toFloat())
+        event.offsetLocation(-originX, -originY)
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT,
             MotionEvent.ACTION_SCROLL, MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE,

@@ -8,10 +8,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import com.unrealvision.input.Dock
+import com.unrealvision.input.DockAction
 
 /**
- * Draws the cursor above other apps on the glasses, for when an app runs there directly and our
- * own scene is covered.
+ * Draws the cursor and the hands-free dock above other apps on the glasses, for when an app runs
+ * there directly and our own scene is covered.
  *
  * The window never takes input. As an accessibility overlay it is trusted by the system; as an
  * ordinary overlay it has to stay translucent enough, or Android would block touches under it.
@@ -26,6 +28,7 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
     private val windowContext: Context = baseContext.createDisplayContext(display).createWindowContext(type, null)
     private val windowManager = windowContext.getSystemService(WindowManager::class.java)
     private val root = FrameLayout(windowContext)
+    private val dockView = DockView(windowContext)
     private val cursor = CursorView(windowContext)
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
@@ -50,6 +53,7 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
         if (!trusted) params.alpha = UNTRUSTED_ALPHA
         params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         params.setFitInsetsTypes(0)
+        root.addView(dockView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         cursor.visibility = View.INVISIBLE
         root.addView(cursor, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
     }
@@ -67,7 +71,7 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
         }
     }
 
-    fun update(x: Float, y: Float, visible: Boolean, pressed: Boolean, size: Int) {
+    fun update(x: Float, y: Float, visible: Boolean, pressed: Boolean, size: Int, progress: Float) {
         if (!attached) return
         if (!visible) {
             if (cursor.visibility == View.VISIBLE) cursor.visibility = View.INVISIBLE
@@ -76,9 +80,21 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
         root.getLocationOnScreen(location)
         cursor.setSize(size)
         cursor.setPressed(pressed, redraw = true)
-        cursor.translationX = x - location[0]
-        cursor.translationY = y - location[1]
+        cursor.setProgress(progress)
+        cursor.translationX = x - location[0] - cursor.hotSpotInset
+        cursor.translationY = y - location[1] - cursor.hotSpotInset
         if (cursor.visibility != View.VISIBLE) cursor.visibility = View.VISIBLE
+    }
+
+    /** Shows [dock] (or nothing, with null), with the [active] actions drawn as switched on. */
+    fun showDock(dock: Dock?, active: Set<DockAction>) {
+        if (!attached) return
+        root.getLocationOnScreen(location)
+        dockView.dock = dock
+        dockView.active = active
+        dockView.originX = -location[0].toFloat()
+        dockView.originY = -location[1].toFloat()
+        dockView.invalidate()
     }
 
     fun setPreferredDisplayMode(modeId: Int) {

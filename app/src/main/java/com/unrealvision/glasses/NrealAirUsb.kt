@@ -15,6 +15,7 @@ import android.os.Looper
 import android.util.Log
 import com.unrealvision.core.glasses.ButtonEvent
 import com.unrealvision.core.glasses.GlassesDisplayMode
+import com.unrealvision.core.glasses.ImuSample
 import com.unrealvision.core.glasses.McuPacket
 import com.unrealvision.core.glasses.NrealProtocol
 import kotlin.math.abs
@@ -39,6 +40,11 @@ class NrealAirUsb(context: Context) {
     /** Receives head rotation, about 200 times a second, on the main thread. */
     fun interface HeadMotionListener {
         fun onHeadMotion(yawRate: Float, pitchRate: Float, dtSeconds: Float)
+    }
+
+    /** Receives every raw IMU sample, about 1000 a second, on the USB reader thread. */
+    fun interface ImuListener {
+        fun onImuSample(sample: ImuSample, dtSeconds: Float, arrivalNanos: Long)
     }
 
     private val appContext = context.applicationContext
@@ -76,6 +82,7 @@ class NrealAirUsb(context: Context) {
     private var imuOut: UsbEndpoint? = null
     private var imuReader: Thread? = null
     @Volatile private var headListener: HeadMotionListener? = null
+    @Volatile private var imuListener: ImuListener? = null
 
     private val responseLock = Object()
     private var awaitedMsgId = -1
@@ -151,7 +158,29 @@ class NrealAirUsb(context: Context) {
     /** Starts streaming head motion from the glasses' IMU to [listener]. */
     fun startHeadTracking(listener: HeadMotionListener) {
         headListener = listener
+        syncImu()
+    }
+
+    fun stopHeadTracking() {
+        headListener = null
+        syncImu()
+    }
+
+    /** Sets (or, with null, removes) the receiver of raw IMU samples. */
+    fun setImuListener(listener: ImuListener?) {
+        imuListener = listener
+        syncImu()
+    }
+
+    private val wantsImu: Boolean get() = headListener != null || imuListener != null
+
+    /** The IMU streams exactly while somebody listens to it. */
+    private fun syncImu() {
         worker.post {
+            if (!wantsImu) {
+                closeImu()
+                return@post
+            }
             if (!isConnected || imuReader != null) return@post
             try {
                 openImu()
@@ -160,11 +189,6 @@ class NrealAirUsb(context: Context) {
                 closeImu()
             }
         }
-    }
-
-    fun stopHeadTracking() {
-        headListener = null
-        worker.post { closeImu() }
     }
 
     // ---------------------------------------------------------------- MCU
@@ -188,7 +212,7 @@ class NrealAirUsb(context: Context) {
         brightness = mcuCommand(NrealProtocol.MCU_R_BRIGHTNESS)?.takeIf { it.isOk }?.payload?.firstOrNull()?.toInt()
         displayMode = readDisplayMode()
         Log.i(TAG, "glasses connected: $productName fw=$firmware mode=$displayMode")
-        if (headListener != null) {
+        if (wantsImu) {
             try {
                 openImu()
             } catch (t: Throwable) {
@@ -320,6 +344,7 @@ class NrealAirUsb(context: Context) {
             if (previous == 0L) continue
             val dt = (sample.timestampNs - previous) / 1e9f
             if (dt <= 0f || dt > 0.1f) continue
+            imuListener?.onImuSample(sample, dt, System.nanoTime())
 
             // Slowly learn the gyroscope's resting offset whenever the head is nearly still.
             val yaw = sample.yawRate
@@ -343,7 +368,7 @@ class NrealAirUsb(context: Context) {
                 sumYaw = 0f
                 sumPitch = 0f
                 sumDt = 0f
-                mainHandler.post { headListener?.onHeadMotion(yawRate, pitchRate, elapsed) }
+                if (headListener != null) mainHandler.post { headListener?.onHeadMotion(yawRate, pitchRate, elapsed) }
             }
         }
     }

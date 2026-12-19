@@ -3,7 +3,11 @@ package com.unrealvision.a11y
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.Build
+import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import com.unrealvision.core.IRect
 import com.unrealvision.input.PointerTarget
@@ -11,9 +15,9 @@ import com.unrealvision.session.VisionSession
 import kotlin.math.roundToInt
 
 /**
- * Fallback for phones without Shizuku: lets the cursor tap, drag and swipe in other apps through
- * the accessibility gesture API, draws the cursor above them, and can turn the volume keys into
- * mouse buttons.
+ * What only an accessibility service may do: draw the cursor above other apps, turn the volume
+ * keys into buttons, hand a Bluetooth or USB mouse to the cursor on the glasses and, while the
+ * privileged helper is not running, tap, drag and swipe in other apps through gestures.
  */
 class VisionAccessibilityService : AccessibilityService() {
 
@@ -40,12 +44,35 @@ class VisionAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean = VisionSession.onHardwareKey(event)
 
+    /**
+     * Asks the system for the events of mice, or gives them back (Android 14 and later). While
+     * asked for they arrive in [onMotionEvent] and no longer move the phone's own pointer.
+     */
+    fun setMouseCapture(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < 34) return
+        try {
+            val info = serviceInfo ?: return
+            val sources = if (enabled) InputDevice.SOURCE_MOUSE else 0
+            if (info.motionEventSources == sources) return
+            info.motionEventSources = sources
+            serviceInfo = info
+        } catch (t: Throwable) {
+            Log.w(TAG, "mouse capture unavailable: $t")
+        }
+    }
+
+    override fun onMotionEvent(event: MotionEvent) {
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) VisionSession.onExternalMouse(event)
+    }
+
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
 
     /** A pointer target that performs its gestures on [displayId] inside [bounds]. */
     fun gestureTarget(displayId: Int, bounds: () -> IRect): PointerTarget = GestureTarget(this, displayId, bounds)
 
     companion object {
+        private const val TAG = "UnrealVision"
+
         @Volatile
         var instance: VisionAccessibilityService? = null
             private set

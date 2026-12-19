@@ -4,18 +4,28 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.view.View
 
 /**
- * The pointer arrow. Its hot spot is the view's top-left corner, so placing the cursor is a
- * plain translation.
+ * The pointer arrow, with a ring around its tip that fills up while a dwell click is pending.
+ *
+ * The tip sits [hotSpotInset] pixels in from the view's top-left corner, leaving room for the
+ * ring: place the view at the cursor position minus that inset.
  */
 class CursorView(context: Context) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arrow = Path()
+    private val ringBox = RectF()
     private var sizePx = 0
     private var pressed = false
+    private var progress = 0f
+
+    /** Distance from the view's corner to the arrow's tip, on both axes. */
+    var hotSpotInset = 0
+        private set
 
     init {
         fill.style = Paint.Style.FILL
@@ -23,6 +33,8 @@ class CursorView(context: Context) : View(context) {
         outline.strokeJoin = Paint.Join.ROUND
         // Not pure black: black is invisible on the glasses.
         outline.color = 0xFF2A2F36.toInt()
+        ring.style = Paint.Style.STROKE
+        ring.strokeCap = Paint.Cap.ROUND
         setSize(48)
     }
 
@@ -42,6 +54,10 @@ class CursorView(context: Context) : View(context) {
         arrow.lineTo(0.64f * s, 0.57f * s)
         arrow.close()
         outline.strokeWidth = (s * 0.055f).coerceAtLeast(1.5f)
+        ring.strokeWidth = (s * 0.11f).coerceAtLeast(2f)
+        val radius = s * 0.5f
+        hotSpotInset = (radius + ring.strokeWidth).toInt() + 1
+        ringBox.set(-radius, -radius, radius, radius)
         requestLayout()
         invalidate()
     }
@@ -52,11 +68,26 @@ class CursorView(context: Context) : View(context) {
         if (redraw) invalidate()
     }
 
+    /** How full the dwell ring is, 0..1; 0 hides it. */
+    fun setProgress(fraction: Float) {
+        val next = fraction.coerceIn(0f, 1f)
+        if (next == progress) return
+        progress = next
+        invalidate()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(sizePx, sizePx)
+        setMeasuredDimension(sizePx + hotSpotInset, sizePx + hotSpotInset)
     }
 
     override fun onDraw(canvas: Canvas) {
+        canvas.translate(hotSpotInset.toFloat(), hotSpotInset.toFloat())
+        if (progress > 0f) {
+            ring.color = 0x5539414D
+            canvas.drawOval(ringBox, ring)
+            ring.color = 0xFF4C8DFF.toInt()
+            canvas.drawArc(ringBox, -90f, 360f * progress, false, ring)
+        }
         fill.color = if (pressed) 0xFF4C8DFF.toInt() else 0xFFFFFFFF.toInt()
         canvas.drawPath(arrow, fill)
         canvas.drawPath(arrow, outline)

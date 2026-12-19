@@ -51,7 +51,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        PrivilegedClient.refresh()
+        // Reconnects to the helper process, or restarts it after a reboot (rate limited).
+        PrivilegedClient.ensureStarted()
         // Attaching the glasses may have opened this activity, which grants access to them.
         if (VisionSession.usb.hasPermission()) VisionSession.usb.connect()
         rebuild()
@@ -93,14 +94,14 @@ class MainActivity : Activity() {
 
         addGlassesItem()
         addUsbItem()
-        addShizukuItem()
+        addAccessItem()
         addAccessibilityItem()
         addOverlayItem()
         addNotificationItem()
 
         column.addView(
             ui.label(
-                "Минимум для работы — подключённые очки и один из способов управления: Shizuku (все режимы, " +
+                "Минимум для работы — подключённые очки и один из способов управления: встроенный доступ (все режимы, " +
                     "выключение панели телефона) или служба специальных возможностей (прямой режим).",
                 12f, Palette.TEXT_DIM,
             ),
@@ -155,36 +156,50 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addShizukuItem() {
+    private fun addAccessItem() {
+        val title = "Встроенный доступ"
+        val open = { startActivity(Intent(this, AccessSetupActivity::class.java)) }
         when (PrivilegedClient.state) {
-            PrivilegedClient.State.READY -> item(
-                Level.OK, "Shizuku",
-                "Подключён: виртуальные экраны, окна, ввод в любые приложения, выключение панели телефона.",
+            PrivilegedClient.State.READY -> if (PrivilegedClient.isUsbDebuggingOn) {
+                item(
+                    Level.OK, title,
+                    "Работает: виртуальные экраны, окна, стабилизация, ввод в любые приложения, выключение панели телефона.",
+                    "Подробнее", open,
+                )
+            } else {
+                item(
+                    Level.OPTIONAL, title,
+                    "Работает, но «Отладка по USB» выключена: доступ пропадёт, как только телефон потеряет Wi‑Fi.",
+                    "Исправить", open,
+                )
+            }
+            PrivilegedClient.State.STARTING -> item(Level.OPTIONAL, title, "Запуск служебного процесса…")
+            PrivilegedClient.State.STOPPED -> item(
+                Level.OPTIONAL, title,
+                PrivilegedClient.lastError ?: "Настроен, но служебный процесс не запущен (так бывает после перезагрузки).",
+                "Запустить",
+            ) { PrivilegedClient.ensureStarted(userInitiated = true) }
+            PrivilegedClient.State.UNPAIRED -> item(
+                Level.OPTIONAL, title,
+                PrivilegedClient.lastError
+                    ?: ("Нужен для виртуальных экранов, окон, сплита, мини-окна, стабилизации и настоящего выключения " +
+                        "экрана телефона. Настраивается один раз, прямо здесь — без компьютера и других приложений."),
+                "Настроить", open,
             )
-            PrivilegedClient.State.CONNECTING -> item(Level.OPTIONAL, "Shizuku", "Подключение к сервису…")
-            PrivilegedClient.State.NO_PERMISSION -> item(
-                Level.OPTIONAL, "Shizuku", "Запущен. Разрешите приложению пользоваться им.", "Разрешить",
-            ) { PrivilegedClient.requestPermission() }
-            PrivilegedClient.State.NOT_RUNNING -> item(
-                Level.OPTIONAL, "Shizuku",
-                "Установлен, но не запущен. Откройте Shizuku и запустите его (через беспроводную отладку или с компьютера).",
-                "Открыть",
-            ) { openShizuku() }
-            PrivilegedClient.State.NOT_INSTALLED -> item(
-                Level.OPTIONAL, "Shizuku",
-                "Не установлен. Нужен для виртуальных экранов, плавающих окон, сплита, мини-окна и настоящего выключения экрана телефона.",
-                "Скачать",
-            ) { openUrl("https://shizuku.rikka.app/download/") }
         }
     }
 
     private fun addAccessibilityItem() {
         if (VisionAccessibilityService.instance != null) {
-            item(Level.OK, "Служба специальных возможностей", "Включена: жесты без Shizuku, курсор поверх приложений, кнопки громкости.")
+            item(
+                Level.OK, "Служба специальных возможностей",
+                "Включена: курсор поверх приложений, кнопки громкости, Bluetooth-мышь, жесты без встроенного доступа.",
+            )
         } else {
             item(
                 Level.OPTIONAL, "Служба специальных возможностей",
-                "Запасной способ управления без Shizuku, курсор поверх приложений и кнопки громкости как кнопки мыши. " +
+                "Курсор поверх приложений, кнопки громкости как кнопки мыши, Bluetooth-мышь для очков и запасной способ " +
+                    "управления без встроенного доступа. " +
                     "Если Android пишет «Настройка с ограниченным доступом»: откройте «О приложении» → ⋮ → " +
                     "«Разрешить настройки с ограниченным доступом» и включите службу ещё раз.",
                 "Включить",
@@ -229,11 +244,6 @@ class MainActivity : Activity() {
             card.addView(ui.button(actionText, size = 13f, onClick = action), ui.lp(left = 10))
         }
         column.addView(card, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
-    }
-
-    private fun openShizuku() {
-        val intent = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-        if (intent != null) startSafely(intent) else openUrl("https://shizuku.rikka.app/")
     }
 
     private fun openUrl(url: String) = startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

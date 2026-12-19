@@ -47,6 +47,25 @@ class TouchpadView(context: Context) : View(context) {
             invalidate()
         }
 
+    /**
+     * Touches are dropped while true: the phone is in a pocket, and whatever presses against the
+     * glass there is not a finger with an intention.
+     */
+    var locked: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) {
+                removeCallbacks(ticker)
+                detector.cancel()
+            } else {
+                // A touch that began under lock is not picked up halfway.
+                awaitDown = true
+            }
+            invalidate()
+        }
+    private var awaitDown = false
+
     private val ticker = object : Runnable {
         override fun run() {
             detector.onTime(SystemClock.uptimeMillis())
@@ -70,6 +89,11 @@ class TouchpadView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (locked) return true
+        if (awaitDown) {
+            if (event.actionMasked != MotionEvent.ACTION_DOWN) return true
+            awaitDown = false
+        }
         val action = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> TouchpadGestureDetector.Action.DOWN
             MotionEvent.ACTION_POINTER_DOWN -> TouchpadGestureDetector.Action.POINTER_DOWN

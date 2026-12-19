@@ -7,6 +7,7 @@ import com.unrealvision.WindowMode
 import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
+import com.unrealvision.core.clamp
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.privileged.PrivilegedService
@@ -70,16 +71,63 @@ class WindowController(private val prefs: Prefs) {
 
     /** Split ratio while the divider is being dragged; null otherwise. */
     private var liveSplitRatio: Int? = null
+
+    /** How far the scene reached beyond the display on each side when it was last laid out. */
+    private var laidOutMarginX = 0
+    private var laidOutMarginY = 0
     private var nextKey = 1
 
     val isSideBySide: Boolean get() = SceneLayout.isSideBySide(displaySize)
 
-    /** The part of the frame one eye's picture lives in. */
-    val viewport: IRect
+    /**
+     * Set by the session while the scene hangs in space: only then can a scene larger than the
+     * display be looked at, by turning the head.
+     */
+    var oversizeAllowed = false
+
+    /** True in the modes whose whole picture is drawn by the scene, on one undivided frame. */
+    val canHangInSpace: Boolean
+        get() = !isSideBySide && (mode == WindowMode.VIRTUAL || mode == WindowMode.FLOATING || mode == WindowMode.SPLIT)
+
+    /** Size of the scene in percent of the display: above 100 only while that can be seen. */
+    val sceneScale: Int
+        get() = if (oversizeAllowed && canHangInSpace) prefs.screenScale.clamp(100, MAX_SCENE_SCALE) else 100
+
+    /** Size of the scene the windows live in; the display shows all of it, or a part. */
+    val sceneSize: Size
+        get() {
+            val scale = sceneScale
+            if (scale == 100) return displaySize
+            return Size((displaySize.width * scale / 100).alignDown(2), (displaySize.height * scale / 100).alignDown(2))
+        }
+
+    /** The part of the display's frame one eye's picture lives in. */
+    val physicalViewport: IRect
         get() = if (mode == WindowMode.MONO && isSideBySide) {
             SceneLayout.eyeViewport(displaySize, prefs.monoEye)
         } else {
             SceneLayout.fullViewport(displaySize)
+        }
+
+    /**
+     * The area everything is laid out in, in scene pixels: the same as [physicalViewport] unless
+     * the scene is larger than the display.
+     */
+    val viewport: IRect
+        get() = if (sceneScale == 100) physicalViewport else SceneLayout.fullViewport(sceneSize)
+
+    /** The display-sized middle of the viewport: what is in view while the head faces the scene. */
+    val homeArea: IRect
+        get() {
+            val area = viewport
+            val physical = physicalViewport
+            if (area.width <= physical.width && area.height <= physical.height) return area
+            return IRect.ofSize(
+                area.left + (area.width - physical.width) / 2,
+                area.top + (area.height - physical.height) / 2,
+                physical.width,
+                physical.height,
+            )
         }
 
     /** The viewport after the user's "screen size" and "screen position" settings. */
@@ -131,6 +179,20 @@ class WindowController(private val prefs: Prefs) {
     fun relayout(commit: Boolean = true) {
         val area = workspace
         val chrome = titleBarHeight
+        val scene = sceneSize
+        val marginX = (scene.width - displaySize.width) / 2
+        val marginY = (scene.height - displaySize.height) / 2
+        if (marginX != laidOutMarginX || marginY != laidOutMarginY) {
+            // The scene grew or shrank around its middle: free windows stay where they were seen.
+            if (mode == WindowMode.FLOATING) {
+                for (window in windows) {
+                    window.bounds = window.bounds.offset(marginX - laidOutMarginX, marginY - laidOutMarginY)
+                    window.restoreBounds = window.restoreBounds?.offset(marginX - laidOutMarginX, marginY - laidOutMarginY)
+                }
+            }
+            laidOutMarginX = marginX
+            laidOutMarginY = marginY
+        }
         when (mode) {
             WindowMode.NATIVE -> {}
             WindowMode.VIRTUAL -> windows.firstOrNull()?.let { window ->
@@ -272,6 +334,19 @@ class WindowController(private val prefs: Prefs) {
         listener?.onWindowsChanged()
     }
 
+    /** Gives the focus to the window after the focused one, going round. */
+    fun focusNext() {
+        if (windows.size < 2) return
+        // Floating windows are kept in stacking order, and focusing moves a window to the top:
+        // taking the bottom one each time goes through all of them.
+        val next = if (mode == WindowMode.FLOATING) {
+            windows.first()
+        } else {
+            windows[(windows.indexOf(focused) + 1).mod(windows.size)]
+        }
+        focus(next)
+    }
+
     fun close(window: VdWindow) {
         if (window !in windows) return
         release(window)
@@ -401,6 +476,9 @@ class WindowController(private val prefs: Prefs) {
         /** Virtual displays created by this app carry this name prefix, so they can be told apart. */
         const val DISPLAY_NAME_PREFIX = "UnrealVision#"
         const val MAX_FLOATING = 6
+
+        /** Largest scene, in percent of the display, that may be hung in space. */
+        const val MAX_SCENE_SCALE = 250
         private const val TITLE_BAR_DP = 30f
         private const val SPLIT_GAP_DP = 8f
         private const val MONO_MARGIN_DP = 12f

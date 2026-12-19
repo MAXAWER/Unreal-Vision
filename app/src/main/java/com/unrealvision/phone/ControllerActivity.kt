@@ -49,6 +49,7 @@ class ControllerActivity : Activity() {
     private lateinit var bottomBar: LinearLayout
     private lateinit var keyRow: LinearLayout
     private lateinit var pauseButton: TextView
+    private lateinit var centerButton: TextView
     private lateinit var status: TextView
     private lateinit var touchpad: TouchpadView
     private val modeChips = LinkedHashMap<WindowMode, TextView>()
@@ -142,6 +143,9 @@ class ControllerActivity : Activity() {
         pauseButton.setOnTouchListener(PauseHold())
         root.addView(pauseButton, ui.lp(Ui.MATCH, Ui.WRAP, left = 10, right = 10, bottom = 6))
 
+        centerButton = ui.button("◎  Экран и курсор — по центру взгляда", size = 13f) { VisionSession.recenterView() }
+        root.addView(centerButton, ui.lp(Ui.MATCH, Ui.WRAP, left = 10, right = 10, bottom = 6))
+
         // Keys live here, not in a dialog: this window never takes the focus they are sent to.
         keyRow = ui.row()
         keyRow.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6))
@@ -205,18 +209,26 @@ class ControllerActivity : Activity() {
         val lines = ArrayList<String>()
         lines += VisionSession.statusLine()
         if (VisionSession.glassesDisplay != null && !VisionSession.canControlApps) {
-            lines += "Нет способа управлять приложениями: включите Shizuku или службу специальных возможностей."
+            lines += "Нет способа управлять приложениями: настройте встроенный доступ или включите службу специальных возможностей."
         } else if (prefs.windowMode != VisionSession.effectiveMode) {
-            lines += "Выбранный режим ждёт Shizuku — пока работает прямой вывод."
+            lines += "Выбранный режим ждёт встроенный доступ — пока работает прямой вывод."
         }
         status.text = lines.joinToString("\n")
         for ((mode, chip) in modeChips) ui.setChipSelected(chip, mode == prefs.windowMode)
 
         val airMouse = prefs.controlMode == ControlMode.AIR_MOUSE
         touchpad.applySettings()
-        touchpad.hint = if (airMouse) HINT_AIR_MOUSE else HINT_TOUCHPAD
+        touchpad.locked = VisionSession.pocketLocked
+        touchpad.hint = when {
+            VisionSession.pocketLocked -> HINT_POCKET
+            airMouse -> HINT_AIR_MOUSE
+            prefs.controlMode == ControlMode.HEAD -> HINT_HEAD
+            else -> HINT_TOUCHPAD
+        }
         applyDarkness(VisionSession.screenOff, VisionSession.softBlackout)
         pauseButton.visibility = if (airMouse && !VisionSession.screenOff) View.VISIBLE else View.GONE
+        centerButton.visibility =
+            if (VisionSession.canRecenterView && !VisionSession.screenOff) View.VISIBLE else View.GONE
         keyRow.visibility = if (VisionSession.canSendKeys && !VisionSession.screenOff) View.VISIBLE else View.GONE
     }
 
@@ -353,7 +365,7 @@ class ControllerActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("Ввод текста")
                 .setMessage(
-                    "Отправка текста и клавиш работает через Shizuku.\n\n" +
+                    "Отправка текста и клавиш работает через встроенный доступ (настраивается на главном экране).\n\n" +
                         "Без него просто выберите курсором поле ввода в приложении на очках — системная клавиатура появится здесь, на телефоне.",
                 )
                 .setPositiveButton("Понятно", null)
@@ -433,5 +445,16 @@ class ControllerActivity : Activity() {
                 "Ведите пальцем — прокрутка\n" +
                 "Тап двумя — назад · тап тремя — домой\n" +
                 "Три пальца удерживать — экран телефона"
+
+        const val HINT_HEAD =
+            "Курсор ведёт голова — телефон можно убрать в карман\n" +
+                "Задержите курсор на месте — нажатие (кольцо у курсора)\n" +
+                "Левый край картинки — панель: назад, домой, прокрутка\n" +
+                "С телефоном в руке: тап — нажатие, палец — прокрутка\n" +
+                "Три пальца удерживать — экран телефона"
+
+        const val HINT_POCKET =
+            "Датчик приближения закрыт — касания отключены,\n" +
+                "чтобы телефон в кармане ничего не нажал"
     }
 }
