@@ -64,6 +64,14 @@
             android:taskAffinity="com.unrealvision.glasses"
             android:theme="@style/Theme.UnrealVision.Glasses" />
 
+        <activity
+            android:name=".scene.FocusActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="com.unrealvision.focus"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".session.VisionService"
             android:exported="false"

@@ -31,6 +31,27 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
     private val updaters = ArrayList<() -> Unit>()
     private val handler = Handler(Looper.getMainLooper())
     private val prefsListener: () -> Unit = { refresh() }
+    private var pendingScroll: Float? = null
+
+    /** How far down the list is scrolled, from 0 to 1. Setting it applies after the next layout. */
+    var scrollFraction: Float
+        get() {
+            val range = column.height - height
+            return if (range > 0) scrollY.toFloat() / range else 0f
+        }
+        set(value) {
+            pendingScroll = value
+            requestLayout()
+        }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        val wanted = pendingScroll ?: return
+        val range = column.height - height
+        if (range <= 0) return
+        pendingScroll = null
+        scrollTo(0, (wanted * range).roundToInt())
+    }
 
     init {
         isFillViewport = true
@@ -307,7 +328,9 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
                         override fun run() {
                             repeated = true
                             step()
-                            handler.postDelayed(this, REPEAT_INTERVAL_MS)
+                            // A step can rebuild the whole launcher (interface scale) and take
+                            // this button away; then the touch was cancelled and nothing repeats.
+                            if (repeater === this && v.isAttachedToWindow) handler.postDelayed(this, REPEAT_INTERVAL_MS)
                         }
                     }
                     repeater = runnable

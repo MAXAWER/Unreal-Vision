@@ -47,6 +47,7 @@ class ControllerActivity : Activity() {
     private lateinit var topBar: LinearLayout
     private lateinit var modeRow: HorizontalScrollView
     private lateinit var bottomBar: LinearLayout
+    private lateinit var keyRow: LinearLayout
     private lateinit var pauseButton: TextView
     private lateinit var status: TextView
     private lateinit var touchpad: TouchpadView
@@ -55,12 +56,21 @@ class ControllerActivity : Activity() {
     private var darkApplied: Boolean? = null
     private var softApplied = false
 
+    /** Opening the controller starts the session; merely coming back to it does not. */
+    private var startRequested = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or UNFOCUSED_FLAGS)
         ui = Ui.forPhone(this)
         buildLayout()
         setContentView(root)
+        startRequested = true
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        startRequested = true
     }
 
     override fun onStart() {
@@ -71,7 +81,16 @@ class ControllerActivity : Activity() {
     override fun onResume() {
         super.onResume()
         VisionSession.setPhoneActivity(this)
+        val returning = VisionSession.active && !startRequested
+        if (!startRequested && !VisionSession.active) {
+            // The session was stopped (from the notification) while this screen was away.
+            finish()
+            return
+        }
+        startRequested = false
         VisionSession.start()
+        // Whatever was open on the phone meanwhile took the key focus from the glasses.
+        if (returning) VisionSession.refocusGlasses()
         refresh()
     }
 
@@ -123,6 +142,23 @@ class ControllerActivity : Activity() {
         pauseButton.setOnTouchListener(PauseHold())
         root.addView(pauseButton, ui.lp(Ui.MATCH, Ui.WRAP, left = 10, right = 10, bottom = 6))
 
+        // Keys live here, not in a dialog: this window never takes the focus they are sent to.
+        keyRow = ui.row()
+        keyRow.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6))
+        fun key(label: String, keyCode: Int) {
+            val button = ui.button(label, size = 14f) { VisionSession.sendKey(keyCode) }
+            button.setPadding(ui.dp(2), ui.dp(7), ui.dp(2), ui.dp(7))
+            keyRow.addView(button, ui.lp(0, Ui.WRAP, 1f, left = 4, right = 4))
+        }
+        key("⌫", KeyEvent.KEYCODE_DEL)
+        key("←", KeyEvent.KEYCODE_DPAD_LEFT)
+        key("↑", KeyEvent.KEYCODE_DPAD_UP)
+        key("↓", KeyEvent.KEYCODE_DPAD_DOWN)
+        key("→", KeyEvent.KEYCODE_DPAD_RIGHT)
+        key("Tab", KeyEvent.KEYCODE_TAB)
+        key("Enter", KeyEvent.KEYCODE_ENTER)
+        root.addView(keyRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+
         bottomBar = ui.row()
         bottomBar.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(8))
         addBarButton("◀\nНазад") { VisionSession.goBack() }
@@ -160,6 +196,11 @@ class ControllerActivity : Activity() {
     // ------------------------------------------------------------ state
 
     private fun refresh() {
+        if (!VisionSession.active && !startRequested) {
+            // Stopped from elsewhere: a touchpad without a session is of no use.
+            if (!isFinishing) finish()
+            return
+        }
         val prefs = VisionSession.prefs
         val lines = ArrayList<String>()
         lines += VisionSession.statusLine()
@@ -176,6 +217,7 @@ class ControllerActivity : Activity() {
         touchpad.hint = if (airMouse) HINT_AIR_MOUSE else HINT_TOUCHPAD
         applyDarkness(VisionSession.screenOff, VisionSession.softBlackout)
         pauseButton.visibility = if (airMouse && !VisionSession.screenOff) View.VISIBLE else View.GONE
+        keyRow.visibility = if (VisionSession.canSendKeys && !VisionSession.screenOff) View.VISIBLE else View.GONE
     }
 
     /**
@@ -205,9 +247,17 @@ class ControllerActivity : Activity() {
             controller?.hide(WindowInsets.Type.systemBars())
             controller?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         } else {
+            val wasFocusable = window.attributes.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
             window.addFlags(UNFOCUSED_FLAGS)
             controller?.show(WindowInsets.Type.systemBars())
+            if (wasFocusable) VisionSession.refocusGlasses()
         }
+    }
+
+    /** Shows a dialog. It takes the key focus while it is open; closing it hands the focus back. */
+    private fun show(dialog: AlertDialog) {
+        dialog.setOnDismissListener { VisionSession.refocusGlasses() }
+        dialog.show()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -232,7 +282,8 @@ class ControllerActivity : Activity() {
                 finish()
             }
             .setNegativeButton("Отмена", null)
-            .show()
+            .create()
+            .let { show(it) }
     }
 
     private fun askScreenOff() {
@@ -252,7 +303,8 @@ class ControllerActivity : Activity() {
                 VisionSession.setScreenOff(true)
             }
             .setNegativeButton("Отмена", null)
-            .show()
+            .create()
+            .let { show(it) }
     }
 
     private fun showAppPicker() {
@@ -293,7 +345,7 @@ class ControllerActivity : Activity() {
             VisionSession.launchApp(adapter.getItem(position))
             dialog.dismiss()
         }
-        dialog.show()
+        show(dialog)
     }
 
     private fun showTextDialog() {
@@ -305,7 +357,8 @@ class ControllerActivity : Activity() {
                         "Без него просто выберите курсором поле ввода в приложении на очках — системная клавиатура появится здесь, на телефоне.",
                 )
                 .setPositiveButton("Понятно", null)
-                .show()
+                .create()
+                .let { show(it) }
             return
         }
         val content = ui.column()
@@ -315,23 +368,9 @@ class ControllerActivity : Activity() {
         input.minLines = 2
         content.addView(input, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
-        val keys = ui.row()
-        fun key(label: String, keyCode: Int) {
-            keys.addView(ui.button(label, size = 14f) { VisionSession.sendKey(keyCode) }, ui.lp(0, Ui.WRAP, 1f, right = 6))
-        }
-        key("⌫", KeyEvent.KEYCODE_DEL)
-        key("←", KeyEvent.KEYCODE_DPAD_LEFT)
-        key("→", KeyEvent.KEYCODE_DPAD_RIGHT)
-        key("Tab", KeyEvent.KEYCODE_TAB)
-        key("Enter", KeyEvent.KEYCODE_ENTER)
-        content.addView(keys, ui.lp(Ui.MATCH, Ui.WRAP, top = 10))
-
         fun send(pressEnter: Boolean) {
             val text = input.text.toString()
-            if (text.isEmpty()) {
-                if (pressEnter) VisionSession.sendKey(KeyEvent.KEYCODE_ENTER)
-                return
-            }
+            if (text.isEmpty()) return
             val clipboard = getSystemService(ClipboardManager::class.java)
             clipboard.setPrimaryClip(ClipData.newPlainText("Unreal Vision", text))
             VisionSession.pasteClipboard(pressEnter)
@@ -344,7 +383,7 @@ class ControllerActivity : Activity() {
             .setNegativeButton("Закрыть", null)
             .create()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
+        show(dialog)
         input.requestFocus()
     }
 

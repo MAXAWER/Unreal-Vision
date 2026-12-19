@@ -39,7 +39,12 @@ class PrivilegedService : IPrivilegedService.Stub {
     private val displays = HashMap<Int, VirtualDisplay>()
     private val mouseButtons = HashMap<Int, Int>()
     @Volatile private var panelOff = false
+    private var poweredDownByDisplayManager = false
     private var loggedInjectFailure = false
+    private var loggedFocusFailure = false
+
+    /** Held on to: a death link ends when the proxy it was made on is garbage collected. */
+    private var clientToken: IBinder? = null
 
     /** Used by old Shizuku versions. */
     @Keep
@@ -67,6 +72,7 @@ class PrivilegedService : IPrivilegedService.Stub {
 
     override fun attachClient(token: IBinder?) {
         token ?: return
+        clientToken = token
         try {
             token.linkToDeath({
                 Log.w(TAG, "client died, cleaning up")
@@ -261,6 +267,26 @@ class PrivilegedService : IPrivilegedService.Stub {
         inject(event, displayId)
     }
 
+    /**
+     * Android gives key focus to a single display at a time (unless a display was created with a
+     * focus of its own). Keys sent to any other display wait for a focused window that never
+     * comes, so the target display is focused first.
+     */
+    override fun focusDisplay(displayId: Int): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        return try {
+            val taskManager = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+            taskManager.javaClass.getMethod("focusTopTask", INT).invoke(taskManager, displayId)
+            true
+        } catch (t: Throwable) {
+            if (!loggedFocusFailure) {
+                loggedFocusFailure = true
+                Log.w(TAG, "focusTopTask is not available: $t")
+            }
+            false
+        }
+    }
+
     private fun inject(event: InputEvent, displayId: Int) {
         try {
             if (displayId >= 0) setDisplayId.invoke(event, displayId)
@@ -288,6 +314,25 @@ class PrivilegedService : IPrivilegedService.Stub {
      * mirroring tools do, would blank the glasses too.
      */
     override fun setPhonePanelPower(on: Boolean): Boolean {
+        if (on && poweredDownByDisplayManager && requestDisplayPower(true)) {
+            poweredDownByDisplayManager = false
+            panelOff = false
+            return true
+        }
+        if (setPanelPowerMode(on)) {
+            panelOff = !on
+            return true
+        }
+        // Where the display tokens cannot be had any more, Android 15 has a request of its own.
+        if (!on && requestDisplayPower(false)) {
+            poweredDownByDisplayManager = true
+            panelOff = true
+            return true
+        }
+        return false
+    }
+
+    private fun setPanelPowerMode(on: Boolean): Boolean {
         val mode = if (on) POWER_MODE_NORMAL else POWER_MODE_OFF
         return try {
             val tokens = internalPanelTokens()
@@ -297,10 +342,33 @@ class PrivilegedService : IPrivilegedService.Stub {
             }
             val setPowerMode = surfaceControl.getMethod("setDisplayPowerMode", IBinder::class.java, INT)
             for (token in tokens) setPowerMode.invoke(null, token, mode)
-            panelOff = !on
             true
         } catch (t: Throwable) {
-            Log.e(TAG, "setPhonePanelPower($on) failed", t)
+            Log.e(TAG, "setDisplayPowerMode($on) failed", t)
+            false
+        }
+    }
+
+    /** Android 15+: powers one display down or up while the device stays awake. */
+    private fun requestDisplayPower(on: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 35) return false
+        return try {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, "display") as IBinder
+            val manager = Class.forName("android.hardware.display.IDisplayManager\$Stub")
+                .getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+            val method = manager.javaClass.methods.firstOrNull {
+                it.name == "requestDisplayPower" && it.parameterTypes.size == 2
+            } ?: return false
+            // The second argument was a boolean at first and became a display state later.
+            val wanted: Any = when {
+                method.parameterTypes[1] == Boolean::class.javaPrimitiveType -> on
+                on -> DISPLAY_STATE_ON
+                else -> DISPLAY_STATE_OFF
+            }
+            method.invoke(manager, DEFAULT_DISPLAY, wanted) != false
+        } catch (t: Throwable) {
+            Log.w(TAG, "requestDisplayPower($on) failed: $t")
             false
         }
     }
@@ -469,6 +537,9 @@ class PrivilegedService : IPrivilegedService.Stub {
         private const val POWER_MODE_OFF = 0
         private const val POWER_MODE_NORMAL = 2
         private const val DISPLAY_TYPE_INTERNAL = 1
+        private const val DEFAULT_DISPLAY = 0
+        private const val DISPLAY_STATE_OFF = 1
+        private const val DISPLAY_STATE_ON = 2
         private const val MAX_EXEC_OUTPUT = 64 * 1024
         private const val EXEC_TIMEOUT_SECONDS = 10L
 

@@ -35,6 +35,11 @@ interface IPrivilegedService {
     /** Injected in call order; the events are delivered to [displayId]. */
     oneway void injectMotion(in MotionEvent event, int displayId) = 20;
     oneway void injectKey(in KeyEvent event, int displayId) = 21;
+    /**
+     * Moves key focus to the top task of [displayId]. Returns false when this Android version
+     * offers no way to do that from here.
+     */
+    boolean focusDisplay(int displayId) = 22;
 
     /** Switches the phone's own panel off or on without putting the device to sleep. */
     boolean setPhonePanelPower(boolean on) = 30;

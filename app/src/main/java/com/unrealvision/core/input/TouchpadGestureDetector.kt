@@ -75,7 +75,11 @@ class TouchpadGestureDetector(private val listener: Listener) {
 
     private enum class State {
         IDLE, ONE_PENDING, CURSOR, HOLD, ONE_SCROLL, TAP_WAIT, SECOND_PENDING,
-        TWO_PENDING, SCROLL, PINCH, THREE_PENDING, IGNORE
+        TWO_PENDING, SCROLL, PINCH, THREE_PENDING,
+
+        /** A multi-finger touch that never became a gesture is down to its last finger. */
+        ONE_LEFT,
+        IGNORE
     }
 
     val config = Config()
@@ -96,6 +100,8 @@ class TouchpadGestureDetector(private val listener: Listener) {
     private var lastCentroidY = 0f
     private var startSpan = 0f
     private var multiMoved = false
+    private var multiLifted = false
+    private var multiFingers = 0
     private var threeHoldFired = false
 
     /** True while a time based transition is pending; call [onTime] every frame or so. */
@@ -131,7 +137,7 @@ class TouchpadGestureDetector(private val listener: Listener) {
                 state = State.IDLE
                 listener.onTap()
             }
-            State.THREE_PENDING -> if (!threeHoldFired && !multiMoved &&
+            State.THREE_PENDING -> if (!threeHoldFired && !multiMoved && !multiLifted &&
                 timeMs - multiDownTime >= config.threeFingerHoldMs
             ) {
                 threeHoldFired = true
@@ -166,7 +172,7 @@ class TouchpadGestureDetector(private val listener: Listener) {
 
     private fun onExtraDown(timeMs: Long, count: Int, xs: FloatArray, ys: FloatArray) {
         when (state) {
-            State.ONE_PENDING, State.CURSOR, State.SECOND_PENDING, State.TWO_PENDING -> {
+            State.ONE_PENDING, State.CURSOR, State.SECOND_PENDING, State.TWO_PENDING, State.ONE_LEFT -> {
                 if (state == State.SECOND_PENDING) {
                     // The first tap was being held back for a possible tap-drag; it was a plain tap.
                     listener.onTap()
@@ -198,6 +204,8 @@ class TouchpadGestureDetector(private val listener: Listener) {
     private fun beginMulti(timeMs: Long, count: Int, xs: FloatArray, ys: FloatArray) {
         multiDownTime = timeMs
         multiMoved = false
+        multiLifted = false
+        multiFingers = count
         startCentroidX = centroid(xs, count)
         startCentroidY = centroid(ys, count)
         lastCentroidX = startCentroidX
@@ -252,6 +260,16 @@ class TouchpadGestureDetector(private val listener: Listener) {
                 val moved = hypot(centroid(xs, count) - startCentroidX, centroid(ys, count) - startCentroidY)
                 if (moved > config.slop * 3f) multiMoved = true
             }
+            State.ONE_LEFT -> if (travelled(x, y)) {
+                // The other fingers only brushed the pad: carry on with the one that stayed.
+                if (config.oneFingerScrolls) {
+                    state = State.ONE_SCROLL
+                    listener.onScrollStart()
+                } else {
+                    state = State.CURSOR
+                }
+                rememberPosition(x, y, timeMs)
+            }
             else -> Unit
         }
     }
@@ -294,6 +312,19 @@ class TouchpadGestureDetector(private val listener: Listener) {
                 lastX = xs[remaining]
                 lastY = ys[remaining]
             }
+            State.TWO_PENDING, State.THREE_PENDING -> {
+                // Fingers of a tap leave one after the other. Once a finger is gone the touch can
+                // no longer turn into a hold, and the last one may go back to moving the cursor.
+                multiLifted = true
+                if (count == 2) {
+                    val remaining = if (actionIndex == 0) 1 else 0
+                    startX = xs[remaining]
+                    startY = ys[remaining]
+                    lastX = startX
+                    lastY = startY
+                    state = State.ONE_LEFT
+                }
+            }
             else -> Unit
         }
     }
@@ -315,17 +346,21 @@ class TouchpadGestureDetector(private val listener: Listener) {
             State.HOLD -> listener.onPressEnd()
             State.ONE_SCROLL, State.SCROLL -> listener.onScrollEnd()
             State.PINCH -> listener.onPinchEnd()
-            State.TWO_PENDING -> if (!multiMoved && timeMs - multiDownTime <= config.twoFingerTapTimeoutMs) {
-                listener.onTwoFingerTap()
-            }
-            State.THREE_PENDING -> if (!threeHoldFired && !multiMoved &&
-                timeMs - multiDownTime <= config.threeFingerTapTimeoutMs
-            ) {
-                listener.onThreeFingerTap()
-            }
+            State.TWO_PENDING, State.THREE_PENDING, State.ONE_LEFT -> finishMultiTap(timeMs)
             else -> Unit
         }
         state = State.IDLE
+    }
+
+    /** All fingers of a multi-finger touch are up: it was a tap if it was short and stayed put. */
+    private fun finishMultiTap(timeMs: Long) {
+        if (multiMoved || threeHoldFired) return
+        val held = timeMs - multiDownTime
+        if (multiFingers >= 3) {
+            if (held <= config.threeFingerTapTimeoutMs) listener.onThreeFingerTap()
+        } else if (held <= config.twoFingerTapTimeoutMs) {
+            listener.onTwoFingerTap()
+        }
     }
 
     private fun startHold() {

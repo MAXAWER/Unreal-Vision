@@ -28,7 +28,8 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         APPS("Приложения"), WINDOWS("Окна"), SETTINGS("Настройки")
     }
 
-    private var tab = Tab.APPS
+    private var tab = lastTab
+    private var loadedVersion = -1
     private val tabChips = LinkedHashMap<Tab, TextView>()
     private val modeChips = LinkedHashMap<WindowMode, TextView>()
     private val status = ui.singleLine(ui.label("", 12f, Palette.TEXT_DIM))
@@ -87,7 +88,12 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         body.addView(windowsScroll, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        select(Tab.APPS)
+        select(lastTab)
+        loadApps()
+    }
+
+    private fun loadApps() {
+        loadedVersion = AppRepository.version
         AppRepository.load(context) { loaded ->
             apps = loaded
             loading.visibility = View.GONE
@@ -95,8 +101,16 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         }
     }
 
+    override fun onDetachedFromWindow() {
+        // The launcher is rebuilt when the interface scale changes; the new one opens where this
+        // one was left.
+        settings?.let { lastSettingsScroll = it.scrollFraction }
+        super.onDetachedFromWindow()
+    }
+
     /** Re-reads everything that can change behind the launcher's back. */
     fun refresh() {
+        if (loadedVersion != AppRepository.version) loadApps()
         val current = VisionSession.prefs.windowMode
         for ((mode, chip) in modeChips) ui.setChipSelected(chip, mode == current)
         status.text = VisionSession.statusLine()
@@ -107,6 +121,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
 
     private fun select(next: Tab) {
         tab = next
+        lastTab = next
         for ((entry, chip) in tabChips) ui.setChipSelected(chip, entry == next)
         grid.visibility = if (next == Tab.APPS) View.VISIBLE else View.GONE
         loading.visibility = if (next == Tab.APPS && apps.isEmpty()) View.VISIBLE else View.GONE
@@ -114,6 +129,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         if (next == Tab.SETTINGS && settings == null) {
             val panel = SettingsPanel(context, ui, VisionSession.prefs)
             body.addView(panel, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            panel.scrollFraction = lastSettingsScroll
             settings = panel
         }
         settings?.visibility = if (next == Tab.SETTINGS) View.VISIBLE else View.GONE
@@ -204,6 +220,9 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
     }
 
     companion object {
+        private var lastTab = Tab.APPS
+        private var lastSettingsScroll = 0f
+
         val MODE_TITLES: List<Pair<WindowMode, String>> = listOf(
             WindowMode.NATIVE to "Прямой",
             WindowMode.VIRTUAL to "Экран",

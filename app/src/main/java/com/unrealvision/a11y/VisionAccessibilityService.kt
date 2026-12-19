@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityEvent
 import com.unrealvision.core.IRect
 import com.unrealvision.input.PointerTarget
 import com.unrealvision.session.VisionSession
+import kotlin.math.roundToInt
 
 /**
  * Fallback for phones without Shizuku: lets the cursor tap, drag and swipe in other apps through
@@ -54,20 +55,29 @@ class VisionAccessibilityService : AccessibilityService() {
 /**
  * Drives one virtual finger with accessibility gestures. A held finger is a chain of short
  * strokes, each continuing the previous one, so a drag can follow the cursor while it happens.
+ *
+ * Two rules of that API shape this class. A stroke may only be dispatched once the previous one
+ * was performed, because any new gesture cancels the one in progress. And positions are whole
+ * pixels: the system rounds them, and refuses a continuing stroke that moves nowhere.
  */
 private class GestureTarget(
     private val service: AccessibilityService,
     private val displayId: Int,
     private val bounds: () -> IRect,
 ) : PointerTarget {
+    /** A press that has to wait until the previous finger is up. */
+    private class Queued(val x: Float, val y: Float, var lift: Boolean)
+
+    /** The last stroke sent; not null while the system has the finger down. */
     private var stroke: GestureDescription.StrokeDescription? = null
     private var inFlight = false
     private var fingerDown = false
-    private var lastX = 0f
-    private var lastY = 0f
+    private var lastX = 0
+    private var lastY = 0
     private var wantX = 0f
     private var wantY = 0f
     private var generation = 0
+    private var queued: Queued? = null
 
     private var pinchX = 0f
     private var pinchY = 0f
@@ -80,8 +90,10 @@ private class GestureTarget(
     override fun drag(x: Float, y: Float) = fingerTo(x, y)
 
     override fun release(x: Float, y: Float) {
-        wantX = x
-        wantY = y
+        if (fingerDown) {
+            wantX = x
+            wantY = y
+        }
         fingerUp()
     }
 
@@ -121,10 +133,10 @@ private class GestureTarget(
             path.lineTo((pinchX + sign * pinchSpan / 2f).coerceIn(area.left + 1f, area.right - 2f), pinchY)
             return GestureDescription.StrokeDescription(path, 0, PINCH_REPLAY_MS)
         }
-        val gesture = GestureDescription.Builder().setDisplayId(displayId)
-            .addStroke(finger(-1f)).addStroke(finger(1f)).build()
         generation++
         try {
+            val gesture = GestureDescription.Builder().setDisplayId(displayId)
+                .addStroke(finger(-1f)).addStroke(finger(1f)).build()
             service.dispatchGesture(gesture, null, null)
         } catch (t: Throwable) {
             // The service is going away; nothing to clean up.
@@ -133,32 +145,47 @@ private class GestureTarget(
 
     override fun cancel() {
         pinching = false
-        if (stroke == null && !inFlight) return
-        // Dispatching anything new cancels the gesture in progress; an empty-handed state is enough.
+        queued = null
+        // A finger that is already on its way up finishes by itself.
+        if (!fingerDown) return
         generation++
         stroke = null
         inFlight = false
         fingerDown = false
+        // There is no call to cancel a gesture, but any new gesture makes the system cancel the
+        // one in progress. This one touches down far outside the display, where nothing is hit.
         try {
+            val area = bounds()
             val path = Path()
-            path.moveTo(lastX, lastY)
-            val lift = GestureDescription.StrokeDescription(path, 0, 1)
-            service.dispatchGesture(GestureDescription.Builder().setDisplayId(displayId).addStroke(lift).build(), null, null)
+            path.moveTo(area.right + OFFSCREEN, area.bottom + OFFSCREEN)
+            val nowhere = GestureDescription.StrokeDescription(path, 0, 1)
+            service.dispatchGesture(GestureDescription.Builder().setDisplayId(displayId).addStroke(nowhere).build(), null, null)
         } catch (t: Throwable) {
             // Ignored: the finger is released when the service disconnects.
         }
     }
 
     private fun fingerDownAt(x: Float, y: Float) {
-        if (stroke != null || inFlight) cancel()
-        fingerDown = true
+        queued = null
+        // A press without a release before it: drop the old one.
+        if (fingerDown) cancel()
+        if (stroke != null || inFlight) {
+            // The previous finger is still going up, and a new gesture now would cancel it.
+            queued = Queued(x, y, lift = false)
+            return
+        }
+        startStroke(x, y, lift = false)
+    }
+
+    private fun startStroke(x: Float, y: Float, lift: Boolean) {
+        fingerDown = !lift
         wantX = x
         wantY = y
-        lastX = x
-        lastY = y
+        lastX = pixel(x)
+        lastY = pixel(y)
         val path = Path()
-        path.moveTo(x, y)
-        dispatch(GestureDescription.StrokeDescription(path, 0, SEGMENT_MS, true))
+        path.moveTo(lastX.toFloat(), lastY.toFloat())
+        dispatch { GestureDescription.StrokeDescription(path, 0, SEGMENT_MS, !lift) }
     }
 
     private fun fingerTo(x: Float, y: Float) {
@@ -169,6 +196,11 @@ private class GestureTarget(
     }
 
     private fun fingerUp() {
+        queued?.let {
+            // The press has not even started yet: it becomes a tap when it does.
+            it.lift = true
+            return
+        }
         if (!fingerDown) return
         fingerDown = false
         pump()
@@ -178,48 +210,69 @@ private class GestureTarget(
     private fun pump() {
         if (inFlight) return
         val previous = stroke ?: return
-        if (fingerDown && wantX == lastX && wantY == lastY) return
+        val x = pixel(wantX)
+        val y = pixel(wantY)
+        val moved = x != lastX || y != lastY
+        if (fingerDown && !moved) return
         val path = Path()
-        path.moveTo(lastX, lastY)
-        path.lineTo(wantX, wantY)
-        lastX = wantX
-        lastY = wantY
-        dispatch(previous.continueStroke(path, 0, SEGMENT_MS, fingerDown))
+        path.moveTo(lastX.toFloat(), lastY.toFloat())
+        if (moved) path.lineTo(x.toFloat(), y.toFloat())
+        lastX = x
+        lastY = y
+        val held = fingerDown
+        dispatch { previous.continueStroke(path, 0, SEGMENT_MS, held) }
     }
 
-    private fun dispatch(next: GestureDescription.StrokeDescription) {
-        stroke = next
+    private fun dispatch(build: () -> GestureDescription.StrokeDescription) {
         inFlight = true
         val expected = ++generation
-        val callback = object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                if (expected != generation) return
-                inFlight = false
-                if (next.willContinue()) pump() else stroke = null
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                if (expected != generation) return
-                inFlight = false
-                stroke = null
-                fingerDown = false
-            }
-        }
         val accepted = try {
+            val next = build()
+            stroke = next
+            val callback = object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (expected != generation) return
+                    inFlight = false
+                    if (next.willContinue()) {
+                        pump()
+                    } else {
+                        stroke = null
+                        startQueued()
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (expected != generation) return
+                    fingerLost()
+                }
+            }
             val gesture = GestureDescription.Builder().setDisplayId(displayId).addStroke(next).build()
             service.dispatchGesture(gesture, callback, null)
         } catch (t: Throwable) {
             false
         }
-        if (!accepted) {
-            inFlight = false
-            stroke = null
-            fingerDown = false
-        }
+        if (!accepted) fingerLost()
     }
+
+    /** The system dropped the gesture (a real touch got in the way, or the service is leaving). */
+    private fun fingerLost() {
+        inFlight = false
+        stroke = null
+        fingerDown = false
+        startQueued()
+    }
+
+    private fun startQueued() {
+        val next = queued ?: return
+        queued = null
+        startStroke(next.x, next.y, next.lift)
+    }
+
+    private fun pixel(value: Float): Int = value.roundToInt().coerceAtLeast(0)
 
     private companion object {
         const val SEGMENT_MS = 24L
         const val PINCH_REPLAY_MS = 220L
+        const val OFFSCREEN = 4000f
     }
 }

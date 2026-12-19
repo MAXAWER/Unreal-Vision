@@ -187,6 +187,45 @@ class TouchpadGestureDetectorTest {
     }
 
     @Test
+    fun twoFingerTapWithTheFirstFingerLeavingFirst() {
+        touch(0, Action.DOWN, a)
+        touch(15, Action.POINTER_DOWN, a, b, index = 1)
+        touch(90, Action.POINTER_UP, a, b, index = 0)
+        touch(110, Action.UP, b)
+
+        assertEquals(listOf("twoFingerTap"), recorder.events)
+    }
+
+    @Test
+    fun aFingerBrushingThePadDoesNotFreezeTheCursorOrGoBack() {
+        touch(0, Action.DOWN, a)
+        touch(10, Action.MOVE, 130f to 100f)
+        touch(20, Action.MOVE, 160f to 100f)
+        touch(30, Action.POINTER_DOWN, 160f to 100f, 360f to 100f, index = 1)
+        touch(60, Action.POINTER_UP, 160f to 100f, 360f to 100f, index = 1)
+        touch(70, Action.MOVE, 200f to 100f)
+        touch(80, Action.MOVE, 230f to 100f)
+        touch(90, Action.UP, 230f to 100f)
+
+        assertEquals(listOf("move"), recorder.events)
+        assertEquals(60f, recorder.cursorX, 1e-3f)
+    }
+
+    @Test
+    fun threeFingerTouchWithOneFingerLeftRestingIsNoHold() {
+        touch(0, Action.DOWN, a)
+        touch(10, Action.POINTER_DOWN, a, b, index = 1)
+        touch(20, Action.POINTER_DOWN, a, b, c, index = 2)
+        touch(100, Action.POINTER_UP, a, b, c, index = 2)
+        touch(110, Action.POINTER_UP, a, b, index = 1)
+        detector.onTime(800)
+        detector.onTime(1000)
+        touch(1100, Action.UP, a)
+
+        assertEquals(emptyList<String>(), recorder.events)
+    }
+
+    @Test
     fun threeFingerHoldFiresOnceAndSuppressesTheTap() {
         touch(0, Action.DOWN, a)
         touch(10, Action.POINTER_DOWN, a, b, index = 1)

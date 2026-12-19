@@ -2,8 +2,10 @@ package com.unrealvision.session
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
@@ -37,6 +39,7 @@ import com.unrealvision.input.EventDispatcher
 import com.unrealvision.input.MotionEventTarget
 import com.unrealvision.input.PointerTarget
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.scene.FocusActivity
 import com.unrealvision.scene.GlassesActivity
 import com.unrealvision.scene.GlassesPresentation
 import com.unrealvision.scene.GlassesScene
@@ -45,6 +48,7 @@ import com.unrealvision.scene.SceneHost
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.ui.AppEntry
+import com.unrealvision.ui.AppRepository
 import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -143,6 +147,24 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         airMouse = AirMouseController(app, prefs, usb, engine)
         displayManager = app.getSystemService(DisplayManager::class.java)
         displayManager.registerDisplayListener(this, handler)
+
+        // Keeps the launcher's app list in step with what is installed.
+        val packages = IntentFilter()
+        packages.addAction(Intent.ACTION_PACKAGE_ADDED)
+        packages.addAction(Intent.ACTION_PACKAGE_REMOVED)
+        packages.addAction(Intent.ACTION_PACKAGE_CHANGED)
+        packages.addDataScheme("package")
+        val packagesChanged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                AppRepository.invalidate()
+                notifyChanged()
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(packagesChanged, packages, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            app.registerReceiver(packagesChanged, packages)
+        }
 
         PrivilegedClient.init(app)
         PrivilegedClient.addListener { onPrivilegesChanged() }
@@ -420,6 +442,37 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         handler.removeCallbacks(sceneRecover)
         if (active && sceneRecoverCount++ < MAX_SCENE_RECOVERIES) handler.postDelayed(sceneRecover, SCENE_RECOVER_DELAY_MS)
         notifyChanged()
+    }
+
+    /**
+     * Android gives key focus to one display at a time, and a dialog or a settings page on the
+     * phone takes it away from the glasses. This hands it back, so that keys — the injected ones,
+     * but also the volume keys and the phone's own back gesture — reach what is shown there.
+     */
+    fun refocusGlasses() {
+        val display = glassesDisplay ?: return
+        if (!active || softBlackout) return
+        if (sceneFront && sceneHost is GlassesActivity) {
+            // Starting the activity that is already in front only moves the focus.
+            startGlassesActivity(display)
+            return
+        }
+        if (PrivilegedClient.isReady) {
+            val id = display.displayId
+            PrivilegedClient.async(false, { it.focusDisplay(id) }) { focused -> if (!focused) startFocusActivity() }
+        } else {
+            startFocusActivity()
+        }
+    }
+
+    private fun startFocusActivity() {
+        val display = glassesDisplay ?: return
+        // Pointless on phones that do not show activities on the glasses at all.
+        if (!active || presentationFallback) return
+        val intent = Intent(app, FocusActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+        )
+        startOnDisplay(intent, display.displayId, preferPrivileged = false)
     }
 
     /** Reported by the scene's host; a host that has already been replaced is ignored. */
@@ -729,6 +782,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             now, now, action, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
         )
         PrivilegedClient.call(Unit) {
+            // Keys only arrive on the display that has the focus.
+            it.focusDisplay(displayId)
             it.injectKey(event(KeyEvent.ACTION_DOWN), displayId)
             it.injectKey(event(KeyEvent.ACTION_UP), displayId)
         }
@@ -987,6 +1042,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private const val IME_POLICY_LOCAL = 0
     private const val IME_POLICY_PHONE = 1
     private const val PANEL_RESTORE_DELAY_MS = 6000L
-    private const val PASTE_DELAY_MS = 250L
+    private const val PASTE_DELAY_MS = 400L
     private const val PASTE_ENTER_DELAY_MS = 200L
 }

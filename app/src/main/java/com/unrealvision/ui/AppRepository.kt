@@ -54,9 +54,14 @@ object AppRepository {
         }
     }
 
+    /** Goes up whenever the list has to be loaded again. */
+    var version = 0
+        private set
+
     /** Forgets the list so the next [load] sees newly installed apps. */
     fun invalidate() {
         apps = null
+        version++
     }
 
     fun find(packageName: String): AppEntry? = apps?.firstOrNull { it.packageName == packageName }
