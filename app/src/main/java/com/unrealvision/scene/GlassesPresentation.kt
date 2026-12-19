@@ -53,12 +53,15 @@ class GlassesPresentation(context: Context, display: Display) : Presentation(con
         target.attributes = attributes
     }
 
+    // Hiding and showing a dialog again does not go through onStop and onStart.
     override fun yieldToApps() {
         hide()
+        scene?.let { VisionSession.onSceneFront(it, false) }
     }
 
     override fun bringToFront(): Boolean {
         show()
+        scene?.let { VisionSession.onSceneFront(it, true) }
         return true
     }
 

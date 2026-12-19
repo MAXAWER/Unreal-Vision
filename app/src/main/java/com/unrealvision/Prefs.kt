@@ -99,6 +99,16 @@ class Prefs(context: Context) {
     var uiScale: Float by floatPref("ui_scale", 1f)
     var screenOffHintSeen: Boolean by boolPref("screen_off_hint_seen", false)
 
+    /**
+     * Not a setting: remembers that the glasses' density is overridden right now, so the override
+     * can still be undone after the glasses were unplugged or the app was restarted.
+     */
+    var densityOverridden: Boolean
+        get() = store.getBoolean("density_overridden", false)
+        set(value) {
+            store.edit().putBoolean("density_overridden", value).apply()
+        }
+
     /** Packages launched recently, most recent first. */
     var recentApps: List<String>
         get() = store.getString("recent_apps", "").orEmpty().split('|').filter { it.isNotEmpty() }

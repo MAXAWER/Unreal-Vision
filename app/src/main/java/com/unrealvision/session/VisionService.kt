@@ -42,6 +42,7 @@ class VisionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startPending = false
         // Always enter the foreground first: a service started as a foreground service must do so
         // even when it is about to stop again.
         try {
@@ -101,15 +102,23 @@ class VisionService : Service() {
         private const val ACTION_STOP = "com.unrealvision.STOP"
         private const val ACTION_SCREEN_ON = "com.unrealvision.SCREEN_ON"
 
+        /** A start was requested and the service has not entered the foreground yet. */
+        private var startPending = false
+
         fun start(context: Context) {
+            startPending = true
             try {
                 context.startForegroundService(Intent(context, VisionService::class.java))
             } catch (t: Throwable) {
+                startPending = false
                 Log.w(TAG, "could not start the session service: $t")
             }
         }
 
         fun stop(context: Context) {
+            // Stopping a service that still owes Android its startForeground call crashes the
+            // app; such a service finds the session inactive when it starts and stops by itself.
+            if (startPending) return
             context.stopService(Intent(context, VisionService::class.java))
         }
     }

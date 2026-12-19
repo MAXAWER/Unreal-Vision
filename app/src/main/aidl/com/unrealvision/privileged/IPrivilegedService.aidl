@@ -39,6 +39,11 @@ interface IPrivilegedService {
     /** Switches the phone's own panel off or on without putting the device to sleep. */
     boolean setPhonePanelPower(boolean on) = 30;
     boolean isPhonePanelOff() = 31;
+    /**
+     * The device went to sleep, which hands the panel back to Android: it comes on by itself at
+     * wake-up, and must not be powered up by the service any more.
+     */
+    void forgetPhonePanelOff() = 32;
 
     /** Starts an activity on [displayId] as the shell user. Returns true when it was accepted. */
     boolean startActivityOnDisplay(in Intent intent, int displayId) = 40;

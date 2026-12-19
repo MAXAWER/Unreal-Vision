@@ -262,8 +262,10 @@ class WindowController(private val prefs: Prefs) {
 
     fun focus(window: VdWindow) {
         if (window !in windows) return
+        val raise = mode == WindowMode.FLOATING && windows.last() !== window
+        if (focused === window && !raise) return
         focused = window
-        if (mode == WindowMode.FLOATING && windows.last() !== window) {
+        if (raise) {
             windows.remove(window)
             windows += window
         }

@@ -38,7 +38,7 @@ class PrivilegedService : IPrivilegedService.Stub {
     private val context: Context
     private val displays = HashMap<Int, VirtualDisplay>()
     private val mouseButtons = HashMap<Int, Int>()
-    private var panelOff = false
+    @Volatile private var panelOff = false
     private var loggedInjectFailure = false
 
     /** Used by old Shizuku versions. */
@@ -277,6 +277,10 @@ class PrivilegedService : IPrivilegedService.Stub {
 
     override fun isPhonePanelOff(): Boolean = panelOff
 
+    override fun forgetPhonePanelOff() {
+        panelOff = false
+    }
+
     /**
      * Powers the phone's built-in panel down (or back up) at the display-driver level. Android
      * still considers the device awake, so external displays keep showing and audio keeps
@@ -451,7 +455,7 @@ class PrivilegedService : IPrivilegedService.Stub {
     }
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
         private const val TAG = "UnrealVisionPriv"
 
         const val IME_POLICY_LOCAL = 0

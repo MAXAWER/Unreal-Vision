@@ -78,12 +78,25 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
     private var centerY = 0f
     private var halfSpan = 0f
 
+    // Wheel travel that is still too small to send, and whether the mouse is hovering.
+    private var wheelX = 0f
+    private var wheelY = 0f
+    private var hovering = false
+
     private val properties = Array(2) { MotionEvent.PointerProperties() }
     private val coords = Array(2) { MotionEvent.PointerCoords() }
 
     override fun hover(x: Float, y: Float) {
         if (gesture != Gesture.NONE || style != PointerStyle.MOUSE) return
+        hovering = true
         sendMouse(MotionEvent.ACTION_HOVER_MOVE, x, y, 0, SystemClock.uptimeMillis())
+    }
+
+    /** Closes the hover stream, so nothing stays highlighted once the mouse does something else. */
+    private fun endHover() {
+        if (!hovering) return
+        hovering = false
+        sendMouse(MotionEvent.ACTION_HOVER_EXIT, fingerX, fingerY, 0, SystemClock.uptimeMillis())
     }
 
     override fun press(x: Float, y: Float) {
@@ -127,6 +140,8 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
         anchorY = y
         if (style == PointerStyle.MOUSE) {
             gesture = Gesture.WHEEL
+            wheelX = 0f
+            wheelY = 0f
             return
         }
         gesture = Gesture.SWIPE
@@ -198,17 +213,25 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
     }
 
     private fun sendWheel(dx: Float, dy: Float) {
+        // Lists turn every wheel event into whole pixels, so steps too small to count are
+        // collected until they add up to something.
+        wheelX += dx
+        wheelY += dy
+        if (abs(wheelX) < WHEEL_MIN_PX && abs(wheelY) < WHEEL_MIN_PX) return
         val now = SystemClock.uptimeMillis()
         fillPointer(0, anchorX, anchorY, MotionEvent.TOOL_TYPE_MOUSE, 0f)
         // Wheel up (positive) moves the content down; wheel right (positive) moves it left.
-        coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, dy / WHEEL_STEP_PX)
-        coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, -dx / WHEEL_STEP_PX)
+        coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, wheelY / WHEEL_STEP_PX)
+        coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, -wheelX / WHEEL_STEP_PX)
+        wheelX = 0f
+        wheelY = 0f
         deliver(now, now, MotionEvent.ACTION_SCROLL, 1, 0, InputDevice.SOURCE_MOUSE)
     }
 
     override fun pinchStart(x: Float, y: Float, span: Float) {
         cancel()
         gesture = Gesture.PINCH
+        bounds = dispatcher.gripBounds(x, y)
         centerX = x
         centerY = y
         halfSpan = (span / 2f).coerceAtLeast(MIN_HALF_SPAN)
@@ -233,6 +256,7 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
     }
 
     override fun cancel() {
+        endHover()
         val now = SystemClock.uptimeMillis()
         when (gesture) {
             Gesture.NONE, Gesture.WHEEL -> {}
@@ -259,13 +283,28 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
         fingerX = x
         fingerY = y
         fillPointer(0, x, y, MotionEvent.TOOL_TYPE_MOUSE, if (buttons != 0) 1f else 0f)
-        val hovering = action == MotionEvent.ACTION_HOVER_MOVE
-        deliver(if (hovering) time else downTime, time, action, 1, buttons, InputDevice.SOURCE_MOUSE)
+        val hover = action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT
+        deliver(if (hover) time else downTime, time, action, 1, buttons, InputDevice.SOURCE_MOUSE)
     }
 
+    /**
+     * Both fingers are kept inside the area the pinch started in: one that strays onto a
+     * neighbouring window or off the display would break the gesture.
+     */
     private fun sendPinch(action: Int, count: Int) {
-        fillPointer(0, centerX - halfSpan, centerY, MotionEvent.TOOL_TYPE_FINGER, 1f)
-        fillPointer(1, centerX + halfSpan, centerY, MotionEvent.TOOL_TYPE_FINGER, 1f)
+        val left = bounds.left + EDGE_MARGIN
+        val right = bounds.right - EDGE_MARGIN
+        val top = bounds.top + EDGE_MARGIN
+        val bottom = bounds.bottom - EDGE_MARGIN
+        var half = halfSpan
+        var x = centerX
+        if (right - left >= 2f * MIN_HALF_SPAN) {
+            half = minOf(half, (right - left) / 2f)
+            x = x.coerceIn(left + half, right - half)
+        }
+        val y = if (bottom > top) centerY.coerceIn(top, bottom) else centerY
+        fillPointer(0, x - half, y, MotionEvent.TOOL_TYPE_FINGER, 1f)
+        fillPointer(1, x + half, y, MotionEvent.TOOL_TYPE_FINGER, 1f)
         deliver(downTime, SystemClock.uptimeMillis(), action, count, 0, InputDevice.SOURCE_TOUCHSCREEN)
     }
 
@@ -300,5 +339,8 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
 
         /** Pixels of finger travel that equal one wheel notch. */
         const val WHEEL_STEP_PX = 96f
+
+        /** Wheel travel below this is held back and sent with the next step. */
+        const val WHEEL_MIN_PX = 4f
     }
 }

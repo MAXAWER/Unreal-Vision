@@ -122,6 +122,15 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private var usbPermissionAsked = false
     private val panelRestore = Runnable { if (glassesDisplay == null) setScreenOff(false) }
 
+    /** The display mode the glasses are being asked for, and the one they last turned down. */
+    private var pendingGlassesMode: GlassesDisplayMode? = null
+    private var rejectedGlassesMode: GlassesDisplayMode? = null
+
+    private var overlayRetryAt = 0L
+    private var sceneRecoverCount = 0
+    private var sceneRecoverSince = 0L
+    private val sceneRecover = Runnable { if (active && scene == null && glassesDisplay != null) showScene() }
+
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
@@ -192,6 +201,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         setScreenOff(false)
         active = false
         handler.removeCallbacks(panelRestore)
+        handler.removeCallbacks(sceneRecover)
         cancelSceneCheck()
         airMouse.stop()
         engine.cancelGestures()
@@ -242,36 +252,52 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val found = findGlassesDisplay()
         glassesDisplay = found
         if (found == null) {
-            if (previous != null) onGlassesGone()
-            notifyChanged()
+            if (previous != null) {
+                onGlassesGone()
+                updateAirMouse()
+                notifyChanged()
+            }
             return
         }
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         found.getRealMetrics(metrics)
-        displaySize = Size(metrics.widthPixels, metrics.heightPixels)
-        displayRefreshRate = found.refreshRate
-        windows.setDisplaySize(displaySize)
-        syncUiDensity()
-        windows.relayout()
+        val size = Size(metrics.widthPixels, metrics.heightPixels)
+        val rate = found.refreshRate
+        val newDisplay = previous?.displayId != found.displayId
+        val resized = size != displaySize
+        // Display events also arrive for every virtual display that comes and goes.
+        if (!newDisplay && !resized && rate == displayRefreshRate) return
+        displaySize = size
+        displayRefreshRate = rate
         handler.removeCallbacks(panelRestore)
+        if (newDisplay || resized) {
+            windows.setDisplaySize(displaySize)
+            syncUiDensity()
+            windows.relayout()
+        }
 
-        if (previous?.displayId != found.displayId) {
+        if (newDisplay) {
             Log.i(TAG, "glasses display ${found.displayId}: $displaySize @ $displayRefreshRate Hz")
             engine.cancelGestures()
             removeOverlay()
+            overlayRetryAt = 0L
             appliedUserMode = null
             appliedDensity = null
             engine.center()
             if (active) {
                 if (usb.hasPermission()) usb.connect()
                 applyNativeDensity()
-                showScene()
+                applyNativeImePolicy()
+                // A scene that outlived the previous display sits on the phone now; starting the
+                // activity again moves it over. One that is already closing is replaced later.
+                if (scene != null && !presentationFallback) startGlassesActivity(found) else showScene()
             }
         }
         engine.clampToBounds()
         applyAndroidRefreshRate()
-        scene?.rebuild()
+        if (newDisplay || resized) scene?.rebuild()
+        updateAirMouse()
         updateCursor()
         notifyChanged()
     }
@@ -355,11 +381,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     fun attachScene(created: GlassesScene, host: SceneHost) {
         cancelSceneCheck()
+        handler.removeCallbacks(sceneRecover)
         engine.cancelGestures()
+        val replaced = sceneHost
         scene = created
         sceneHost = host
         // The new host reports itself as being in front once it is resumed.
         sceneFront = false
+        // An activity that turns up after the presentation fallback was shown takes over from it.
+        if (replaced != null && replaced !== host) replaced.close()
+        if (host is GlassesActivity) presentationFallback = false
         applyAndroidRefreshRate()
         created.syncLauncher()
         updateCursor()
@@ -367,11 +398,27 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     fun detachScene(old: GlassesScene) {
-        if (scene !== old) return
-        engine.cancelGestures()
-        scene = null
-        sceneHost = null
-        sceneFront = false
+        val current = scene === old
+        if (current) {
+            engine.cancelGestures()
+            scene = null
+            sceneHost = null
+            sceneFront = false
+        }
+        if (sceneTargetOwner === old) {
+            sceneTarget = null
+            sceneTargetOwner = null
+        }
+        if (!current) return
+        // A running session should not be without its scene: the host was closed by a display
+        // switch, or a stop was followed by a quick start. Bring it back, but never in a loop.
+        val now = SystemClock.uptimeMillis()
+        if (now - sceneRecoverSince > SCENE_RECOVER_WINDOW_MS) {
+            sceneRecoverSince = now
+            sceneRecoverCount = 0
+        }
+        handler.removeCallbacks(sceneRecover)
+        if (active && sceneRecoverCount++ < MAX_SCENE_RECOVERIES) handler.postDelayed(sceneRecover, SCENE_RECOVER_DELAY_MS)
         notifyChanged()
     }
 
@@ -446,6 +493,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             nativeTarget = null
             appliedUserMode = null
             appliedDensity = null
+            if (screenOff && !softBlackout) {
+                // The panel was powered down through the service that just went away, and
+                // nothing else here can power it up again.
+                softBlackout = true
+                showMessage("Shizuku отключился. Экран телефона включится после двойного нажатия кнопки питания.")
+            }
         }
         if (active) {
             applyMode()
@@ -462,6 +515,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         gestureTargetKey = null
         // Recreate the overlay so it becomes (or stops being) a trusted accessibility overlay.
         removeOverlay()
+        overlayRetryAt = 0L
         updateCursor()
         notifyChanged()
     }
@@ -481,9 +535,18 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun applyGlassesTiming() {
         if (!active) return
         val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO, prefs.refreshRate)
-        if (usb.isConnected && usb.displayMode != wanted) {
+        // A mode the glasses turned down is not asked for again until another one was wanted.
+        if (wanted != rejectedGlassesMode) rejectedGlassesMode = null
+        if (usb.isConnected && usb.displayMode != wanted && wanted != pendingGlassesMode && wanted != rejectedGlassesMode) {
+            pendingGlassesMode = wanted
             usb.setDisplayMode(wanted) { accepted ->
-                if (!accepted) showMessage("Очки не приняли режим ${wanted.width}×${wanted.height} @ ${wanted.refreshRate} Гц. Обновите прошивку очков или выберите частоту ниже.")
+                if (pendingGlassesMode == wanted) pendingGlassesMode = null
+                if (!accepted && usb.isConnected) {
+                    rejectedGlassesMode = wanted
+                    showMessage("Очки не приняли режим ${wanted.width}×${wanted.height} @ ${wanted.refreshRate} Гц. Обновите прошивку очков или выберите частоту ниже.")
+                }
+                // Something else may have been chosen while this request was on its way.
+                applyGlassesTiming()
             }
         }
         applyAndroidRefreshRate()
@@ -514,12 +577,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val dpi = prefs.nativeDpi
         val key = "${display.displayId}:$dpi"
         if (key == appliedDensity) return
-        // Nothing to undo when the density was never overridden.
-        if (dpi == 0 && appliedDensity == null) {
-            appliedDensity = key
-            return
-        }
         appliedDensity = key
+        // Android keeps an override for a display across sessions and re-plugging; without one
+        // there is nothing to undo.
+        if (dpi == 0 && !prefs.densityOverridden) return
+        prefs.densityOverridden = dpi > 0
         val command = if (dpi > 0) "wm density $dpi -d ${display.displayId}" else "wm density reset -d ${display.displayId}"
         PrivilegedClient.async("", { it.exec(command) })
     }
@@ -527,7 +589,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun applyNativeImePolicy() {
         val display = glassesDisplay ?: return
         if (!active || !PrivilegedClient.isReady) return
-        val policy = if (prefs.keyboardOnPhone) 1 else 0
+        val policy = if (prefs.keyboardOnPhone) IME_POLICY_PHONE else IME_POLICY_LOCAL
         val id = display.displayId
         PrivilegedClient.async(Unit, { it.setDisplayImePolicy(id, policy) })
     }
@@ -538,10 +600,15 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val id = display.displayId
         val commands = ArrayList<String>()
         if (appliedUserMode != null && Build.VERSION.SDK_INT >= 33) commands += "cmd display clear-user-preferred-display-mode $id"
-        if (prefs.nativeDpi > 0) commands += "wm density reset -d $id"
+        if (prefs.densityOverridden) {
+            prefs.densityOverridden = false
+            commands += "wm density reset -d $id"
+        }
         appliedUserMode = null
         appliedDensity = null
         if (commands.isNotEmpty()) PrivilegedClient.async("", { it.exec(commands.joinToString("; ")) })
+        // An external display shows the keyboard on the phone unless it was told otherwise.
+        if (!prefs.keyboardOnPhone) PrivilegedClient.async(Unit, { it.setDisplayImePolicy(id, IME_POLICY_PHONE) })
     }
 
     // ------------------------------------------------------------ actions
@@ -725,13 +792,17 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         notifyChanged()
     }
 
-    /** The device went to sleep; Android restores the panel by itself on wake-up. */
+    /**
+     * The device went to sleep. Android powers the panel up by itself at wake-up, so it is only
+     * handed back here: forcing it on now would light the screen of a sleeping phone.
+     */
     fun onDeviceSleep() {
         if (!screenOff) return
         screenOff = false
         softBlackout = false
         engine.blocked = false
-        PrivilegedClient.async(false, { it.setPhonePanelPower(true) })
+        handler.removeCallbacks(panelRestore)
+        PrivilegedClient.async(Unit, { it.forgetPhonePanelOff() })
         notifyChanged()
     }
 
@@ -836,6 +907,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun ensureOverlay(): OverlayCursor? {
         overlay?.let { return it }
         val display = glassesDisplay ?: return null
+        // This runs on every cursor move: after a failure, wait a little before trying again.
+        val now = SystemClock.uptimeMillis()
+        if (now < overlayRetryAt) return null
+        overlayRetryAt = now + OVERLAY_RETRY_MS
         val service = VisionAccessibilityService.instance
         val created = try {
             when {
@@ -848,6 +923,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             return null
         }
         if (!created.attach()) return null
+        overlayRetryAt = 0L
         overlay = created
         applyAndroidRefreshRate()
         return created
@@ -875,8 +951,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     // ------------------------------------------------------------ NrealAirUsb.Listener
 
     override fun onGlassesChanged() {
-        if (active && usb.isConnected) {
-            applyGlassesTiming()
+        if (!usb.isConnected) {
+            pendingGlassesMode = null
+            rejectedGlassesMode = null
+        }
+        if (active) {
+            if (usb.isConnected) applyGlassesTiming()
+            // Also when the link dropped: head tracking then falls back to the phone's gyroscope.
             airMouse.applySettings()
         }
         notifyChanged()
@@ -897,6 +978,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private const val CURSOR_DP = 22f
     private const val SCENE_START_TIMEOUT_MS = 2500L
+    private const val SCENE_RECOVER_DELAY_MS = 300L
+    private const val SCENE_RECOVER_WINDOW_MS = 10_000L
+    private const val MAX_SCENE_RECOVERIES = 3
+    private const val OVERLAY_RETRY_MS = 2000L
+
+    /** Values of WindowManager's display IME policy. */
+    private const val IME_POLICY_LOCAL = 0
+    private const val IME_POLICY_PHONE = 1
     private const val PANEL_RESTORE_DELAY_MS = 6000L
     private const val PASTE_DELAY_MS = 250L
     private const val PASTE_ENTER_DELAY_MS = 200L
