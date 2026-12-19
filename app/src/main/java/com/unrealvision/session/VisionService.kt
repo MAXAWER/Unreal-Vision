@@ -1,0 +1,116 @@
+package com.unrealvision.session
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import com.unrealvision.R
+import com.unrealvision.phone.ControllerActivity
+
+/**
+ * Keeps the process alive while the glasses are in use, and gives the user a notification to
+ * return to the controller or to stop everything.
+ */
+class VisionService : Service() {
+    private val sleepReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) VisionSession.onDeviceSleep()
+        }
+    }
+    private var receiverRegistered = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(sleepReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(sleepReceiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Always enter the foreground first: a service started as a foreground service must do so
+        // even when it is about to stop again.
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification())
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not enter the foreground: $t")
+        }
+        when (intent?.action) {
+            ACTION_STOP -> VisionSession.stop()
+            ACTION_SCREEN_ON -> VisionSession.setScreenOff(false)
+        }
+        if (!VisionSession.active) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        if (receiverRegistered) unregisterReceiver(sleepReceiver)
+        receiverRegistered = false
+        super.onDestroy()
+    }
+
+    private fun buildNotification(): Notification {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, getString(R.string.channel_session), NotificationManager.IMPORTANCE_LOW),
+        )
+        val immutable = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, ControllerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), immutable,
+        )
+        val stop = PendingIntent.getService(this, 1, Intent(this, VisionService::class.java).setAction(ACTION_STOP), immutable)
+        val screenOn = PendingIntent.getService(
+            this, 2, Intent(this, VisionService::class.java).setAction(ACTION_SCREEN_ON), immutable,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(R.string.notification_text))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(R.string.action_screen_on), screenOn).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.action_stop), stop).build())
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "UnrealVision"
+        private const val CHANNEL_ID = "session"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_STOP = "com.unrealvision.STOP"
+        private const val ACTION_SCREEN_ON = "com.unrealvision.SCREEN_ON"
+
+        fun start(context: Context) {
+            try {
+                context.startForegroundService(Intent(context, VisionService::class.java))
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not start the session service: $t")
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, VisionService::class.java))
+        }
+    }
+}

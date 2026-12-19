@@ -1,0 +1,484 @@
+package com.unrealvision.privileged
+
+import android.annotation.SuppressLint
+import android.app.ActivityOptions
+import android.content.Context
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Process
+import android.system.Os
+import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import androidx.annotation.Keep
+import java.lang.reflect.Method
+import java.util.concurrent.TimeUnit
+import kotlin.system.exitProcess
+
+/**
+ * Runs in a process started by Shizuku with shell (or root) identity and performs everything a
+ * normal app is not allowed to do: creating virtual displays other apps can run on, injecting
+ * input into any display, switching the phone's panel off while the device stays awake, and
+ * starting activities on a chosen display.
+ *
+ * The process is not a regular app process: there are no hidden-API restrictions, but also no
+ * usable application context of its own. Framework managers are created from [ShellContext].
+ */
+@SuppressLint("PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi", "BlockedPrivateApi")
+class PrivilegedService : IPrivilegedService.Stub {
+
+    private val context: Context
+    private val displays = HashMap<Int, VirtualDisplay>()
+    private val mouseButtons = HashMap<Int, Int>()
+    private var panelOff = false
+    private var loggedInjectFailure = false
+
+    /** Used by old Shizuku versions. */
+    @Keep
+    constructor() : this(null)
+
+    /** Used by Shizuku 13+, which passes a context for our own package. */
+    @Keep
+    constructor(context: Context?) : super() {
+        val base = context ?: ShellContext.systemContext()
+            ?: throw IllegalStateException("No context available in the privileged process")
+        this.context = ShellContext(base)
+        Log.i(TAG, "started, uid=${Process.myUid()}, sdk=${Build.VERSION.SDK_INT}")
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun destroy() {
+        cleanup()
+        exitProcess(0)
+    }
+
+    override fun getVersion(): Int = VERSION
+
+    override fun getUid(): Int = Process.myUid()
+
+    override fun attachClient(token: IBinder?) {
+        token ?: return
+        try {
+            token.linkToDeath({
+                Log.w(TAG, "client died, cleaning up")
+                cleanup()
+                exitProcess(0)
+            }, 0)
+        } catch (t: Throwable) {
+            Log.w(TAG, "client already gone", t)
+            cleanup()
+            exitProcess(0)
+        }
+    }
+
+    private fun cleanup() {
+        try {
+            if (panelOff) setPhonePanelPower(true)
+        } catch (t: Throwable) {
+            Log.e(TAG, "could not restore panel power", t)
+        }
+        releaseAllVirtualDisplays()
+    }
+
+    // ---------------------------------------------------------------- virtual displays
+
+    private val displayManager: DisplayManager by lazy {
+        // The public way (getSystemService) would hand out a manager bound to our own package
+        // name, which the system rejects for uid 2000. Build one around the shell context instead.
+        val constructor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
+        constructor.isAccessible = true
+        constructor.newInstance(context)
+    }
+
+    override fun createVirtualDisplay(
+        name: String,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        surface: Surface?,
+        refreshRate: Float,
+        destroyContentOnRemoval: Boolean,
+    ): Int {
+        var base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
+        if (destroyContentOnRemoval) base = base or FLAG_DESTROY_CONTENT_ON_REMOVAL
+
+        // Newer releases let shell create trusted displays with their own focus, which behave
+        // much better (keyboard focus, no lock screen). Fall back step by step if one is refused.
+        val candidates = ArrayList<Int>()
+        if (Build.VERSION.SDK_INT >= 34) {
+            candidates += base or FLAGS_ANDROID_13 or FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP
+        }
+        if (Build.VERSION.SDK_INT >= 33) candidates += base or FLAGS_ANDROID_13
+        candidates += base
+
+        var lastError: Throwable? = null
+        for (flags in candidates) {
+            try {
+                val display = create(name, width, height, dpi, surface, flags, refreshRate) ?: continue
+                val id = display.display.displayId
+                synchronized(displays) { displays[id] = display }
+                Log.i(TAG, "virtual display $id: ${width}x$height/$dpi flags=0x${flags.toString(16)}")
+                return id
+            } catch (t: Throwable) {
+                lastError = t
+                Log.w(TAG, "createVirtualDisplay failed with flags 0x${flags.toString(16)}: $t")
+            }
+        }
+        Log.e(TAG, "could not create a virtual display", lastError)
+        return -1
+    }
+
+    private fun create(
+        name: String, width: Int, height: Int, dpi: Int, surface: Surface?, flags: Int, refreshRate: Float,
+    ): VirtualDisplay? {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val builder = VirtualDisplayConfig.Builder(name, width, height, dpi).setFlags(flags)
+            if (surface != null) builder.setSurface(surface)
+            if (refreshRate > 0f) builder.setRequestedRefreshRate(refreshRate)
+            return displayManager.createVirtualDisplay(builder.build())
+        }
+        return displayManager.createVirtualDisplay(name, width, height, dpi, surface, flags)
+    }
+
+    override fun setVirtualDisplaySurface(displayId: Int, surface: Surface?) {
+        val display = synchronized(displays) { displays[displayId] } ?: return
+        try {
+            display.surface = surface
+        } catch (t: Throwable) {
+            Log.w(TAG, "setSurface($displayId) failed", t)
+        }
+    }
+
+    override fun resizeVirtualDisplay(displayId: Int, width: Int, height: Int, dpi: Int) {
+        val display = synchronized(displays) { displays[displayId] } ?: return
+        try {
+            display.resize(width, height, dpi)
+        } catch (t: Throwable) {
+            Log.w(TAG, "resize($displayId) failed", t)
+        }
+    }
+
+    override fun releaseVirtualDisplay(displayId: Int) {
+        val display = synchronized(displays) { displays.remove(displayId) } ?: return
+        mouseButtons.remove(displayId)
+        try {
+            display.release()
+        } catch (t: Throwable) {
+            Log.w(TAG, "release($displayId) failed", t)
+        }
+    }
+
+    override fun releaseAllVirtualDisplays() {
+        val all = synchronized(displays) {
+            val copy = ArrayList(displays.values)
+            displays.clear()
+            copy
+        }
+        for (display in all) {
+            try {
+                display.release()
+            } catch (t: Throwable) {
+                Log.w(TAG, "release failed", t)
+            }
+        }
+    }
+
+    override fun setDisplayImePolicy(displayId: Int, policy: Int) {
+        try {
+            val binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, "window") as IBinder
+            val windowManager = Class.forName("android.view.IWindowManager\$Stub")
+                .getMethod("asInterface", IBinder::class.java).invoke(null, binder)!!
+            if (Build.VERSION.SDK_INT >= 31) {
+                windowManager.javaClass.getMethod("setDisplayImePolicy", INT, INT)
+                    .invoke(windowManager, displayId, policy)
+            } else {
+                windowManager.javaClass.getMethod("setShouldShowIme", INT, Boolean::class.javaPrimitiveType)
+                    .invoke(windowManager, displayId, policy == IME_POLICY_LOCAL)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "setDisplayImePolicy($displayId, $policy) failed", t)
+        }
+    }
+
+    // ---------------------------------------------------------------- input
+
+    private val inputManager: Any by lazy {
+        context.getSystemService(Context.INPUT_SERVICE)
+            ?: Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null)!!
+    }
+
+    private val injectInputEvent: Method by lazy {
+        inputManager.javaClass.getMethod("injectInputEvent", InputEvent::class.java, INT)
+    }
+
+    private val setDisplayId: Method by lazy { InputEvent::class.java.getMethod("setDisplayId", INT) }
+
+    private val setActionButton: Method by lazy { MotionEvent::class.java.getMethod("setActionButton", INT) }
+
+    override fun injectMotion(event: MotionEvent?, displayId: Int) {
+        event ?: return
+        try {
+            if (event.isFromSource(InputDevice.SOURCE_MOUSE)) fillActionButton(event, displayId)
+            inject(event, displayId)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    /**
+     * A mouse button transition must name the button that changed. The app cannot set that field
+     * (it is hidden API there), so it is derived here from the previous button state.
+     */
+    private fun fillActionButton(event: MotionEvent, displayId: Int) {
+        val buttons = event.buttonState
+        val previous = mouseButtons[displayId] ?: 0
+        when (event.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                val pressed = buttons and previous.inv()
+                if (pressed != 0) setActionButton.invoke(event, pressed)
+                mouseButtons[displayId] = buttons
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val released = previous and buttons.inv()
+                if (released != 0) setActionButton.invoke(event, released)
+                mouseButtons[displayId] = buttons
+            }
+        }
+    }
+
+    override fun injectKey(event: KeyEvent?, displayId: Int) {
+        event ?: return
+        inject(event, displayId)
+    }
+
+    private fun inject(event: InputEvent, displayId: Int) {
+        try {
+            if (displayId >= 0) setDisplayId.invoke(event, displayId)
+            injectInputEvent.invoke(inputManager, event, INJECT_MODE_ASYNC)
+        } catch (t: Throwable) {
+            if (!loggedInjectFailure) {
+                loggedInjectFailure = true
+                Log.e(TAG, "input injection failed", t)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- phone panel power
+
+    override fun isPhonePanelOff(): Boolean = panelOff
+
+    /**
+     * Powers the phone's built-in panel down (or back up) at the display-driver level. Android
+     * still considers the device awake, so external displays keep showing and audio keeps
+     * playing. Only built-in panels are touched: switching every physical display off, as screen
+     * mirroring tools do, would blank the glasses too.
+     */
+    override fun setPhonePanelPower(on: Boolean): Boolean {
+        val mode = if (on) POWER_MODE_NORMAL else POWER_MODE_OFF
+        return try {
+            val tokens = internalPanelTokens()
+            if (tokens.isEmpty()) {
+                Log.e(TAG, "no built-in panel token found")
+                return false
+            }
+            val setPowerMode = surfaceControl.getMethod("setDisplayPowerMode", IBinder::class.java, INT)
+            for (token in tokens) setPowerMode.invoke(null, token, mode)
+            panelOff = !on
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "setPhonePanelPower($on) failed", t)
+            false
+        }
+    }
+
+    private val surfaceControl: Class<*> by lazy { Class.forName("android.view.SurfaceControl") }
+
+    /** Android 14 moved the physical display lookups into system_server's DisplayControl. */
+    private val displayControl: Class<*>? by lazy {
+        try {
+            val factory = Class.forName("com.android.internal.os.ClassLoaderFactory")
+            val createClassLoader = factory.getDeclaredMethod(
+                "createClassLoader", String::class.java, String::class.java, String::class.java,
+                ClassLoader::class.java, INT, Boolean::class.javaPrimitiveType, String::class.java,
+            )
+            val classLoader = createClassLoader.invoke(
+                null, Os.getenv("SYSTEMSERVERCLASSPATH"), null, null,
+                ClassLoader.getSystemClassLoader(), 0, true, null,
+            ) as ClassLoader
+            val clazz = classLoader.loadClass("com.android.server.display.DisplayControl")
+            val loadLibrary = Runtime::class.java.getDeclaredMethod("loadLibrary0", Class::class.java, String::class.java)
+            loadLibrary.isAccessible = true
+            loadLibrary.invoke(Runtime.getRuntime(), clazz, "android_servers")
+            clazz
+        } catch (t: Throwable) {
+            Log.e(TAG, "DisplayControl is not available", t)
+            null
+        }
+    }
+
+    private fun internalPanelTokens(): List<IBinder> {
+        val tokens = ArrayList<IBinder>()
+        for (physicalId in internalPhysicalDisplayIds()) {
+            physicalDisplayToken(physicalId)?.let { tokens += it }
+        }
+        if (tokens.isEmpty() && Build.VERSION.SDK_INT < 34) {
+            try {
+                (surfaceControl.getMethod("getInternalDisplayToken").invoke(null) as IBinder?)?.let { tokens += it }
+            } catch (t: Throwable) {
+                Log.w(TAG, "getInternalDisplayToken failed: $t")
+            }
+        }
+        return tokens
+    }
+
+    /** Physical ids of the displays Android itself classifies as built-in. */
+    private fun internalPhysicalDisplayIds(): List<Long> {
+        val result = ArrayList<Long>()
+        try {
+            val global = Class.forName("android.hardware.display.DisplayManagerGlobal")
+                .getMethod("getInstance").invoke(null)!!
+            val displayIds = global.javaClass.getMethod("getDisplayIds").invoke(global) as IntArray
+            val getDisplayInfo = global.javaClass.getMethod("getDisplayInfo", INT)
+            for (displayId in displayIds) {
+                val info = getDisplayInfo.invoke(global, displayId) ?: continue
+                if (info.javaClass.getField("type").getInt(info) != DISPLAY_TYPE_INTERNAL) continue
+                val address = info.javaClass.getField("address").get(info) ?: continue
+                val getPhysicalId = try {
+                    address.javaClass.getMethod("getPhysicalDisplayId")
+                } catch (e: NoSuchMethodException) {
+                    continue
+                }
+                result += getPhysicalId.invoke(address) as Long
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not enumerate built-in displays: $t")
+        }
+        return result
+    }
+
+    private fun physicalDisplayToken(physicalId: Long): IBinder? {
+        val long = Long::class.javaPrimitiveType
+        try {
+            return surfaceControl.getMethod("getPhysicalDisplayToken", long).invoke(null, physicalId) as IBinder?
+        } catch (e: NoSuchMethodException) {
+            // Android 14+: fall through to DisplayControl.
+        } catch (t: Throwable) {
+            Log.w(TAG, "SurfaceControl.getPhysicalDisplayToken failed: $t")
+        }
+        return try {
+            displayControl?.getMethod("getPhysicalDisplayToken", long)?.invoke(null, physicalId) as IBinder?
+        } catch (t: Throwable) {
+            Log.w(TAG, "DisplayControl.getPhysicalDisplayToken failed: $t")
+            null
+        }
+    }
+
+    // ---------------------------------------------------------------- activities
+
+    override fun startActivityOnDisplay(intent: Intent?, displayId: Int): Boolean {
+        intent ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options: Bundle = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
+        try {
+            val activityManager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
+            val start = activityManager.javaClass.getMethod(
+                "startActivityAsUser",
+                Class.forName("android.app.IApplicationThread"), String::class.java, Intent::class.java,
+                String::class.java, IBinder::class.java, String::class.java, INT, INT,
+                Class.forName("android.app.ProfilerInfo"), Bundle::class.java, INT,
+            )
+            val result = start.invoke(
+                activityManager, null, ShellContext.PACKAGE_NAME, intent, null, null, null, 0, 0, null,
+                options, USER_CURRENT,
+            ) as Int
+            if (result >= 0) return true
+            Log.w(TAG, "startActivityAsUser returned $result for $intent")
+        } catch (t: Throwable) {
+            Log.w(TAG, "startActivityAsUser failed, trying the am command: $t")
+        }
+        // Same request through the command line tool, which keeps working when signatures change.
+        val component = intent.component?.flattenToShortString() ?: return false
+        if (component.contains('\'')) return false
+        val output = exec("am start --display $displayId -n '$component'")
+        return !output.contains("Error", ignoreCase = true) && !output.contains("Exception")
+    }
+
+    override fun forceStopPackage(packageName: String?) {
+        packageName ?: return
+        if (!PACKAGE_NAME_PATTERN.matches(packageName)) return
+        exec("am force-stop $packageName")
+    }
+
+    // ---------------------------------------------------------------- shell
+
+    override fun exec(command: String?): String {
+        command ?: return ""
+        return try {
+            val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+            val output = StringBuffer()
+            // Drain on a separate thread so a command that never closes its output cannot hang us.
+            val reader = Thread {
+                try {
+                    val buffer = CharArray(4096)
+                    process.inputStream.reader().use { stream ->
+                        while (output.length < MAX_EXEC_OUTPUT) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            output.append(buffer, 0, read)
+                        }
+                    }
+                } catch (ignored: Throwable) {
+                }
+            }
+            reader.isDaemon = true
+            reader.start()
+            if (!process.waitFor(EXEC_TIMEOUT_SECONDS, TimeUnit.SECONDS)) process.destroyForcibly()
+            reader.join(1000)
+            output.toString()
+        } catch (t: Throwable) {
+            "Error: $t"
+        }
+    }
+
+    companion object {
+        const val VERSION = 1
+        private const val TAG = "UnrealVisionPriv"
+
+        const val IME_POLICY_LOCAL = 0
+        const val IME_POLICY_FALLBACK_DISPLAY = 1
+
+        private val INT = Int::class.javaPrimitiveType
+        private val PACKAGE_NAME_PATTERN = Regex("[A-Za-z0-9_.]+")
+
+        private const val USER_CURRENT = -2
+        private const val INJECT_MODE_ASYNC = 0
+        private const val POWER_MODE_OFF = 0
+        private const val POWER_MODE_NORMAL = 2
+        private const val DISPLAY_TYPE_INTERNAL = 1
+        private const val MAX_EXEC_OUTPUT = 64 * 1024
+        private const val EXEC_TIMEOUT_SECONDS = 10L
+
+        private const val FLAG_PUBLIC = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+        private const val FLAG_OWN_CONTENT_ONLY = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+        private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
+        private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
+        private const val FLAG_TRUSTED = 1 shl 10
+        private const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
+        private const val FLAG_ALWAYS_UNLOCKED = 1 shl 12
+        private const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
+        private const val FLAG_OWN_FOCUS = 1 shl 14
+        private const val FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
+        private const val FLAGS_ANDROID_13 =
+            FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
+    }
+}

@@ -1,0 +1,308 @@
+package com.unrealvision.scene
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.SurfaceTexture
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.unrealvision.WindowMode
+import com.unrealvision.core.layout.SceneLayout
+import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Ui
+
+/**
+ * Draws one [VdWindow]: an optional title bar, the picture of its virtual display, and (for
+ * floating windows) a resize grip. Pointer events over the picture are forwarded to the display.
+ */
+@SuppressLint("ViewConstructor")
+class VdWindowView(
+    context: Context,
+    private val ui: Ui,
+    val window: VdWindow,
+    private val controller: WindowController,
+) : FrameLayout(context) {
+
+    private val content = VdSurfaceView(context, window, controller)
+    private var titleBar: LinearLayout? = null
+    private var titleLabel: TextView? = null
+    private var maximizeButton: TextView? = null
+    private var grip: View? = null
+    private var builtForMode: WindowMode? = null
+    private var builtBarHeight = -1
+    private var focusedLook: Boolean? = null
+
+    init {
+        clipChildren = true
+        addView(content)
+        sync()
+    }
+
+    /** Brings the view in line with the window's state and the controller's mode. */
+    fun sync() {
+        val barHeight = controller.titleBarHeight
+        if (builtForMode != controller.mode || builtBarHeight != barHeight) buildChrome(barHeight)
+        titleLabel?.let { if (it.text.toString() != window.title) it.text = window.title }
+        maximizeButton?.text = if (window.restoreBounds != null) "❐" else "▢"
+
+        val params = layoutParams as? LayoutParams ?: LayoutParams(0, 0)
+        val bounds = window.bounds
+        if (params.width != bounds.width || params.height != bounds.height ||
+            params.leftMargin != bounds.left || params.topMargin != bounds.top
+        ) {
+            params.width = bounds.width
+            params.height = bounds.height
+            params.leftMargin = bounds.left
+            params.topMargin = bounds.top
+            params.gravity = Gravity.TOP or Gravity.START
+            layoutParams = params
+        }
+
+        val focused = controller.focused === window && barHeight > 0
+        if (focusedLook != focused) {
+            focusedLook = focused
+            titleBar?.setBackgroundColor(if (focused) Palette.CARD_PRESSED else Palette.CARD)
+            titleLabel?.setTextColor(if (focused) Palette.TEXT else Palette.TEXT_DIM)
+        }
+        content.syncBufferSize()
+    }
+
+    fun syncBufferSize() = content.syncBufferSize()
+
+    private fun buildChrome(barHeight: Int) {
+        builtForMode = controller.mode
+        builtBarHeight = barHeight
+        focusedLook = null
+        titleBar?.let { removeView(it) }
+        grip?.let { removeView(it) }
+        titleBar = null
+        titleLabel = null
+        maximizeButton = null
+        grip = null
+
+        val contentParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        contentParams.topMargin = barHeight
+        content.layoutParams = contentParams
+        if (barHeight <= 0) return
+
+        val floating = controller.mode == WindowMode.FLOATING
+        val bar = ui.row()
+        bar.setBackgroundColor(Palette.CARD)
+        bar.setPadding(ui.dp(10), 0, 0, 0)
+        val title = ui.singleLine(ui.label(window.title, 12f, Palette.TEXT_DIM))
+        bar.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        if (floating) {
+            val maximize = barButton("▢") { controller.toggleMaximize(window) }
+            bar.addView(maximize, LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight))
+            maximizeButton = maximize
+        }
+        bar.addView(barButton("✕") { controller.close(window) }, LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight))
+        bar.setOnTouchListener(TitleDrag())
+        addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, barHeight))
+        titleBar = bar
+        titleLabel = title
+
+        if (floating) {
+            val handle = ResizeGrip(context)
+            val size = ui.dp(22)
+            val params = LayoutParams(size, size)
+            params.gravity = Gravity.BOTTOM or Gravity.END
+            addView(handle, params)
+            grip = handle
+        }
+    }
+
+    private fun barButton(symbol: String, onClick: () -> Unit): TextView {
+        val view = ui.label(symbol, 13f, Palette.TEXT)
+        view.gravity = Gravity.CENTER
+        view.background = ui.pressable(0, Palette.STROKE, 0f)
+        view.isClickable = true
+        view.setOnClickListener { onClick() }
+        return view
+    }
+
+    /** Dragging the title bar moves a floating window; touching it focuses the window. */
+    private inner class TitleDrag : OnTouchListener {
+        private var lastX = 0f
+        private var lastY = 0f
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = event.rawX
+                    lastY = event.rawY
+                    controller.focus(window)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - lastX).toInt()
+                    val dy = (event.rawY - lastY).toInt()
+                    if (dx != 0 || dy != 0) {
+                        lastX += dx
+                        lastY += dy
+                        controller.moveBy(window, dx, dy)
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    /** The corner handle of a floating window. */
+    private inner class ResizeGrip(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val triangle = Path()
+        private var lastX = 0f
+        private var lastY = 0f
+
+        init {
+            paint.color = Palette.ACCENT
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            triangle.reset()
+            triangle.moveTo(w.toFloat(), 0f)
+            triangle.lineTo(w.toFloat(), h.toFloat())
+            triangle.lineTo(0f, h.toFloat())
+            triangle.close()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.drawPath(triangle, paint)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = event.rawX
+                    lastY = event.rawY
+                    controller.focus(window)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - lastX).toInt()
+                    val dy = (event.rawY - lastY).toInt()
+                    if (dx != 0 || dy != 0) {
+                        lastX += dx
+                        lastY += dy
+                        controller.resizeBy(window, dx, dy)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> controller.finishResize()
+            }
+            return true
+        }
+    }
+}
+
+/**
+ * Shows the output of a virtual display and passes pointer input back to it, translated from
+ * view coordinates to the display's own pixels.
+ */
+@SuppressLint("ViewConstructor")
+private class VdSurfaceView(
+    context: Context,
+    private val window: VdWindow,
+    private val controller: WindowController,
+) : TextureView(context), TextureView.SurfaceTextureListener {
+
+    private var surface: Surface? = null
+    private var bufferWidth = 0
+    private var bufferHeight = 0
+    private val properties = Array(MAX_POINTERS) { MotionEvent.PointerProperties() }
+    private val coords = Array(MAX_POINTERS) { MotionEvent.PointerCoords() }
+
+    init {
+        surfaceTextureListener = this
+        isOpaque = true
+    }
+
+    /** The buffer always has the display's resolution; the view scales it to its own size. */
+    fun syncBufferSize() {
+        val texture = surfaceTexture ?: return
+        val width = window.contentWidth
+        val height = window.contentHeight
+        if (width <= 0 || height <= 0 || (width == bufferWidth && height == bufferHeight)) return
+        bufferWidth = width
+        bufferHeight = height
+        texture.setDefaultBufferSize(width, height)
+    }
+
+    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        bufferWidth = 0
+        syncBufferSize()
+        val created = Surface(texture)
+        surface = created
+        controller.attachSurface(window, created)
+    }
+
+    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+        // TextureView resets the buffer to the view size whenever the view is resized.
+        bufferWidth = 0
+        syncBufferSize()
+    }
+
+    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        surface?.let {
+            controller.detachSurface(window, it)
+            it.release()
+        }
+        surface = null
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) controller.focus(window)
+        forward(event)
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        forward(event)
+        return true
+    }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        forward(event)
+        return true
+    }
+
+    private fun forward(event: MotionEvent) {
+        val displayId = window.displayId
+        if (displayId < 0 || width <= 0 || height <= 0) return
+        val count = event.pointerCount.coerceAtMost(MAX_POINTERS)
+        for (i in 0 until count) {
+            event.getPointerProperties(i, properties[i])
+            event.getPointerCoords(i, coords[i])
+            coords[i].x = SceneLayout.toContentX(coords[i].x, width, window.contentWidth)
+            coords[i].y = SceneLayout.toContentY(coords[i].y, height, window.contentHeight)
+        }
+        // A fresh event in the display's own coordinates: an injected event's transform is not
+        // honoured on every Android version.
+        val copy = MotionEvent.obtain(
+            event.downTime, event.eventTime, event.action, count, properties, coords,
+            event.metaState, event.buttonState, 1f, 1f, event.deviceId, 0, event.source, 0,
+        )
+        try {
+            PrivilegedClient.call(Unit) { it.injectMotion(copy, displayId) }
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    private companion object {
+        const val MAX_POINTERS = 4
+    }
+}

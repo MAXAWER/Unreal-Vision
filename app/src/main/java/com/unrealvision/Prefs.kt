@@ -1,0 +1,190 @@
+package com.unrealvision
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.unrealvision.core.layout.Anchor
+import com.unrealvision.core.layout.Eye
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+/** How apps are shown on the glasses. */
+enum class WindowMode(val needsPrivileges: Boolean) {
+    /** Apps run directly on the glasses' display: native refresh rate, protected video works. */
+    NATIVE(false),
+
+    /** One virtual screen with a freely chosen resolution, size and position. */
+    VIRTUAL(true),
+
+    /** Movable, resizable windows over a black (see-through) background. */
+    FLOATING(true),
+
+    /** Two apps side by side. */
+    SPLIT(true),
+
+    /** One small window shown to a single eye. */
+    MONO(true),
+}
+
+enum class PointerStyle { TOUCH, MOUSE }
+
+enum class ControlMode { TOUCHPAD, AIR_MOUSE }
+
+enum class GyroSource { PHONE, GLASSES }
+
+/** All user settings, persisted in SharedPreferences. Read and written on the main thread. */
+class Prefs(context: Context) {
+    private val store: SharedPreferences =
+        context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val listeners = ArrayList<() -> Unit>()
+    private var batchDepth = 0
+    private var changedInBatch = false
+
+    // Display
+    var windowMode: WindowMode by enumPref("window_mode", WindowMode.NATIVE)
+    var refreshRate: Int by intPref("refresh_rate", 120)
+    var nativeDpi: Int by intPref("native_dpi", 0)
+
+    // Virtual screen
+    var virtualWidth: Int by intPref("virtual_width", 1920)
+    var virtualHeight: Int by intPref("virtual_height", 1080)
+    var virtualDpi: Int by intPref("virtual_dpi", 240)
+    var screenScale: Int by intPref("screen_scale", 100)
+    var screenOffsetX: Int by intPref("screen_offset_x", 0)
+    var screenOffsetY: Int by intPref("screen_offset_y", 0)
+
+    // Floating windows
+    var floatWidth: Int by intPref("float_width", 1000)
+    var floatHeight: Int by intPref("float_height", 640)
+    var floatDpi: Int by intPref("float_dpi", 240)
+
+    // Split screen
+    var splitRatio: Int by intPref("split_ratio", 50)
+    var splitDpi: Int by intPref("split_dpi", 240)
+
+    // Single-eye mini window
+    var monoEye: Eye by enumPref("mono_eye", Eye.RIGHT)
+    var monoAnchor: Anchor by enumPref("mono_anchor", Anchor.BOTTOM_RIGHT)
+    var monoWidth: Int by intPref("mono_width", 480)
+    var monoHeight: Int by intPref("mono_height", 860)
+    var monoDpi: Int by intPref("mono_dpi", 200)
+
+    // Pointer
+    var controlMode: ControlMode by enumPref("control_mode", ControlMode.TOUCHPAD)
+    var pointerStyle: PointerStyle by enumPref("pointer_style", PointerStyle.TOUCH)
+    var touchpadSensitivity: Float by floatPref("touchpad_sensitivity", 1f)
+    var touchpadAcceleration: Float by floatPref("touchpad_acceleration", 1f)
+    var scrollSpeed: Float by floatPref("scroll_speed", 1f)
+    var naturalScroll: Boolean by boolPref("natural_scroll", true)
+    var tapDrag: Boolean by boolPref("tap_drag", false)
+    var cursorScale: Float by floatPref("cursor_scale", 1f)
+    var cursorAutoHideSeconds: Int by intPref("cursor_auto_hide", 4)
+    var haptics: Boolean by boolPref("haptics", true)
+
+    // Gyroscope (air mouse)
+    var gyroSource: GyroSource by enumPref("gyro_source", GyroSource.PHONE)
+    var gyroSensitivityX: Float by floatPref("gyro_sensitivity_x", 1f)
+    var gyroSensitivityY: Float by floatPref("gyro_sensitivity_y", 1f)
+    var gyroSmoothing: Float by floatPref("gyro_smoothing", 0.5f)
+    var gyroDeadZone: Float by floatPref("gyro_dead_zone", 0.012f)
+    var gyroAcceleration: Float by floatPref("gyro_acceleration", 0.3f)
+    var gyroInvertX: Boolean by boolPref("gyro_invert_x", false)
+    var gyroInvertY: Boolean by boolPref("gyro_invert_y", false)
+    var gyroRollCompensation: Boolean by boolPref("gyro_roll_compensation", true)
+
+    // Behaviour
+    var keyboardOnPhone: Boolean by boolPref("keyboard_on_phone", true)
+    var closeAppsWithWindow: Boolean by boolPref("close_apps_with_window", true)
+    var touchpadWhileScreenOff: Boolean by boolPref("touchpad_while_screen_off", true)
+    var volumeKeysAsButtons: Boolean by boolPref("volume_keys_as_buttons", false)
+    var uiScale: Float by floatPref("ui_scale", 1f)
+    var screenOffHintSeen: Boolean by boolPref("screen_off_hint_seen", false)
+
+    /** Packages launched recently, most recent first. */
+    var recentApps: List<String>
+        get() = store.getString("recent_apps", "").orEmpty().split('|').filter { it.isNotEmpty() }
+        set(value) {
+            store.edit().putString("recent_apps", value.take(MAX_RECENT).joinToString("|")).apply()
+        }
+
+    fun noteAppLaunched(packageName: String) {
+        recentApps = listOf(packageName) + recentApps.filter { it != packageName }
+    }
+
+    fun addListener(listener: () -> Unit) {
+        listeners += listener
+    }
+
+    fun removeListener(listener: () -> Unit) {
+        listeners -= listener
+    }
+
+    /** Applies several changes and notifies the listeners once, at the end. */
+    fun batch(block: Prefs.() -> Unit) {
+        batchDepth++
+        try {
+            block()
+        } finally {
+            batchDepth--
+            if (batchDepth == 0 && changedInBatch) {
+                changedInBatch = false
+                changed()
+            }
+        }
+    }
+
+    private fun changed() {
+        if (batchDepth > 0) {
+            changedInBatch = true
+            return
+        }
+        for (listener in ArrayList(listeners)) listener()
+    }
+
+    private fun intPref(key: String, default: Int) = object : ReadWriteProperty<Prefs, Int> {
+        override fun getValue(thisRef: Prefs, property: KProperty<*>): Int = store.getInt(key, default)
+
+        override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Int) {
+            if (store.getInt(key, default) == value) return
+            store.edit().putInt(key, value).apply()
+            changed()
+        }
+    }
+
+    private fun floatPref(key: String, default: Float) = object : ReadWriteProperty<Prefs, Float> {
+        override fun getValue(thisRef: Prefs, property: KProperty<*>): Float = store.getFloat(key, default)
+
+        override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Float) {
+            if (store.getFloat(key, default) == value) return
+            store.edit().putFloat(key, value).apply()
+            changed()
+        }
+    }
+
+    private fun boolPref(key: String, default: Boolean) = object : ReadWriteProperty<Prefs, Boolean> {
+        override fun getValue(thisRef: Prefs, property: KProperty<*>): Boolean = store.getBoolean(key, default)
+
+        override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Boolean) {
+            if (store.getBoolean(key, default) == value) return
+            store.edit().putBoolean(key, value).apply()
+            changed()
+        }
+    }
+
+    private inline fun <reified T : Enum<T>> enumPref(key: String, default: T) =
+        object : ReadWriteProperty<Prefs, T> {
+            override fun getValue(thisRef: Prefs, property: KProperty<*>): T {
+                val name = store.getString(key, null) ?: return default
+                return enumValues<T>().firstOrNull { it.name == name } ?: default
+            }
+
+            override fun setValue(thisRef: Prefs, property: KProperty<*>, value: T) {
+                if (getValue(thisRef, property) == value) return
+                store.edit().putString(key, value.name).apply()
+                changed()
+            }
+        }
+
+    private companion object {
+        const val MAX_RECENT = 12
+    }
+}

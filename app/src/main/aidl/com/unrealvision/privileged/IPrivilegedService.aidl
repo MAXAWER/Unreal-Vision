@@ -1,0 +1,49 @@
+package com.unrealvision.privileged;
+
+import android.content.Intent;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+
+/**
+ * Operations that need shell (adb) privileges. The implementation runs in a separate process
+ * started by Shizuku with uid 2000 (or 0 on rooted devices).
+ */
+interface IPrivilegedService {
+    /** Reserved by Shizuku: asks the service process to exit. */
+    void destroy() = 16777114;
+
+    int getVersion() = 1;
+    int getUid() = 2;
+
+    /**
+     * Hands the service a token owned by the app. When the app process dies the service puts the
+     * phone panel back on, releases its virtual displays and exits.
+     */
+    void attachClient(IBinder token) = 3;
+
+    /** Creates a virtual display rendering into [surface] (may be null). Returns its id, or -1. */
+    int createVirtualDisplay(String name, int width, int height, int dpi, in Surface surface,
+            float refreshRate, boolean destroyContentOnRemoval) = 10;
+    void setVirtualDisplaySurface(int displayId, in Surface surface) = 11;
+    void resizeVirtualDisplay(int displayId, int width, int height, int dpi) = 12;
+    void releaseVirtualDisplay(int displayId) = 13;
+    void releaseAllVirtualDisplays() = 14;
+    /** policy: 0 = keyboard on that display, 1 = keyboard on the phone, 2 = hidden. */
+    void setDisplayImePolicy(int displayId, int policy) = 15;
+
+    /** Injected in call order; the events are delivered to [displayId]. */
+    oneway void injectMotion(in MotionEvent event, int displayId) = 20;
+    oneway void injectKey(in KeyEvent event, int displayId) = 21;
+
+    /** Switches the phone's own panel off or on without putting the device to sleep. */
+    boolean setPhonePanelPower(boolean on) = 30;
+    boolean isPhonePanelOff() = 31;
+
+    /** Starts an activity on [displayId] as the shell user. Returns true when it was accepted. */
+    boolean startActivityOnDisplay(in Intent intent, int displayId) = 40;
+    void forceStopPackage(String packageName) = 41;
+
+    /** Runs a shell command and returns its combined output. */
+    String exec(String command) = 50;
+}

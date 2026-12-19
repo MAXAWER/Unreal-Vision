@@ -1,0 +1,215 @@
+package com.unrealvision.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.unrealvision.WindowMode
+import com.unrealvision.session.VisionSession
+
+/**
+ * The launcher shown on the glasses: installed apps, the open windows, the window mode switch
+ * and all settings. Driven entirely by the cursor.
+ */
+@SuppressLint("ViewConstructor")
+class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context) {
+    private enum class Tab(val title: String) {
+        APPS("Приложения"), WINDOWS("Окна"), SETTINGS("Настройки")
+    }
+
+    private var tab = Tab.APPS
+    private val tabChips = LinkedHashMap<Tab, TextView>()
+    private val modeChips = LinkedHashMap<WindowMode, TextView>()
+    private val status = ui.singleLine(ui.label("", 12f, Palette.TEXT_DIM))
+    private val hideButton = ui.button("Скрыть", size = 13f) { VisionSession.setLauncherVisible(false) }
+    private val body = FrameLayout(context)
+
+    private val adapter = AppAdapter()
+    private val grid = GridView(context)
+    private val loading = ui.label("Загрузка списка приложений…", 14f, Palette.TEXT_DIM)
+    private val windowsColumn = ui.column()
+    private val windowsScroll = ScrollView(context)
+    private var settings: SettingsPanel? = null
+    private var apps: List<AppEntry> = emptyList()
+
+    init {
+        orientation = VERTICAL
+        background = ui.rounded(Palette.PANEL, 18f, Palette.STROKE)
+        setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(14))
+        // Clicks on the panel itself must not fall through to the windows underneath.
+        isClickable = true
+
+        val header = ui.row()
+        for (entry in Tab.entries) {
+            val chip = ui.chip(entry.title, false, 15f) { select(entry) }
+            tabChips[entry] = chip
+            header.addView(chip, ui.lp(right = 8))
+        }
+        header.addView(View(context), LayoutParams(0, 1, 1f))
+        header.addView(hideButton)
+        addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        val modes = ui.row()
+        modes.addView(ui.label("Режим:", 13f, Palette.TEXT_DIM), ui.lp(right = 10))
+        for ((mode, title) in MODE_TITLES) {
+            val chip = ui.chip(title, false, 13f) { VisionSession.setMode(mode) }
+            modeChips[mode] = chip
+            modes.addView(chip, ui.lp(right = 6))
+        }
+        val modeScroller = HorizontalScrollView(context)
+        modeScroller.isHorizontalScrollBarEnabled = false
+        modeScroller.addView(modes)
+        addView(modeScroller, ui.lp(Ui.MATCH, Ui.WRAP, top = 10))
+        addView(status, ui.lp(Ui.MATCH, Ui.WRAP, top = 8, bottom = 8))
+
+        grid.numColumns = GridView.AUTO_FIT
+        grid.columnWidth = ui.dp(112)
+        grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
+        grid.verticalSpacing = ui.dp(6)
+        grid.selector = ColorDrawable(Color.TRANSPARENT)
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, position, _ -> VisionSession.launchApp(adapter.getItem(position)) }
+        body.addView(grid, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        body.addView(loading, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
+
+        windowsScroll.addView(windowsColumn, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        body.addView(windowsScroll, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+
+        select(Tab.APPS)
+        AppRepository.load(context) { loaded ->
+            apps = loaded
+            loading.visibility = View.GONE
+            refresh()
+        }
+    }
+
+    /** Re-reads everything that can change behind the launcher's back. */
+    fun refresh() {
+        val current = VisionSession.prefs.windowMode
+        for ((mode, chip) in modeChips) ui.setChipSelected(chip, mode == current)
+        status.text = VisionSession.statusLine()
+        hideButton.visibility = if (VisionSession.canHideLauncher) View.VISIBLE else View.INVISIBLE
+        adapter.setItems(AppRepository.withRecentFirst(apps, VisionSession.prefs.recentApps))
+        if (tab == Tab.WINDOWS) buildWindowList()
+    }
+
+    private fun select(next: Tab) {
+        tab = next
+        for ((entry, chip) in tabChips) ui.setChipSelected(chip, entry == next)
+        grid.visibility = if (next == Tab.APPS) View.VISIBLE else View.GONE
+        loading.visibility = if (next == Tab.APPS && apps.isEmpty()) View.VISIBLE else View.GONE
+        windowsScroll.visibility = if (next == Tab.WINDOWS) View.VISIBLE else View.GONE
+        if (next == Tab.SETTINGS && settings == null) {
+            val panel = SettingsPanel(context, ui, VisionSession.prefs)
+            body.addView(panel, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            settings = panel
+        }
+        settings?.visibility = if (next == Tab.SETTINGS) View.VISIBLE else View.GONE
+        if (next == Tab.WINDOWS) buildWindowList()
+    }
+
+    private fun buildWindowList() {
+        windowsColumn.removeAllViews()
+        val controller = VisionSession.windows
+        if (!VisionSession.prefs.windowMode.needsPrivileges) {
+            windowsColumn.addView(
+                ui.label(
+                    "В прямом режиме приложение занимает весь экран очков. Вернуться сюда — тап тремя пальцами по тачпаду или кнопка «Домой» на телефоне.",
+                    14f, Palette.TEXT_DIM,
+                ),
+                ui.lp(Ui.MATCH, Ui.WRAP, top = 12),
+            )
+            return
+        }
+        if (controller.windows.isEmpty()) {
+            windowsColumn.addView(
+                ui.label("Открытых окон нет. Выберите приложение на вкладке «Приложения».", 14f, Palette.TEXT_DIM),
+                ui.lp(Ui.MATCH, Ui.WRAP, top = 12),
+            )
+            return
+        }
+        for (window in ArrayList(controller.windows)) {
+            val row = ui.row()
+            row.background = ui.rounded(Palette.CARD, 12f)
+            row.setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(8))
+            val title = if (window.title.isEmpty()) "Окно ${window.key}" else window.title
+            val details = "${window.contentWidth}×${window.contentHeight}, ${window.dpi} dpi"
+            val text = ui.column()
+            text.addView(ui.singleLine(ui.label(title, 15f)))
+            text.addView(ui.label(details, 12f, Palette.TEXT_DIM), ui.lp(top = 3))
+            row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(
+                ui.button("Показать", size = 13f) {
+                    controller.focus(window)
+                    VisionSession.setLauncherVisible(false)
+                },
+                ui.lp(right = 8),
+            )
+            row.addView(ui.button("Закрыть", size = 13f) { controller.close(window) })
+            windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
+        }
+        windowsColumn.addView(ui.button("Закрыть все окна") { controller.closeAll() }, ui.lp(top = 10))
+    }
+
+    private inner class AppAdapter : BaseAdapter() {
+        private var items: List<AppEntry> = emptyList()
+
+        fun setItems(next: List<AppEntry>) {
+            if (next == items) return
+            items = next
+            notifyDataSetChanged()
+        }
+
+        override fun getCount(): Int = items.size
+
+        override fun getItem(position: Int): AppEntry = items[position]
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val cell = convertView as? LinearLayout ?: createCell()
+            val entry = items[position]
+            (cell.getChildAt(0) as ImageView).setImageBitmap(entry.icon)
+            (cell.getChildAt(1) as TextView).text = entry.label
+            return cell
+        }
+
+        private fun createCell(): LinearLayout {
+            val cell = ui.column()
+            cell.gravity = Gravity.CENTER_HORIZONTAL
+            cell.setPadding(ui.dp(6), ui.dp(10), ui.dp(6), ui.dp(8))
+            cell.background = ui.pressable(0, Palette.CARD_PRESSED, 14f)
+            val icon = ImageView(context)
+            cell.addView(icon, LayoutParams(ui.dp(54), ui.dp(54)))
+            val label = ui.label("", 12f)
+            label.gravity = Gravity.CENTER
+            label.maxLines = 2
+            label.minLines = 2
+            label.ellipsize = android.text.TextUtils.TruncateAt.END
+            cell.addView(label, ui.lp(Ui.MATCH, Ui.WRAP, top = 7))
+            return cell
+        }
+    }
+
+    companion object {
+        val MODE_TITLES: List<Pair<WindowMode, String>> = listOf(
+            WindowMode.NATIVE to "Прямой",
+            WindowMode.VIRTUAL to "Экран",
+            WindowMode.FLOATING to "Окна",
+            WindowMode.SPLIT to "Сплит",
+            WindowMode.MONO to "Мини",
+        )
+    }
+}
