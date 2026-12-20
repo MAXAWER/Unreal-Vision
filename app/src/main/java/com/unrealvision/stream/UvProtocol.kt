@@ -113,6 +113,23 @@ object UvProtocol {
     /** One wheel notch. */
     const val WHEEL_NOTCH = 120
 
+    // Video datagrams (host -> phone).
+    const val VIDEO_MAGIC = 0x56
+    const val VIDEO_HEADER_SIZE = 24
+    const val VIDEO_PAYLOAD_SIZE = 1176
+    const val VIDEO_GROUP = 8
+    const val VIDEO_KEYFRAME = 1
+    const val VIDEO_PARITY = 2
+    const val VIDEO_HEVC = 4
+
+    // Audio datagrams (host -> phone): PCM s16le, interleaved.
+    const val AUDIO_MAGIC = 0x41
+    const val AUDIO_HEADER_SIZE = 16
+    const val AUDIO_SAMPLE_RATE = 48000
+
+    // Head pose datagrams (phone -> host).
+    const val POSE_MAGIC = 0x50
+
     private val DISCOVERY_REQUEST_MAGIC = "UVLD".toByteArray(Charsets.US_ASCII)
     private val DISCOVERY_REPLY_MAGIC = "UVLA".toByteArray(Charsets.US_ASCII)
     const val HOST_ID_SIZE = 16
