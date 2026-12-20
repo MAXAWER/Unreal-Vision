@@ -48,8 +48,8 @@ class VideoDecoder(private val events: Events) {
     private val lock = Any()
     private val pending = ArrayDeque<Pending>() // guarded by lock
     private var drainPosted = false // guarded by lock
+    private var needKeyframe = true // guarded by lock
     @Volatile private var accepting = false
-    @Volatile private var needKeyframe = true
 
     // Decoder thread only.
     private var codec: MediaCodec? = null
@@ -76,7 +76,7 @@ class VideoDecoder(private val events: Events) {
             this.width = width
             this.height = height
             maxInputSize = maxOf(1 shl 20, width * height * 3 / 2)
-            recreate(dropState = true)
+            recreate()
         }
     }
 
@@ -102,10 +102,11 @@ class VideoDecoder(private val events: Events) {
 
     /** Hands over a complete frame; called on the network thread right after it was assembled. */
     fun submit(frame: Frame) {
-        if (!accepting || (needKeyframe && !frame.keyframe)) return
+        if (!accepting) return
         var overflow = false
         var post = false
         synchronized(lock) {
+            if (needKeyframe && !frame.keyframe) return
             when {
                 // Nothing queued before a keyframe is still needed: decoding it would only delay the picture.
                 frame.keyframe -> pending.clear()
@@ -113,6 +114,7 @@ class VideoDecoder(private val events: Events) {
             }
             if (overflow) {
                 pending.clear()
+                needKeyframe = true
             } else {
                 needKeyframe = false
                 pending.addLast(Pending(frame, System.nanoTime()))
@@ -124,7 +126,6 @@ class VideoDecoder(private val events: Events) {
         }
         if (overflow) {
             Log.w(TAG, "decoder is behind, waiting for a keyframe")
-            needKeyframe = true
             events.onKeyframeNeeded()
         } else if (post) {
             handler.post(drainRunnable)
@@ -167,13 +168,21 @@ class VideoDecoder(private val events: Events) {
                 Log.w(TAG, "could not switch the output surface, recreating the decoder", e)
             }
         }
-        recreate(dropState = true)
+        recreate()
     }
 
-    /** Builds a codec for the current settings; [dropState] when frames already queued are useless. */
-    private fun recreate(dropState: Boolean) {
-        releaseCodec(dropState)
+    /**
+     * Builds a codec for the current settings. It starts from an empty queue and a keyframe: frames
+     * that came while there was no codec cannot be decoded by the new one.
+     */
+    private fun recreate() {
+        releaseCodec()
+        synchronized(lock) {
+            pending.clear()
+            needKeyframe = true
+        }
         if (!configured || surface == null || failed) return
+        events.onKeyframeNeeded()
         accepting = true
         if (!createCodec()) {
             accepting = false
@@ -245,16 +254,15 @@ class VideoDecoder(private val events: Events) {
             emptyList()
         }
 
-    private fun releaseCodec(dropState: Boolean = true) {
+    private fun releaseCodec() {
+        accepting = false
         val c = codec ?: return
         codec = null
-        accepting = false
         freeInputs.clear()
         captureTimes.clear()
-        if (dropState) {
-            synchronized(lock) { pending.clear() }
+        synchronized(lock) {
+            pending.clear()
             needKeyframe = true
-            events.onKeyframeNeeded()
         }
         try {
             c.stop()
@@ -281,7 +289,7 @@ class VideoDecoder(private val events: Events) {
                     // A keyframe larger than the codec's input buffers: make them bigger.
                     Log.w(TAG, "frame of ${data.size} bytes does not fit ${buffer.capacity()}")
                     maxInputSize = data.size + data.size / 2
-                    recreate(dropState = true)
+                    recreate()
                     return
                 }
                 buffer.clear()
@@ -345,7 +353,7 @@ class VideoDecoder(private val events: Events) {
             return
         }
         // Not from inside the codec's own callback.
-        handler.post { recreate(dropState = true) }
+        handler.post { recreate() }
     }
 
     private fun giveUp() {

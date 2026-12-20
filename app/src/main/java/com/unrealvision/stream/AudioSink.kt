@@ -39,7 +39,11 @@ class AudioSink {
     }
 
     private fun play() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        } catch (e: SecurityException) {
+            // Normal priority then.
+        }
         try {
             while (running) {
                 val j = jitter

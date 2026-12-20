@@ -87,6 +87,7 @@ class UvLinkClient(context: Context, private val listener: Listener) {
     private val session = AtomicReference<SessionJob?>()
     private val surfaceLock = Any()
     private var surface: Surface? = null // guarded by surfaceLock
+    private val liveDecoders = HashSet<VideoDecoder>() // guarded by surfaceLock: not yet released
 
     /** The last state given to the listener. */
     var state: State = State.IDLE
@@ -138,11 +139,16 @@ class UvLinkClient(context: Context, private val listener: Listener) {
         onWorker(s::run)
     }
 
-    /** Changes where the picture goes. With null it returns once the old surface is no longer drawn to. */
+    /**
+     * Changes where the picture goes. With null it returns once no decoder draws to the old surface
+     * any more, including that of a session still shutting down (as `surfaceDestroyed` requires).
+     */
     fun setSurface(surface: Surface?) {
         synchronized(surfaceLock) {
             this.surface = surface
-            session.get()?.decoder?.setSurface(surface)
+            val current = session.get()?.decoder
+            // A session that is ending gets no new surface; it only lets go of the old one.
+            for (d in liveDecoders) if (d === current || surface == null) d.setSurface(surface)
         }
     }
 
@@ -379,6 +385,7 @@ class UvLinkClient(context: Context, private val listener: Listener) {
         }
 
         private fun begin(channel: ControlChannel, started: UvProtocol.Started, media: DatagramSocket) {
+            if (cancelled) throw IOException("cancelled")
             this.started = started
             info = VideoInfo(started.width, started.height, started.fps, started.codec)
             val now = System.nanoTime()
@@ -388,6 +395,7 @@ class UvLinkClient(context: Context, private val listener: Listener) {
             val d = VideoDecoder(decoderEvents)
             synchronized(surfaceLock) {
                 decoder = d
+                liveDecoders.add(d)
                 d.setSurface(surface)
             }
             d.configure(started.codec, started.width, started.height)
@@ -444,7 +452,11 @@ class UvLinkClient(context: Context, private val listener: Listener) {
         }
 
         private fun receive(media: DatagramSocket, sessionId: Int) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
+            } catch (e: SecurityException) {
+                // Normal priority then.
+            }
             val assembler = assembler ?: return
             val buffer = ByteArray(MAX_DATAGRAM)
             val packet = DatagramPacket(buffer, buffer.size)
@@ -532,13 +544,19 @@ class UvLinkClient(context: Context, private val listener: Listener) {
             session.compareAndSet(this, null)
             closeQuietly(tcp)
             closeQuietly(udp)
+            // The surface first: a new session may be waiting for it.
+            decoder?.let { d ->
+                d.release()
+                synchronized(surfaceLock) {
+                    liveDecoders.remove(d)
+                    decoder = null
+                }
+            }
             writer?.let {
                 it.interrupt()
                 it.join(JOIN_MS)
             }
             receiver?.join(JOIN_MS)
-            val d = synchronized(surfaceLock) { decoder.also { decoder = null } }
-            d?.release()
             audio?.release()
             writer = null
             receiver = null
