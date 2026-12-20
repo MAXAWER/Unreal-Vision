@@ -157,7 +157,7 @@ class MainActivity : Activity() {
     }
 
     private fun addAccessItem() {
-        val title = "Встроенный доступ"
+        val title = ACCESS_TITLE
         val open = { startActivity(Intent(this, AccessSetupActivity::class.java)) }
         when (PrivilegedClient.state) {
             PrivilegedClient.State.READY -> if (PrivilegedClient.isUsbDebuggingOn) {
@@ -173,12 +173,13 @@ class MainActivity : Activity() {
                     "Исправить", open,
                 )
             }
-            PrivilegedClient.State.STARTING -> item(Level.OPTIONAL, title, "Запуск служебного процесса…")
+            PrivilegedClient.State.STARTING -> item(Level.OPTIONAL, title, "Запуск служебного процесса…", "Журнал", open)
             PrivilegedClient.State.STOPPED -> item(
                 Level.OPTIONAL, title,
-                PrivilegedClient.lastError ?: "Настроен, но служебный процесс не запущен (так бывает после перезагрузки).",
-                "Запустить",
-            ) { PrivilegedClient.ensureStarted(userInitiated = true) }
+                (PrivilegedClient.lastError ?: "Настроен, но служебный процесс не запущен (так бывает после перезагрузки).") +
+                    "\nЗапуск и журнал — на экране доступа.",
+                "Открыть", open,
+            )
             PrivilegedClient.State.UNPAIRED -> item(
                 Level.OPTIONAL, title,
                 PrivilegedClient.lastError
@@ -243,6 +244,11 @@ class MainActivity : Activity() {
         if (actionText != null && action != null) {
             card.addView(ui.button(actionText, size = 13f, onClick = action), ui.lp(left = 10))
         }
+        if (title == ACCESS_TITLE) {
+            // The access screen (with its log) can always be reached, whatever the card offers.
+            card.isClickable = true
+            card.setOnClickListener { startActivity(Intent(this, AccessSetupActivity::class.java)) }
+        }
         column.addView(card, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
     }
 
@@ -254,5 +260,9 @@ class MainActivity : Activity() {
         } catch (t: Throwable) {
             VisionSession.showMessage("Не удалось открыть: ${t.message}")
         }
+    }
+
+    private companion object {
+        const val ACCESS_TITLE = "Встроенный доступ"
     }
 }
