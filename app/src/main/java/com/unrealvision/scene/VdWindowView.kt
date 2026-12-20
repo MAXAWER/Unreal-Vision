@@ -45,10 +45,58 @@ class VdWindowView(
     private var builtMove = false
     private var focusedLook: Boolean? = null
 
+    /** A computer's mouse pointer, drawn from the shape and position the computer sends. */
+    private val remoteCursor = android.widget.ImageView(context)
+    private var remoteHotX = 0
+    private var remoteHotY = 0
+    private var remoteX = 0
+    private var remoteY = 0
+    private var remoteVisible = false
+
     init {
         clipChildren = true
         addView(content)
+        remoteCursor.visibility = View.GONE
+        remoteCursor.scaleType = android.widget.ImageView.ScaleType.FIT_XY
+        addView(remoteCursor, LayoutParams(0, 0))
         sync()
+    }
+
+    /** The computer's pointer looks like [bitmap], its hot spot at ([hotX], [hotY]). */
+    fun setRemoteCursorShape(bitmap: android.graphics.Bitmap?, hotX: Int, hotY: Int) {
+        remoteCursor.setImageBitmap(bitmap)
+        remoteHotX = hotX
+        remoteHotY = hotY
+        placeRemoteCursor()
+    }
+
+    /** The computer's pointer is at ([x], [y]) of its picture. */
+    fun setRemoteCursorPosition(x: Int, y: Int, visible: Boolean) {
+        remoteX = x
+        remoteY = y
+        remoteVisible = visible
+        placeRemoteCursor()
+    }
+
+    private fun placeRemoteCursor() {
+        val drawable = remoteCursor.drawable
+        if (!window.remote || !remoteVisible || drawable == null || window.contentWidth <= 0 || content.width <= 0) {
+            remoteCursor.visibility = View.GONE
+            return
+        }
+        val scale = content.width.toFloat() / window.contentWidth
+        val width = (drawable.intrinsicWidth * scale).toInt().coerceAtLeast(1)
+        val height = (drawable.intrinsicHeight * scale).toInt().coerceAtLeast(1)
+        val params = remoteCursor.layoutParams as LayoutParams
+        if (params.width != width || params.height != height) {
+            params.width = width
+            params.height = height
+            remoteCursor.layoutParams = params
+        }
+        remoteCursor.translationX = content.left + (remoteX - remoteHotX) * scale
+        remoteCursor.translationY = content.top + (remoteY - remoteHotY) * scale
+        remoteCursor.visibility = View.VISIBLE
+        remoteCursor.bringToFront()
     }
 
     /** Brings the view in line with the window's state and the controller's mode. */

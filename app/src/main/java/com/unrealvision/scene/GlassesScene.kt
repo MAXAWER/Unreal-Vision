@@ -263,6 +263,16 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         view.layoutParams = params
     }
 
+    /** A computer's window: its mouse pointer's shape. */
+    fun setRemoteCursorShape(window: VdWindow, bitmap: android.graphics.Bitmap?, hotX: Int, hotY: Int) {
+        views[window]?.setRemoteCursorShape(bitmap, hotX, hotY)
+    }
+
+    /** A computer's window: where its mouse pointer is, in its picture's pixels. */
+    fun setRemoteCursorPosition(window: VdWindow, x: Int, y: Int, visible: Boolean) {
+        views[window]?.setRemoteCursorPosition(x, y, visible)
+    }
+
     fun onWindowContentResized(window: VdWindow) {
         views[window]?.syncBufferSize()
     }

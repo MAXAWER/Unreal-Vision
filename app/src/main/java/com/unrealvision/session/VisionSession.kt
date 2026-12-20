@@ -1780,12 +1780,39 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     val canSendKeys: Boolean get() = PrivilegedClient.isReady
 
     fun sendKey(keyCode: Int) {
+        remoteKeysTarget()?.let {
+            it.key(keyCode)
+            return
+        }
         val displayId = keyTargetDisplay() ?: return
         injectKey(displayId, keyCode)
     }
 
+    /** Keys and text for a computer's window, which go over the network instead of into Android. */
+    interface RemoteKeys {
+        fun key(keyCode: Int)
+        fun text(value: String)
+    }
+
+    /** Set while a computer is connected. */
+    var remoteKeys: RemoteKeys? = null
+
+    /** A computer's window has the focus: keys go to the computer. */
+    private fun remoteKeysTarget(): RemoteKeys? =
+        remoteKeys?.takeIf { sceneFront && windows.focused?.remote == true }
+
+    /** The computer's own pointer is drawn; ours is hidden over its window. */
+    var remotePointerShown = false
+
     /** Pastes the clipboard into the focused app, optionally followed by Enter. */
     fun pasteClipboard(pressEnter: Boolean) {
+        remoteKeysTarget()?.let { target ->
+            val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+            val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
+            if (!text.isNullOrEmpty()) target.text(text)
+            if (pressEnter) target.key(KeyEvent.KEYCODE_ENTER)
+            return
+        }
         handler.postDelayed({
             sendKey(KeyEvent.KEYCODE_PASTE)
             if (pressEnter) handler.postDelayed({ sendKey(KeyEvent.KEYCODE_ENTER) }, PASTE_ENTER_DELAY_MS)
@@ -2105,7 +2132,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val dockDirty = handsFree.onCursorMoved()
         val progress = handsFree.progress
         if (sceneFront && current != null) {
-            current.updateCursor(engine.x, engine.y, engine.visible, engine.pressed, size, progress)
+            // Over a computer's window its own pointer shows where the cursor is.
+            val overRemote = remotePointerShown && windows.windowAt(engine.x, engine.y)
+                ?.let { it.remote && engine.y >= it.bounds.top + windows.titleBarHeight } == true
+            current.updateCursor(engine.x, engine.y, engine.visible && !overRemote, engine.pressed, size, progress)
             overlay?.update(0f, 0f, false, false, size, 0f)
             showDockOn(current, dockDirty)
             return
