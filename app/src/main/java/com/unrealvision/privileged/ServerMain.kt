@@ -48,6 +48,7 @@ object ServerMain {
 
     const val KNOCK_PREFIX = "UVKNOCK1"
     const val KNOCK_OK = '1'.code
+    private const val PROBE = "--probe"
 
     private const val TAG = "UnrealVisionPriv"
     private const val TAKEOVER = 'Q'.code
@@ -66,14 +67,25 @@ object ServerMain {
             "(trap '' HUP; CLASSPATH='$apkPath' exec setsid app_process /system/bin --nice-name=$PROCESS_NAME " +
             "${ServerMain::class.java.name} $appUid $token $packageName >>$LOG_FILE 2>&1 </dev/null) &"
 
-    /** Shell lines that show how a start went: the helper's own log and whether it runs. */
+    /**
+     * Shell lines that show how a start went: the helper's own log, whether it runs, and what the
+     * system log says about it. ASCII only, like every command sent over ADB here.
+     */
     val diagnosticCommand: String
-        get() = "echo '--- журнал процесса:'; cat $LOG_FILE 2>&1 | tail -n 20; " +
-            "echo '--- процесс:'; (ps -A -o PID,NAME 2>/dev/null || ps) | grep $PROCESS_NAME || echo 'не найден'; " +
+        get() = "echo '--- helper log:'; cat $LOG_FILE 2>&1 | tail -n 20; " +
+            "echo '--- process:'; (ps -A -o PID,NAME 2>/dev/null || ps) | grep $PROCESS_NAME || echo 'not running'; " +
             "echo '--- logcat:'; logcat -d -t 400 2>/dev/null | grep -iE 'unrealvision|AndroidRuntime|app_process|FATAL' | tail -n 30"
+
+    /** Command line of a trial run: the same code, which only says it can run, and exits. */
+    fun probeCommand(apkPath: String): String =
+        "CLASSPATH='$apkPath' app_process /system/bin ${ServerMain::class.java.name} $PROBE 2>&1 | tail -n 15"
 
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.firstOrNull() == PROBE) {
+            println("probe-ok sdk=${Build.VERSION.SDK_INT} uid=${Process.myUid()} pid=${Process.myPid()}")
+            return
+        }
         try {
             run(args)
         } catch (t: Throwable) {

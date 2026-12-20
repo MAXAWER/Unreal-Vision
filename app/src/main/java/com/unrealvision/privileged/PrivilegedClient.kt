@@ -497,6 +497,14 @@ object PrivilegedClient {
             ""
         }
         AccessLog.add("оболочка: ${probe.replace("\n", " | ").ifEmpty { "нет ответа" }}")
+        // Can the app's code run with shell identity at all? It answers and exits at once.
+        val trial = try {
+            link.shell(ServerMain.probeCommand(apk), 15_000).trim()
+        } catch (t: Throwable) {
+            AccessLog.fail("пробный запуск", t)
+            ""
+        }
+        AccessLog.add("пробный запуск кода приложения: ${trial.take(1500).ifEmpty { "нет ответа" }}")
         // The start, then a few seconds with the session kept open while the helper comes up.
         val output = try {
             link.shell(startCommand(context, grantSettings = !canStartAlone) + " sleep 3; " + ServerMain.diagnosticCommand, 15_000).trim()
@@ -585,7 +593,7 @@ object PrivilegedClient {
     private fun startCommand(context: Context, grantSettings: Boolean): String {
         val info = context.applicationInfo
         val grant = if (grantSettings) {
-            "pm grant ${context.packageName} $WRITE_SECURE_SETTINGS >/dev/null 2>&1 && echo право-выдано || echo право-не-выдано; "
+            "pm grant ${context.packageName} $WRITE_SECURE_SETTINGS >/dev/null 2>&1 && echo grant-ok || echo grant-failed; "
         } else {
             ""
         }

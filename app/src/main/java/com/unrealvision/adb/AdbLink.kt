@@ -103,7 +103,11 @@ internal class AdbLink(context: Context) : AbsAdbConnectionManager() {
 
     /** Runs [command] in a shell on the phone and returns what it printed. */
     @Throws(IOException::class, InterruptedException::class)
-    fun shell(command: String, timeoutMs: Long): String = readAll(openStream("shell:$command"), timeoutMs)
+    fun shell(command: String, timeoutMs: Long): String {
+        // The ADB library sizes the request by characters, not bytes: anything but ASCII overflows it.
+        require(isAscii(command)) { "shell command must be ASCII" }
+        return readAll(openStream("shell:$command"), timeoutMs)
+    }
 
     private fun readAll(stream: io.github.muntashirakon.adb.AdbStream, timeoutMs: Long): String {
         val finished = CountDownLatch(1)
@@ -153,6 +157,9 @@ internal class AdbLink(context: Context) : AbsAdbConnectionManager() {
         }
 
         fun describe(t: Throwable): String = "${t.javaClass.simpleName}: ${t.message ?: "—"}"
+
+        /** Whether [text] can be sent as an ADB service name (see [shell]). */
+        fun isAscii(text: String): Boolean = text.all { it.code in 1..127 }
     }
 }
 
