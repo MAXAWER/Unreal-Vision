@@ -95,6 +95,7 @@ class MainActivity : Activity() {
         }, if (ui.compact) ui.lp(Ui.MATCH, top = D.GAP) else ui.lp(left = D.GAP))
         column.addView(controls, ui.lp(Ui.MATCH, top = D.GAP, bottom = D.SPACE))
         addMultiDisplayItem()
+        addVrItem()
         addAccessItem()
         addUsbItem()
         addAccessibilityItem()
@@ -201,6 +202,16 @@ class MainActivity : Activity() {
             else "Несколько виртуальных экранов вокруг вас, как мониторы у компьютера. Выберите их число, расположение и форму.",
             "Экраны",
         ) { startActivity(Intent(this, MultiDisplayActivity::class.java)) }
+    }
+
+    private fun addVrItem() {
+        val playing = com.unrealvision.vr.VrPlayback.active
+        item(
+            if (playing) Level.OK else Level.OPTIONAL, "VR-плеер",
+            if (playing) "Играет: ${com.unrealvision.vr.VrPlayback.title}"
+            else "3D-фильмы (SBS, верх-низ), видео 360° и VR180 с поворотом головы — из файлов на телефоне или по ссылке.",
+            if (playing) "Пульт" else "Открыть",
+        ) { startActivity(Intent(this, VrPlayerActivity::class.java)) }
     }
 
     private fun addAccessibilityItem() {

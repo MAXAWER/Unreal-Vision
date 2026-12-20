@@ -86,6 +86,10 @@ dependencies {
     // Its pairing handshake needs TLS keying-material export, which only Conscrypt offers publicly.
     implementation("org.conscrypt:conscrypt-android:2.10.0")
     implementation("androidx.annotation:annotation:1.9.1")
+    // The VR player: files and links (progressive, HLS, DASH) decoded straight into a GL texture.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
 }

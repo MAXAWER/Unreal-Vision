@@ -223,6 +223,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         windows.listener = this
         airMouse = AirMouseController(app, prefs, usb, engine)
         space = SpaceController(prefs, usb)
+        com.unrealvision.vr.VrPlayback.onChanged = { onVrChanged() }
         handsFree = HandsFree(engine, handsFreeActions)
         sensors = app.getSystemService(SensorManager::class.java)
         displayManager = app.getSystemService(DisplayManager::class.java)
@@ -408,6 +409,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         applyAndroidRefreshRate()
         if (newDisplay || resized) scene?.rebuild()
         syncStereo()
+        syncVr()
         syncHelpers()
         updateCursor()
         notifyChanged()
@@ -472,6 +474,55 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             )
         }
         frame.setSplit(format, prefs.video3dSwap, rect)
+    }
+
+    // ------------------------------------------------------------ the VR player
+
+    private var vrView: com.unrealvision.vr.VrView? = null
+    private var vrViewScene: GlassesScene? = null
+    private val vrPose = com.unrealvision.core.tracking.Quat()
+
+    /** Something plays in the VR player and the glasses can show it. */
+    private val vrActive: Boolean
+        get() = com.unrealvision.vr.VrPlayback.active && active && glassesDisplay != null
+
+    private fun onVrChanged() {
+        if (!::app.isInitialized) return
+        if (com.unrealvision.vr.VrPlayback.active && !active) {
+            toast("Запустите вывод на очки, чтобы смотреть в VR-плеере")
+        }
+        syncVr()
+        applyGlassesTiming()
+        syncSpace()
+        notifyChanged()
+    }
+
+    /** Puts the VR player's picture over the scene while something plays, and takes it away after. */
+    private fun syncVr() {
+        val current = scene
+        val frame = current?.stereoFrame
+        if (!vrActive || current == null || frame == null) {
+            frame?.setImmersive(null)
+            vrView = null
+            vrViewScene = null
+            return
+        }
+        val view = vrView?.takeIf { vrViewScene === current } ?: com.unrealvision.vr.VrView(current.context).also {
+            vrView = it
+            vrViewScene = current
+            space.recenterVr()
+        }
+        frame.setImmersive(view)
+        val renderer = view.renderer
+        renderer.format = com.unrealvision.vr.VrPlayback.format
+        renderer.videoWidth = com.unrealvision.vr.VrPlayback.videoWidth
+        renderer.videoHeight = com.unrealvision.vr.VrPlayback.videoHeight
+        renderer.stereo = com.unrealvision.core.layout.SceneLayout.isSideBySide(displaySize)
+        renderer.screenDiagonal = prefs.screenDiagonal * 0.0254f
+        renderer.screenDistance = prefs.screenDistanceCm / 100f
+        renderer.ipd = prefs.ipdMm / 1000f
+        renderer.convergence = prefs.stereoZeroCm / 100f
+        renderer.fovDegrees = prefs.glassesFov.toFloat()
     }
 
     private fun onGlassesGone() {
@@ -567,11 +618,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         applyAndroidRefreshRate()
         created.syncLauncher()
         syncStereo()
+        syncVr()
         updateCursor()
         notifyChanged()
     }
 
     fun detachScene(old: GlassesScene) {
+        if (vrViewScene === old) {
+            vrView = null
+            vrViewScene = null
+        }
         val current = scene === old
         if (current) {
             engine.cancelGestures()
@@ -731,6 +787,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
         if (densityBefore != appliedUiDensity || sceneResized) scene?.rebuild()
         syncStereo()
+        syncVr()
         updateCursor()
         notifyChanged()
     }
@@ -824,7 +881,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun syncSpace(): Boolean {
         val live = active && glassesDisplay != null
         val stabilize = prefs.stabilization != Stabilization.OFF
-        val listen = live && (stabilize || headPointing)
+        val listen = live && (stabilize || headPointing || vrActive)
         space.setListening(listen)
         if (!listen) {
             headTracked = false
@@ -878,7 +935,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun syncTicker() {
         val want = active && glassesDisplay != null &&
-            (prefs.stabilization != Stabilization.OFF || headPointing || space.sizeChanged)
+            (prefs.stabilization != Stabilization.OFF || headPointing || space.sizeChanged || vrActive)
         if (want == ticking) return
         ticking = want
         val choreographer = Choreographer.getInstance()
@@ -910,6 +967,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
 
         space.frame(scene, stabilizationWanted(), dt, displayRefreshRate, windows.activeDesktop, shaped = shapeWanted())
+        val vr = vrView
+        if (vr != null && space.vrPose(vrPose, displayRefreshRate)) {
+            vr.renderer.setHead(vrPose.w.toFloat(), vrPose.x.toFloat(), vrPose.y.toFloat(), vrPose.z.toFloat())
+        }
         // On a screen that hangs in space the head points at a place; otherwise it nudges the cursor.
         // A resting head pointer moves nothing at all.
         val follow = headPointerFrame(now)
@@ -941,6 +1002,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Puts the screen in space straight ahead again, and the cursor in the middle of it. */
     fun recenterView() {
         if (!::app.isInitialized) return
+        space.recenterVr()
         // Several screens: the one the cursor is on comes straight ahead.
         space.recenter(windows.activeDesktop)
         if (desktopsShown) {
@@ -1367,7 +1429,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun applyGlassesTiming() {
         if (!active) return
-        val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO || stereoTimingWanted, prefs.refreshRate)
+        val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO || stereoTimingWanted || vrActive, prefs.refreshRate)
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
             stereoUsbExplained = true
             showMessage("Для объёма и 3D нужен доступ к очкам по USB: разрешите его в уведомлении или переподключите очки.")

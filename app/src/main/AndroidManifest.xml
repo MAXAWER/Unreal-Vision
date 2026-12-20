@@ -75,6 +75,19 @@
             android:name=".phone.MultiDisplayActivity"
             android:exported="false" />
 
+        <!-- The VR player's remote; also offered for opening videos from other apps. -->
+        <activity
+            android:name=".phone.VrPlayerActivity"
+            android:exported="true"
+            android:label="VR-плеер Unreal Vision"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".phone.AccessSetupActivity"
             android:exported="false"

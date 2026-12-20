@@ -42,6 +42,18 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
     private val source = RectF()
     private val location = IntArray(2)
 
+    /** Something drawn over the whole display instead of the scene (the VR player). */
+    private var immersive: android.view.View? = null
+
+    /** Shows [view] over the whole display, both eyes, in place of the scene; null for the scene. */
+    fun setImmersive(view: android.view.View?) {
+        if (immersive === view) return
+        immersive?.let { removeView(it) }
+        immersive = view
+        if (view != null) addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        scene.visibility = if (view != null) INVISIBLE else VISIBLE
+    }
+
     /** True while the scene's warp is drawn here rather than by the scene itself. */
     val takesWarp: Boolean get() = split != Video3d.OFF && !content.isEmpty
 
@@ -103,6 +115,10 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
             MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(childHeight, MeasureSpec.EXACTLY),
         )
+        immersive?.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+        )
         setMeasuredDimension(width, height)
     }
 
@@ -116,10 +132,11 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
         val childLeft = (eye - scene.measuredWidth) / 2
         val childTop = (bottom - top - scene.measuredHeight) / 2
         scene.layout(childLeft, childTop, childLeft + scene.measuredWidth, childTop + scene.measuredHeight)
+        immersive?.layout(0, 0, right - left, bottom - top)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (!stereo && !takesWarp) {
+        if (immersive != null || (!stereo && !takesWarp)) {
             super.dispatchDraw(canvas)
             return
         }

@@ -559,6 +559,48 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     /** Draws [scene] plainly again, e.g. before it is handed to another owner. */
     fun release(scene: GlassesScene?) = stop(scene)
 
+    // ------------------------------------------------------------ the head for VR
+
+    private val poseRaw = Quat()
+    private val poseRef = Quat()
+    private var poseRefValid = false
+    private val forward = DoubleArray(3)
+
+    /**
+     * The head's orientation for the VR player (head to world, x right, y up, z back), looked
+     * ahead to when the frame is seen, its heading counted from the last [recenterVr]. Returns
+     * false while the head is not tracked.
+     */
+    fun vrPose(out: Quat, refreshRate: Float): Boolean {
+        if (!tracking) return false
+        val age = (System.nanoTime() - tracker.lastSampleNanos) / 1e9
+        tracker.predict(age + predictionSeconds(refreshRate), poseRaw)
+        if (!poseRefValid) {
+            headingInverse(poseRaw, poseRef)
+            poseRefValid = true
+        }
+        out.setProduct(poseRef, poseRaw).normalize()
+        return true
+    }
+
+    /** What is straight ahead now becomes the front of the VR picture. */
+    fun recenterVr() {
+        poseRefValid = false
+    }
+
+    /** The turn about the vertical that undoes the heading of [q], leaving its tilt alone. */
+    private fun headingInverse(q: Quat, out: Quat) {
+        forward[0] = 0.0
+        forward[1] = 0.0
+        forward[2] = -1.0
+        q.rotate(forward)
+        val heading = kotlin.math.atan2(-forward[0], -forward[2])
+        out.w = kotlin.math.cos(-heading / 2)
+        out.x = 0.0
+        out.y = kotlin.math.sin(-heading / 2)
+        out.z = 0.0
+    }
+
     /** Remembers the gyroscope's offset once it was learned or refined. */
     fun saveBias() {
         val revision = tracker.biasRevision
