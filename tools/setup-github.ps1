@@ -29,13 +29,13 @@
     Step 'Описание, сайт и теги'
     $description = 'Android launcher & multi-monitor desktop for Nreal Air / XREAL Air AR glasses: up to 6 virtual monitors, Windows-like windows & taskbar, 3DoF head-tracked screen, touchpad, air mouse, hands-free head control. No root, no Shizuku. Лаунчер и мультидисплей для AR-очков XREAL / Nreal Air.'
     $topics = 'android,android-app,kotlin,nreal,nreal-air,xreal,xreal-air,ar-glasses,smart-glasses,augmented-reality,virtual-display,virtual-monitor,multi-monitor,launcher,head-tracking,air-mouse,desktop-mode,second-screen,displayport-alt-mode,3dof'
-    gh repo edit $repo --description $description --homepage 'https://maxawer.github.io/unreal-vision/' --enable-issues --add-topic $topics
+    gh repo edit $repo --description $description --homepage 'https://maxawer.github.io/Unreal-Vision/' --enable-issues --add-topic $topics
     if ($LASTEXITCODE -eq 0) { Write-Host 'OK' -ForegroundColor Green } else { Write-Host 'Не получилось (см. сообщение выше).' -ForegroundColor Red }
 
     Step 'Сайт проекта (GitHub Pages из папки /docs)'
     gh api -X POST "repos/$repo/pages" -f "source[branch]=$branch" -f "source[path]=/docs" *> $null
     if ($LASTEXITCODE -ne 0) { gh api -X PUT "repos/$repo/pages" -f "source[branch]=$branch" -f "source[path]=/docs" *> $null }
-    if ($LASTEXITCODE -eq 0) { Write-Host 'OK: https://maxawer.github.io/unreal-vision/ (появится через 1-2 минуты)' -ForegroundColor Green } else { Write-Host 'Pages не включились: Settings -> Pages -> Branch' $branch '/docs' -ForegroundColor Yellow }
+    if ($LASTEXITCODE -eq 0) { Write-Host 'OK: https://maxawer.github.io/Unreal-Vision/ (появится через 1-2 минуты)' -ForegroundColor Green } else { Write-Host 'Pages не включились: Settings -> Pages -> Branch' $branch '/docs' -ForegroundColor Yellow }
 
     Step 'Релиз v0.5.0 с APK'
     gh release view v0.5.0 --repo $repo *> $null

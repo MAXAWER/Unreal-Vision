@@ -10,6 +10,7 @@
 
 [![Build](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml/badge.svg?branch=claude/cool-knuth-f6zdde)](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml)
 [![APK 0.5.0](https://img.shields.io/badge/APK-0.5.0-4c8dff?logo=android&logoColor=white)](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk)
+[![Release](https://img.shields.io/github/v/release/maxawer/unreal-vision?color=4c8dff)](https://github.com/maxawer/unreal-vision/releases/latest)
 ![Android 11+](https://img.shields.io/badge/Android-11%2B-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?logo=kotlin&logoColor=white)
 ![No root](https://img.shields.io/badge/root-not%20needed-success)
@@ -17,7 +18,7 @@
 
 [**⬇ Скачать APK 0.5.0 / Download APK**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk) ·
 [Возможности](#возможности) · [Установка](#установка) · [Мультидисплей](#режимы-окон) ·
-[English](#english) · [История версий](CHANGELOG.md)
+[English](#english) · [История версий](CHANGELOG.md) · [Релизы](https://github.com/maxawer/unreal-vision/releases) · [Сайт](https://maxawer.github.io/Unreal-Vision/)
 
 </div>
 
