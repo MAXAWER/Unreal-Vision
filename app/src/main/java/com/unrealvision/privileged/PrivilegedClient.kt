@@ -489,23 +489,32 @@ object PrivilegedClient {
     private fun startHelperOver(link: AdbLink, context: Context): Boolean {
         val latch = CountDownLatch(1)
         arrival = latch
+        val apk = context.applicationInfo.sourceDir
+        val probe = try {
+            link.shell("echo shell-ok; id -u; ls -l '$apk' 2>&1 | head -n 1; getenforce 2>&1", 5_000).trim()
+        } catch (t: Throwable) {
+            AccessLog.fail("проверка оболочки", t)
+            ""
+        }
+        AccessLog.add("оболочка: ${probe.replace("\n", " | ").ifEmpty { "нет ответа" }}")
+        // The start, then a few seconds with the session kept open while the helper comes up.
         val output = try {
-            link.shell(startCommand(context, grantSettings = !canStartAlone), 15_000).trim()
+            link.shell(startCommand(context, grantSettings = !canStartAlone) + " sleep 3; " + ServerMain.diagnosticCommand, 15_000).trim()
         } catch (t: Throwable) {
             AccessLog.fail("команда запуска", t)
             ""
         }
-        AccessLog.add("команда запуска отправлена${if (output.isNotEmpty()) ", ответ: ${output.take(300)}" else ""}")
+        AccessLog.add("команда запуска отправлена. Ответ:\n${output.take(2500).ifEmpty { "пусто" }}")
         if (latch.await(10, TimeUnit.SECONDS)) return true
-        val log = try {
-            link.shell("tail -n 8 ${ServerMain.LOG_FILE}", 5_000).trim()
+        val diagnostics = try {
+            link.shell(ServerMain.diagnosticCommand, 8_000).trim()
         } catch (t: Throwable) {
+            AccessLog.fail("сбор подробностей", t)
             ""
         }
-        AccessLog.add("служебный процесс не ответил за 10 с. Его журнал: ${log.ifEmpty { "пуст или недоступен" }}")
-        Log.e(TAG, "helper did not report in. shell: $output; log: $log")
-        helperFailure = "Служебный процесс не запустился.\n" +
-            listOf(output, log).filter { it.isNotEmpty() }.joinToString("\n").take(400)
+        AccessLog.add("служебный процесс не ответил. Подробности:\n${diagnostics.take(3000).ifEmpty { "нет" }}")
+        Log.e(TAG, "helper did not report in. shell: $output; diagnostics: $diagnostics")
+        helperFailure = "Служебный процесс не запустился. Подробности — в журнале ниже; скопируйте его и пришлите."
         return false
     }
 
@@ -575,7 +584,11 @@ object PrivilegedClient {
 
     private fun startCommand(context: Context, grantSettings: Boolean): String {
         val info = context.applicationInfo
-        val grant = if (grantSettings) "pm grant ${context.packageName} $WRITE_SECURE_SETTINGS 2>/dev/null; " else ""
+        val grant = if (grantSettings) {
+            "pm grant ${context.packageName} $WRITE_SECURE_SETTINGS >/dev/null 2>&1 && echo право-выдано || echo право-не-выдано; "
+        } else {
+            ""
+        }
         return grant + ServerMain.startCommand(info.sourceDir, info.uid, token(), context.packageName)
     }
 

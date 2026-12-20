@@ -53,10 +53,24 @@ object ServerMain {
     private const val TAKEOVER = 'Q'.code
     private const val ORPHAN_CHECK_MS = 10L * 60 * 1000
 
-    /** The shell command line that starts the helper for the app installed at [apkPath]. */
+    /**
+     * The shell command line that starts the helper for the app installed at [apkPath].
+     *
+     * The helper must outlive the shell that starts it, whatever the ADB daemon does to that
+     * shell when the connection ends: it ignores the hang-up signal (an ignored signal stays
+     * ignored across exec), gets a session of its own, and is started from a subshell that exits
+     * at once, so that it is nobody's child. A marker line first shows that the shell got there.
+     */
     fun startCommand(apkPath: String, appUid: Int, token: String, packageName: String): String =
-        "CLASSPATH='$apkPath' setsid app_process /system/bin --nice-name=$PROCESS_NAME " +
-            "${ServerMain::class.java.name} $appUid $token $packageName >$LOG_FILE 2>&1 </dev/null &"
+        "echo \"launch \$(date) uid \$(id -u)\" >$LOG_FILE; " +
+            "(trap '' HUP; CLASSPATH='$apkPath' exec setsid app_process /system/bin --nice-name=$PROCESS_NAME " +
+            "${ServerMain::class.java.name} $appUid $token $packageName >>$LOG_FILE 2>&1 </dev/null) &"
+
+    /** Shell lines that show how a start went: the helper's own log and whether it runs. */
+    val diagnosticCommand: String
+        get() = "echo '--- журнал процесса:'; cat $LOG_FILE 2>&1 | tail -n 20; " +
+            "echo '--- процесс:'; (ps -A -o PID,NAME 2>/dev/null || ps) | grep $PROCESS_NAME || echo 'не найден'; " +
+            "echo '--- logcat:'; logcat -d -t 400 2>/dev/null | grep -iE 'unrealvision|AndroidRuntime|app_process|FATAL' | tail -n 30"
 
     @JvmStatic
     fun main(args: Array<String>) {
