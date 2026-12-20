@@ -167,7 +167,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         private set
     private var sensors: SensorManager? = null
     private var proximityOn = false
-    private val pocketEngage = Runnable { setPocketLocked(true) }
+    private val pocketGate = com.unrealvision.core.input.PocketGate()
+    private val pocketEngage = Runnable {
+        if (proximityOn) setPocketLocked(pocketGate.covered)
+    }
 
     /** An external mouse was used in this session. */
     private var mouseUsed = false
@@ -654,6 +657,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.blocked = screenOff && !prefs.touchpadWhileScreenOff
         syncHelpers()
         engine.clampToBounds()
+        if (canNavigateDesktops && windows.screens.screenAt(engine.x, engine.y) < 0) {
+            val rect = windows.usableRect(windows.activeDesktop)
+            engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
+        }
         if (densityBefore != appliedUiDensity || sceneResized) scene?.rebuild()
         updateCursor()
         notifyChanged()
@@ -987,6 +994,20 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     override fun constrainCursor(fromX: Float, fromY: Float, toX: Float, toY: Float, out: FloatArray): Boolean {
         if (!desktopsShown || !sceneFront || scene == null) return false
         val layout = windows.screens
+        // placeAt/clamp report zero movement. A deliberate jump must not
+        // snap back to the previous plane while the head view is still turning.
+        if (fromX == toX && fromY == toY) {
+            val screen = layout.screenAt(toX, toY)
+            if (screen >= 0) {
+                out[0] = toX
+                out[1] = toY
+                return true
+            }
+            val nearest = layout.rect(layout.nearest(toX, toY))
+            out[0] = toX.coerceIn(nearest.left.toFloat(), nearest.right - 1f)
+            out[1] = toY.coerceIn(nearest.top.toFloat(), nearest.bottom - 1f)
+            return true
+        }
         var from = layout.screenAt(fromX, fromY)
         if (from < 0) from = layout.nearest(fromX, fromY)
         val facing = space.facingDesktop
@@ -1002,9 +1023,35 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         return true
     }
 
+    val canNavigateDesktops: Boolean
+        get() = active && glassesDisplay != null && desktopsShown && scene != null && sceneFront
+
+    /** An explicit jump also moves a visible launcher. A hidden launcher on
+     * the previous screen would otherwise consume taps on an empty desktop. */
+    fun visitDesktop(index: Int, apps: Boolean = false) {
+        if (!canNavigateDesktops || index !in 0 until windows.desktopCount) return
+        engine.cancelGestures()
+        windows.launcherScreen = index
+        showDesktop(index)
+        if (apps || windows.windowsOn(index).isEmpty()) {
+            LauncherView.openAppsNext()
+            openLauncherOn(index)
+        } else {
+            windows.windowsOn(index).lastOrNull()?.let { windows.focus(it) }
+            setLauncherVisible(false)
+        }
+    }
+
+    fun recenterPrimary() {
+        if (!canNavigateDesktops) return
+        val target = windows.primaryScreen
+        space.recenter(target)
+        visitDesktop(target)
+    }
+
     /** Shows screen [index]: turns the screens until it is in front, or puts it on the display. */
     fun showDesktop(index: Int) {
-        if (!desktopsShown) return
+        if (!desktopsShown || index !in 0 until windows.desktopCount) return
         bringScreenIntoView(index, force = true)
         val rect = windows.usableRect(index)
         engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
@@ -1110,13 +1157,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private val proximityListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val near = event.values[0] < minOf(event.sensor.maximumRange, PROXIMITY_NEAR_CM)
+            if (!proximityOn) return
+            val delay = pocketGate.sample(near) ?: return
             handler.removeCallbacks(pocketEngage)
-            if (!near) {
-                setPocketLocked(false)
-            } else if (!pocketLocked) {
-                // A hand passing over the sensor is not a pocket.
-                handler.postDelayed(pocketEngage, POCKET_DELAY_MS)
-            }
+            if (near != pocketLocked) handler.postDelayed(pocketEngage, delay)
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -1129,9 +1173,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (want == proximityOn) return
         proximityOn = want
         if (want) {
-            manager?.registerListener(proximityListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)
+            proximityOn = manager?.registerListener(proximityListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler) == true
         } else {
             manager?.unregisterListener(proximityListener)
+            pocketGate.reset()
             handler.removeCallbacks(pocketEngage)
             setPocketLocked(false)
         }
@@ -1140,6 +1185,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun setPocketLocked(locked: Boolean) {
         if (pocketLocked == locked) return
         pocketLocked = locked
+        if (proximityOn) haptic(locked)
         updateAirMouse()
         for (listener in ArrayList(listeners)) listener()
     }
@@ -1316,6 +1362,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         prefs.noteAppLaunched(app.packageName)
         if (windows.mode.needsPrivileges) {
             val existing = windows.windows.firstOrNull { it.packageName == app.packageName }
+            if (desktopsShown && !launcherVisible) windows.launcherScreen = windows.activeDesktop
             windows.launch(app)
             setLauncherVisible(false)
             if (existing != null && desktopsShown) activateWindow(existing)
@@ -1955,7 +2002,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Gaps in the glasses' sensor stream shorter than this do not count as losing the head. */
     private const val HEAD_LOST_MS = 2500L
-    private const val POCKET_DELAY_MS = 600L
     private const val PROXIMITY_NEAR_CM = 5f
     private const val VOLUME_HOLD_MS = 600L
 

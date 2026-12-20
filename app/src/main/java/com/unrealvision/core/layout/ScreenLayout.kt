@@ -210,6 +210,17 @@ class ScreenLayout(
         return start - heights[r] / 2
     }
 
+    /** Angular bounds of a monitor as seen from the eye, in degrees. On a flat
+     * wall off-centre edges are foreshortened, so project each edge separately. */
+    fun angularBounds(index: Int, focal: Double, gapAngle: Double): DoubleArray {
+        val bounds = rect(index)
+        val x = planeYaw(index, focal, gapAngle)
+        val y = -planePitch(index, focal, gapAngle)
+        fun horizontal(edge: Int) = Math.toDegrees(x + atan((edge - planeOriginX(index)) / focal))
+        fun vertical(edge: Int) = Math.toDegrees(y + atan((edge - planeOriginY(index)) / focal))
+        return doubleArrayOf(horizontal(bounds.left), vertical(bounds.top), horizontal(bounds.right), vertical(bounds.bottom))
+    }
+
     /** The turn of screen [index]'s plane: its own direction, or none for a flat wall. */
     fun planeYaw(index: Int, focal: Double, gapAngle: Double): Double = if (isFlat) 0.0 else yaw(index, focal, gapAngle)
 

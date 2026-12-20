@@ -1,164 +1,307 @@
 package com.unrealvision.ui
 
+import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
-import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.unrealvision.session.VisionSession
 
-/** Colours shared by the phone and the glasses. Pure black is "off" (see-through) on the glasses. */
-object Palette {
-    const val BLACK = 0xFF000000.toInt()
-    const val PANEL = 0xFF15181D.toInt()
-    const val CARD = 0xFF20252C.toInt()
-    const val CARD_PRESSED = 0xFF323A45.toInt()
-    const val STROKE = 0xFF39414D.toInt()
-    const val ACCENT = 0xFF4C8DFF.toInt()
-    const val ACCENT_PRESSED = 0xFF2F6FE0.toInt()
-    const val TEXT = 0xFFF1F3F5.toInt()
-    const val TEXT_DIM = 0xFFA3ABB5.toInt()
-    const val OK = 0xFF3DBE7B.toInt()
-    const val WARN = 0xFFF2B33D.toInt()
-    const val DANGER = 0xFFEF5A5F.toInt()
-}
-
-/**
- * A tiny view toolkit with an explicit density, so the same screens can be built for the phone
- * (its real density) and for the glasses (a density derived from the picture size, independent of
- * whatever density Android assigned to the external display).
- */
-class Ui(val context: Context, val density: Float) {
-
+/** One set of primitives, with independent metrics for the phone and the optical viewport. */
+class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
+    val p = if (phone) Palette.phone(context.resources.configuration) else Palette.night
+    private val config = context.resources.configuration
+    val compact = phone && (config.screenWidthDp < Design.NARROW || config.fontScale > 1.25f)
+    val landscape = phone && (config.screenWidthDp >= Design.WIDE ||
+        (config.screenHeightDp < Design.LOW && config.screenWidthDp > config.screenHeightDp))
+    val short = phone && config.screenHeightDp < Design.LOW
     fun dp(value: Float): Int = (value * density + 0.5f).toInt()
-
     fun dp(value: Int): Int = dp(value.toFloat())
+    fun sp(value: Float): Float = if (phone) TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics,
+    ) else value * density
 
-    fun label(
-        text: CharSequence,
-        size: Float = 15f,
-        color: Int = Palette.TEXT,
-        bold: Boolean = false,
-    ): TextView {
+    fun label(text: CharSequence, size: Float = Design.BODY, color: Int = p.TEXT, bold: Boolean = false): TextView {
         val view = TextView(context)
         view.text = text
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * density)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(size))
         view.setTextColor(color)
         view.includeFontPadding = false
-        if (bold) view.typeface = Typeface.DEFAULT_BOLD
+        view.setLineSpacing(0f, if (size < Design.HEAD) 1.12f else 1.03f)
+        if (bold) view.typeface = if (size >= Design.HEAD) Design.display else Design.medium
+        if (size >= Design.HEAD) {
+            view.letterSpacing = -0.025f
+            view.isAccessibilityHeading = true
+        }
         return view
     }
 
-    fun singleLine(view: TextView): TextView {
-        view.maxLines = 1
-        view.ellipsize = TextUtils.TruncateAt.END
-        return view
+    fun singleLine(view: TextView): TextView = view.apply {
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
     }
 
-    fun rounded(color: Int, radius: Float = 12f, stroke: Int = 0, strokeWidth: Float = 1.5f): GradientDrawable {
-        val drawable = GradientDrawable()
-        drawable.setColor(color)
-        drawable.cornerRadius = radius * density
-        if (stroke != 0) drawable.setStroke(dp(strokeWidth).coerceAtLeast(1), stroke)
-        return drawable
-    }
+    fun rounded(color: Int, radius: Float = Design.CONTROL, stroke: Int = 0, strokeWidth: Float = Design.HAIR) =
+        GradientDrawable().also { drawable ->
+            drawable.setColor(color)
+            drawable.cornerRadius = radius * density
+            if (stroke != 0) drawable.setStroke(dp(strokeWidth).coerceAtLeast(1), stroke)
+        }
 
-    fun pressable(normal: Int, pressed: Int, radius: Float = 12f, stroke: Int = 0): Drawable {
+    fun pressable(normal: Int, pressed: Int, radius: Float = Design.CONTROL, stroke: Int = 0): Drawable {
         val states = StateListDrawable()
         states.addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radius, stroke))
+        states.addState(intArrayOf(android.R.attr.state_focused), rounded(normal, radius, p.RIM, 2f))
+        states.addState(intArrayOf(android.R.attr.state_hovered), rounded(normal, radius, p.RIM))
         states.addState(intArrayOf(), rounded(normal, radius, stroke))
-        return states
+        if (!phone) return states
+        val ink = if (normal == p.KEY) p.INK else p.TEXT
+        return RippleDrawable(ColorStateList.valueOf((ink and 0xFFFFFF) or 0x20000000), states, rounded(Palette.WHITE, radius))
     }
 
-    /** A text button. [accent] makes it the primary action of its group. */
-    fun button(text: CharSequence, accent: Boolean = false, size: Float = 15f, onClick: () -> Unit): TextView {
-        val view = label(text, size, Palette.TEXT, bold = accent)
-        view.gravity = Gravity.CENTER
-        view.setPadding(dp(16), dp(11), dp(16), dp(11))
-        view.background = if (accent) {
-            pressable(Palette.ACCENT, Palette.ACCENT_PRESSED)
-        } else {
-            pressable(Palette.CARD, Palette.CARD_PRESSED, stroke = Palette.STROKE)
+    fun feedback(v: View) {
+        if (phone && VisionSession.prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    fun action(v: View, click: () -> Unit) {
+        v.isFocusable = true
+        v.minimumWidth = dp(Design.HIT)
+        v.minimumHeight = dp(Design.HIT)
+        v.setOnClickListener { feedback(it); click() }
+        v.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
         }
-        view.isClickable = true
-        view.setOnClickListener { onClick() }
+    }
+
+    fun button(text: CharSequence, accent: Boolean = false, size: Float = Design.BODY, onClick: () -> Unit): TextView {
+        val view = label(text, size, if (accent) p.INK else p.TEXT, bold = true)
+        view.gravity = Gravity.CENTER
+        pad(view, Design.INSET, Design.GAP)
+        action(view, onClick)
+        view.background = if (accent) pressable(p.KEY, p.DOWN) else pressable(p.CARD, p.CARD_PRESSED, stroke = p.STROKE)
+        if (accent) view.minimumHeight = dp(Design.ACTION)
         return view
     }
 
-    /** A selectable pill. Call [setChipSelected] to change its state later. */
-    fun chip(text: CharSequence, selected: Boolean, size: Float = 14f, onClick: () -> Unit): TextView {
-        val view = label(text, size)
+    fun glyph(id: Int, color: Int = p.TEXT, size: Int = Design.ICON): Drawable =
+        requireNotNull(context.getDrawable(id)).mutate().apply {
+            setTint(color)
+            setBounds(0, 0, dp(size), dp(size))
+        }
+
+    fun icon(id: Int, title: String, color: Int = p.TEXT, run: () -> Unit): android.widget.ImageButton =
+        android.widget.ImageButton(context).also { button ->
+            button.background = pressable(p.CARD, p.CARD_PRESSED)
+            button.setImageDrawable(glyph(id, color))
+            button.scaleType = android.widget.ImageView.ScaleType.CENTER
+            button.setPadding(0, 0, 0, 0)
+            button.contentDescription = title
+            button.tooltipText = title
+            action(button, run)
+        }
+
+    fun chip(text: CharSequence, selected: Boolean, size: Float = Design.SMALL, onClick: () -> Unit): TextView {
+        val view = label(text, size, bold = true)
         view.gravity = Gravity.CENTER
-        view.setPadding(dp(14), dp(9), dp(14), dp(9))
-        view.isClickable = true
-        view.setOnClickListener { onClick() }
+        pad(view, Design.INSET, Design.GAP)
+        action(view, onClick)
         setChipSelected(view, selected)
         return view
     }
 
     fun setChipSelected(view: TextView, selected: Boolean) {
-        view.background = if (selected) {
-            pressable(Palette.ACCENT, Palette.ACCENT_PRESSED, 100f)
-        } else {
-            pressable(Palette.CARD, Palette.CARD_PRESSED, 100f, Palette.STROKE)
+        if (view.tag == selected && view.isSelected == selected) return
+        view.tag = selected
+        val animate = selected && view.isShown && view.isLaidOut && ValueAnimator.areAnimatorsEnabled()
+        view.isSelected = selected
+        view.background = if (selected) pressable(p.KEY, p.DOWN) else pressable(p.CARD, p.CARD_PRESSED, stroke = p.STROKE)
+        view.setTextColor(if (selected) p.INK else p.TEXT)
+        if (animate) {
+            view.scaleX = 0.95f
+            view.scaleY = 0.95f
+            view.animate().scaleX(1f).scaleY(1f).setDuration(Design.SETTLE).setInterpolator(Design.settle).start()
         }
-        view.setTextColor(if (selected) Palette.TEXT else Palette.TEXT_DIM)
-        view.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     }
 
-    fun row(gravity: Int = Gravity.CENTER_VERTICAL): LinearLayout {
-        val layout = LinearLayout(context)
-        layout.orientation = LinearLayout.HORIZONTAL
-        layout.gravity = gravity
-        return layout
+    /** Navigation uses a baseline. Solid keys are reserved for control values. */
+    fun selectTab(view: TextView, selected: Boolean) {
+        val state = if (selected) 1 else 0
+        if (view.tag == state) return
+        view.tag = state
+        view.isSelected = selected
+        view.setTextColor(if (selected) p.ACCENT else p.TEXT_DIM)
+        val base = pressable(0, p.CARD_PRESSED, Design.CUT)
+        if (selected) {
+            val layers = android.graphics.drawable.LayerDrawable(arrayOf<Drawable>(base, rounded(p.ACCENT, Design.CUT)))
+            layers.setLayerHeight(1, dp(Design.FINE))
+            layers.setLayerGravity(1, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+            layers.setLayerInset(1, dp(Design.INSET), 0, dp(Design.INSET), dp(Design.TINY))
+            view.background = layers
+        } else view.background = base
     }
 
-    fun column(): LinearLayout {
-        val layout = LinearLayout(context)
-        layout.orientation = LinearLayout.VERTICAL
-        return layout
+    fun field(hint: String): EditText = EditText(context).also {
+        it.hint = hint
+        it.minimumHeight = dp(Design.ACTION)
+        it.setTextColor(p.TEXT)
+        it.setHintTextColor(p.TEXT_DIM)
+        it.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(Design.LEAD))
+        it.background = pressable(p.CARD, p.CARD_PRESSED, stroke = p.RIM)
+        pad(it, Design.SPACE, Design.INSET)
     }
 
-    fun space(width: Int = 0, height: Int = 0): View {
-        val view = View(context)
-        view.layoutParams = LinearLayout.LayoutParams(dp(width), dp(height))
-        return view
+    fun reveal(view: View) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        view.animate().cancel()
+        view.alpha = 0.5f
+        view.translationY = dp(Design.GAP).toFloat()
+        view.animate().alpha(1f).translationY(0f).setDuration(Design.REVEAL).setInterpolator(Design.easing).start()
     }
 
-    /** Layout params for a LinearLayout child; sizes other than MATCH/WRAP are in dp. */
-    fun lp(
-        width: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
-        height: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
-        weight: Float = 0f,
-        left: Int = 0,
-        top: Int = 0,
-        right: Int = 0,
-        bottom: Int = 0,
-    ): LinearLayout.LayoutParams {
-        val params = LinearLayout.LayoutParams(size(width), size(height), weight)
-        params.setMargins(dp(left), dp(top), dp(right), dp(bottom))
-        return params
+    fun pad(v: View, horizontal: Int, vertical: Int = horizontal) =
+        v.setPadding(dp(horizontal), dp(vertical), dp(horizontal), dp(vertical))
+
+    fun row(gravity: Int = Gravity.CENTER_VERTICAL): LinearLayout = LinearLayout(context).also {
+        it.orientation = LinearLayout.HORIZONTAL
+        it.gravity = gravity
+    }
+    fun column(): LinearLayout = LinearLayout(context).also { it.orientation = LinearLayout.VERTICAL }
+
+    fun rail(content: View): HorizontalScrollView = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = true
+        isFillViewport = true
+        addView(content)
     }
 
+    fun rule() = View(context).also { it.setBackgroundColor(p.STROKE) }
+
+    fun switchRow(title: String, initial: Boolean, change: (Boolean) -> Unit): LinearLayout {
+        val group = row()
+        val toggle = chip(if (initial) "Вкл" else "Выкл", initial) { change(!initial) }
+        toggle.contentDescription = "$title, ${toggle.text}"
+        group.addView(label(title, Design.SMALL), lp(0, WRAP, 1f, right = Design.INSET))
+        group.addView(toggle)
+        return group
+    }
+
+    fun heading(title: String, index: Int): LinearLayout = row().apply {
+        val number = label(index.toString().padStart(2, '0'), Design.CAPTION, p.ACCENT)
+        number.typeface = Design.digits
+        addView(number)
+        addView(label(title, Design.HEAD, bold = true), lp(0, WRAP, 1f, left = Design.INSET))
+    }
+
+    fun header(title: String, done: () -> Unit): LinearLayout = row().apply {
+        addView(label(title, if (compact || title.length > 14) Design.HEAD else Design.TITLE, bold = true), lp(0, WRAP, 1f))
+        addView(button("Готово", size = Design.SMALL, onClick = done), lp(left = Design.GAP))
+    }
+
+    fun flow(maxColumns: Int = Int.MAX_VALUE, equal: Boolean = false) =
+        OptionFlow(context, dp(Design.TINY), maxColumns, equal)
+    fun lp(width: Int = WRAP, height: Int = WRAP, weight: Float = 0f, left: Int = 0, top: Int = 0,
+           right: Int = 0, bottom: Int = 0): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(size(width), size(height), weight).also { it.setMargins(dp(left), dp(top), dp(right), dp(bottom)) }
     private fun size(value: Int): Int = if (value < 0) value else dp(value)
+
+    /** Only the container owns the insets. The compositor has a separate, untouched window. */
+    @Suppress("DEPRECATION")
+    fun install(activity: Activity, content: View, limit: Int = Design.READING) {
+        val window = activity.window
+        window.setDecorFitsSystemWindows(false)
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        val container = FrameLayout(context)
+        container.setBackgroundColor(p.PANEL)
+        container.addView(content, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER_HORIZONTAL))
+        container.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        container.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val desired = if (limit == Design.REMOTE && VisionSession.screenOff) MATCH
+                else (v.width - v.paddingLeft - v.paddingRight).coerceIn(1, dp(limit))
+            if (content.layoutParams.width != desired) {
+                content.layoutParams = content.layoutParams.apply { width = desired }
+            }
+        }
+        activity.setContentView(container)
+        window.insetsController?.setSystemBarsAppearance(if (p === Palette.day) mask else 0, mask)
+        container.requestApplyInsets()
+    }
 
     companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-
-        fun forPhone(context: Context): Ui = Ui(context, context.resources.displayMetrics.density)
-
-        /**
-         * For the glasses: sized so a 1080 line picture feels like a comfortable desktop, scaled by
-         * the user's interface size setting.
-         */
+        fun forPhone(context: Context): Ui = Ui(context, context.resources.displayMetrics.density, true)
         fun forGlasses(context: Context, viewportHeight: Int, userScale: Float): Ui =
             Ui(context, (viewportHeight / 600f).coerceAtLeast(0.75f) * userScale)
+    }
+}
+
+/** Intrinsic chip widths, wrapped at the actual available width, including split-screen. */
+class OptionFlow(context: Context, private val gap: Int, private val maxColumns: Int, private val equal: Boolean) : ViewGroup(context) {
+    private var positions = IntArray(0)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+        if (positions.size < childCount * 2) positions = IntArray(childCount * 2)
+        var x = 0
+        var y = 0
+        var rowHeight = 0
+        var col = 0
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            if (v.visibility == GONE) continue
+            val cell = if (equal) ((width - (maxColumns - 1) * gap) / maxColumns).coerceAtLeast(1) else width
+            val mode = if (equal) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST
+            v.measure(MeasureSpec.makeMeasureSpec(cell, mode), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            if (x > 0 && (x + v.measuredWidth > width || col >= maxColumns)) {
+                x = 0
+                col = 0
+                y += rowHeight + gap
+                rowHeight = 0
+            }
+            positions[i * 2] = x
+            positions[i * 2 + 1] = y
+            x += v.measuredWidth + gap
+            rowHeight = maxOf(rowHeight, v.measuredHeight)
+            col++
+        }
+        setMeasuredDimension(width, resolveSize(y + rowHeight, heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            if (v.visibility == GONE) continue
+            val x = positions[i * 2]
+            val y = positions[i * 2 + 1]
+            val endOfRow = if (equal) (i / maxColumns + 1) * maxColumns else childCount
+            val bottom = when {
+                !equal -> y + v.measuredHeight
+                endOfRow < childCount -> positions[endOfRow * 2 + 1] - gap
+                else -> measuredHeight
+            }
+            v.layout(x, y, x + v.measuredWidth, bottom)
+        }
     }
 }

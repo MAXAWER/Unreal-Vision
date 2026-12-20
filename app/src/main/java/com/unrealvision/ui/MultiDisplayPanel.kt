@@ -8,19 +8,17 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.unrealvision.Prefs
 import com.unrealvision.WindowMode
-import com.unrealvision.core.Size
 import com.unrealvision.core.layout.Arrangement
 import com.unrealvision.core.layout.ScreenLayout
 import com.unrealvision.core.layout.ScreenShape
 import com.unrealvision.core.layout.ScreenSpec
-import com.unrealvision.core.tracking.ScreenProjection
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.session.VisionSession
+import com.unrealvision.ui.Design as D
 import kotlin.math.atan
 
 /**
@@ -31,13 +29,14 @@ import kotlin.math.atan
 @SuppressLint("ViewConstructor")
 class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs: Prefs) : ScrollView(context) {
     private val column = ui.column()
-    private var selected = 0
-    private val listener: () -> Unit = { post { rebuild() } }
+    var selected = VisionSession.windows.primaryScreen
+    private var lastView: List<Any?>? = null
+    private val listener: () -> Unit = { rebuild() }
     private var rebuildPending = false
 
     init {
         isFillViewport = true
-        column.setPadding(0, 0, ui.dp(8), ui.dp(24))
+        column.setPadding(0, 0, 0, ui.dp(D.END))
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         rebuild()
     }
@@ -60,11 +59,21 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
         rebuildPending = true
         post {
             rebuildPending = false
-            build()
+            if (isAttachedToWindow) build()
         }
     }
 
     private fun build() {
+        val windows = VisionSession.windows
+        val live = VisionSession.canNavigateDesktops
+        val active = if (live) windows.activeDesktop else -1
+        val focused = windows.focused
+        val model = listOf(prefs.desktopCount, prefs.desktopArrangement, prefs.desktopScreensText,
+            prefs.desktopPrimary, prefs.desktopGap, prefs.glassesFov, prefs.desktopTaskbar, prefs.desktopBringToFront,
+            prefs.windowMode, selected, windows.displaySize, VisionSession.glassesDisplay != null, active, PrivilegedClient.isReady, focused?.key,
+            focused?.title, focused?.slot, windows.windows.map { Triple(it.key, it.slot, it.title) })
+        if (model == lastView) return
+        lastView = model
         column.removeAllViews()
         val count = prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
         val specs = prefs.desktopScreens
@@ -72,22 +81,50 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
         val on = VisionSession.prefs.windowMode == WindowMode.DESKTOPS
         val primary = prefs.desktopPrimary.takeIf { it in 0 until count } ?: ((count - 1) / 2)
 
-        column.addView(ui.label("Мультидисплей", 20f, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, bottom = 4))
+        column.addView(ui.label("Мультидисплей", D.HEAD, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.TINY))
         column.addView(
             ui.label(
                 if (on) "Включён: $count ${screensWord(count)}, ${prefs.desktopArrangement.label.lowercase()}."
                 else "Выключен. Настройте экраны и нажмите «Включить».",
-                13f, if (on) Palette.OK else Palette.TEXT_DIM,
+                D.CAPTION, if (on) ui.p.OK else ui.p.TEXT_DIM,
             ),
-            ui.lp(Ui.MATCH, Ui.WRAP, bottom = 10),
+            ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.COMPACT),
         )
 
-        val preview = ArrangementPreview(context, ui, layoutFor(specs), primary, selected) { index ->
+        val preview = ArrangementPreview(context, ui, windows.screens, primary, selected, active,
+            windows.focal, windows.screenGapAngle) { index ->
             selected = index
             build()
         }
-        column.addView(preview, ui.lp(Ui.MATCH, 170, bottom = 6))
+        column.addView(preview, ui.lp(Ui.MATCH, D.MAP, bottom = D.GAP))
+        if (count > 1) {
+            chips((0 until count).map { "${it + 1}" to it }, selected) {
+                selected = it
+                build()
+            }
+        }
+        if (live) {
+            val names = windows.windowsOn(selected).joinToString(" · ") { it.title.ifEmpty { "Окно" } }.ifEmpty { "пусто" }
+            note("Экран ${selected + 1} · $names")
+            note("Экран ${active + 1} · курсор здесь")
+            val jumps = ui.flow()
+            jumps.addView(ui.button("Показать", true) { VisionSession.visitDesktop(selected) })
+            jumps.addView(ui.button("Открыть здесь") { VisionSession.visitDesktop(selected, apps = true) })
+            if (focused != null && focused.slot != selected) {
+                jumps.addView(ui.button("Перенести · ${focused.title.ifEmpty { "Окно" }}") {
+                    if (focused in windows.windows && VisionSession.canNavigateDesktops) {
+                        windows.moveToScreen(focused, selected)
+                        VisionSession.activateWindow(focused)
+                        VisionSession.showDesktop(selected)
+                    }
+                })
+            }
+            column.addView(jumps, ui.lp(Ui.MATCH, bottom = D.GAP))
+        }
+        if (on && !PrivilegedClient.isReady) note("Выбранный режим ждёт встроенный доступ — пока работает прямой вывод.")
+        if (on && VisionSession.glassesDisplay == null) note("Очки не подключены")
         note("Так экраны стоят вокруг вас; пунктир — то, что очки показывают сразу. Нажмите на экран, чтобы настроить его.")
+        addModeActions(on)
 
         label("Количество экранов")
         chips((1..ScreenLayout.MAX_SCREENS).map { "$it" to it }, count) { next ->
@@ -124,10 +161,10 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
                 it[selected] = spec.copy(sizePercent = (spec.sizePercent + 10).coerceAtMost(ScreenSpec.MAX_SIZE))
             }
         }
-        val row = ui.row()
-        row.addView(ui.button("Сделать главным", size = 13f) { prefs.desktopPrimary = selected }, ui.lp(0, Ui.WRAP, 1f))
-        row.addView(ui.button("Всем такой же", size = 13f) { prefs.desktopScreens = List(count) { spec } }, ui.lp(0, Ui.WRAP, 1f, left = 8))
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = 6, bottom = 4))
+        val row = ui.flow()
+        row.addView(ui.button("Сделать главным", size = D.CAPTION) { prefs.desktopPrimary = selected })
+        row.addView(ui.button("Всем такой же", size = D.CAPTION) { prefs.desktopScreens = List(count) { spec } })
+        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = D.DENSE, bottom = D.TINY))
         note("Главный экран стоит прямо перед вами после «Центрировать» и при включении. 9:16 — вертикальный, как телефон (мессенджеры, ленты); 21:9 — широкий, его осматривают поворотом головы.")
 
         toggle("Панель задач внизу каждого экрана", prefs.desktopTaskbar) { prefs.desktopTaskbar = it }
@@ -142,17 +179,19 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
                 "так устроен Android. Такие приложения открывайте в «Прямом» режиме.",
         )
 
+    }
+
+    private fun addModeActions(on: Boolean) {
         if (on) {
-            val actions = ui.row()
-            actions.addView(ui.button("Центрировать", size = 14f) { VisionSession.recenterView() }, ui.lp(0, Ui.WRAP, 1f))
+            val actions = ui.flow()
+            if (VisionSession.canNavigateDesktops) actions.addView(ui.button("Центрировать", size = D.SMALL) { VisionSession.recenterPrimary() })
             actions.addView(
-                ui.button("Выключить", size = 14f) {
+                ui.button("Выключить", size = D.SMALL) {
                     val back = prefs.desktopPreviousMode.takeIf { it != WindowMode.DESKTOPS } ?: WindowMode.VIRTUAL
-                    VisionSession.setMode(back)
+                    VisionSession.setMode(if (PrivilegedClient.isReady) back else WindowMode.NATIVE)
                 },
-                ui.lp(0, Ui.WRAP, 1f, left = 8),
             )
-            column.addView(actions, ui.lp(Ui.MATCH, Ui.WRAP, top = 12))
+            column.addView(actions, ui.lp(Ui.MATCH, Ui.WRAP, top = D.INSET))
         } else {
             column.addView(
                 ui.button("Включить мультидисплей", accent = true) {
@@ -162,16 +201,9 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
                         VisionSession.setMode(WindowMode.DESKTOPS)
                     }
                 },
-                ui.lp(Ui.MATCH, Ui.WRAP, top = 12),
+                ui.lp(Ui.MATCH, Ui.WRAP, top = D.INSET),
             )
         }
-    }
-
-    private fun layoutFor(specs: List<ScreenSpec>): ScreenLayout {
-        val view = Size(1920, 1080)
-        val focal = ScreenProjection.focalLength(view.width, view.height, prefs.glassesFov.toFloat())
-        val gap = (focal * kotlin.math.tan(Math.toRadians(prefs.desktopGap.toDouble()))).toInt().coerceAtLeast(16)
-        return ScreenLayout(specs, prefs.desktopArrangement, view, gap)
     }
 
     private fun screensWord(count: Int): String = when {
@@ -183,38 +215,49 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
     // ------------------------------------------------------------ building blocks
 
     private fun label(text: String) {
-        column.addView(ui.label(text, 14f, Palette.TEXT, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 12, bottom = 6))
+        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP, top = D.GAP))
+        column.addView(ui.label(text, D.BODY, ui.p.TEXT, bold = true), ui.lp(Ui.MATCH, top = D.INSET, bottom = D.GAP))
     }
 
     private fun note(text: String) {
-        column.addView(ui.label(text, 12f, Palette.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = 4, bottom = 4))
+        column.addView(ui.label(text, D.CAPTION, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = D.TINY, bottom = D.TINY))
     }
 
     private fun <T> chips(options: List<Pair<String, T>>, current: T, onPick: (T) -> Unit) {
-        val row = ui.row()
+        val numeric = options.all { it.second is Int }
+        val fit = numeric && !ui.compact && ui.phone && options.size * (D.HIT + D.TINY) <= context.resources.configuration.screenWidthDp - D.GUTTER * 2
+        val choices = if (fit) ui.flow(options.size, equal = true) else ui.flow()
         for ((title, value) in options) {
-            row.addView(ui.chip(title, value == current, 13f) { onPick(value) }, ui.lp(right = 6))
+            val chip = ui.chip(title, value == current) { onPick(value) }
+            if (numeric) {
+                val id = value as Int
+                chip.contentDescription = if (options.first().second == 0) "Экран ${id + 1}" else "$id ${screensWord(id)}"
+            }
+            if (numeric && options.first().second == 0) ui.selectTab(chip, value == current)
+            choices.addView(chip)
         }
-        val scroller = HorizontalScrollView(context)
-        scroller.isHorizontalScrollBarEnabled = false
-        scroller.addView(row)
-        column.addView(scroller, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 4))
+        column.addView(choices, ui.lp(Ui.MATCH, bottom = D.TINY))
     }
 
     private fun stepper(title: String, value: String, minus: () -> Unit, plus: () -> Unit) {
+        label(title)
         val row = ui.row()
-        row.addView(ui.label(title, 13f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        row.addView(ui.button("−", size = 15f, onClick = minus), ui.lp(right = 6))
-        row.addView(ui.label(value, 14f), ui.lp(right = 6))
-        row.addView(ui.button("+", size = 15f, onClick = plus))
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = 8, bottom = 4))
+        row.addView(ui.button("−", onClick = minus).apply { contentDescription = "− $title" }, ui.lp(D.ACTION))
+        val readout = ui.label(value, D.BODY, ui.p.ACCENT)
+        readout.gravity = android.view.Gravity.CENTER
+        readout.typeface = D.digits
+        row.addView(readout, ui.lp(0, Ui.WRAP, 1f))
+        row.addView(ui.button("+", onClick = plus).apply { contentDescription = "+ $title" }, ui.lp(D.ACTION))
+        column.addView(row, ui.lp(Ui.MATCH, bottom = D.TINY))
     }
 
     private fun toggle(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
         val row = ui.row()
-        row.addView(ui.label(title, 13f), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        row.addView(ui.chip(if (value) "Вкл" else "Выкл", value, 13f) { onChange(!value) })
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = 10, bottom = 2))
+        row.addView(ui.label(title, D.CAPTION), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val toggle = ui.chip(if (value) "Вкл" else "Выкл", value, D.CAPTION) { onChange(!value) }
+        toggle.contentDescription = "$title, ${toggle.text}"
+        row.addView(toggle)
+        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT, bottom = D.FINE))
     }
 }
 
@@ -229,6 +272,9 @@ class ArrangementPreview(
     private val layout: ScreenLayout,
     private val primary: Int,
     private val selected: Int,
+    private val active: Int,
+    private val focal: Double,
+    private val gap: Double,
     private val onSelect: (Int) -> Unit,
 ) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -237,53 +283,52 @@ class ArrangementPreview(
     private val dashed = Paint(Paint.ANTI_ALIAS_FLAG)
     private val boxes = Array(layout.count) { RectF() }
     private val box = RectF()
+    private val degrees = Array(layout.count) { layout.angularBounds(it, focal, gap) }
+    private val numbers = Array(layout.count) { (it + 1).toString() }
+    private val backdrop = android.graphics.RectF()
+    private var down = -1
 
     init {
         stroke.style = Paint.Style.STROKE
         text.textAlign = Paint.Align.CENTER
-        text.color = Palette.TEXT
+        text.color = ui.p.TEXT
         dashed.style = Paint.Style.STROKE
         dashed.color = Palette.TEXT_DIM
-        dashed.strokeWidth = ui.dp(1.5f).toFloat()
-        dashed.pathEffect = DashPathEffect(floatArrayOf(ui.dp(5f).toFloat(), ui.dp(4f).toFloat()), 0f)
+        dashed.strokeWidth = ui.dp(D.PEN).toFloat()
+        dashed.pathEffect = DashPathEffect(floatArrayOf(ui.dp(D.MAP_DASH).toFloat(), ui.dp(D.TINY).toFloat()), 0f)
         isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     override fun onDraw(canvas: Canvas) {
-        val focal = ScreenProjection.focalLength(layout.view.width, layout.view.height, 46f)
-        val gap = Math.toRadians(3.0)
-        // Every screen by direction and angular size, in degrees.
-        var minX = Double.MAX_VALUE
-        var maxX = -Double.MAX_VALUE
-        var minY = Double.MAX_VALUE
-        var maxY = -Double.MAX_VALUE
-        val degrees = Array(layout.count) { DoubleArray(4) }
-        for (i in 0 until layout.count) {
-            val size = layout.size(i)
-            val halfW = Math.toDegrees(atan(size.width / 2.0 / focal))
-            val halfH = Math.toDegrees(atan(size.height / 2.0 / focal))
-            val cx = Math.toDegrees(layout.yaw(i, focal, gap))
-            val cy = -Math.toDegrees(layout.pitch(i, focal, gap))
-            degrees[i][0] = cx - halfW
-            degrees[i][1] = cy - halfH
-            degrees[i][2] = cx + halfW
-            degrees[i][3] = cy + halfH
-            minX = minOf(minX, cx - halfW)
-            maxX = maxOf(maxX, cx + halfW)
-            minY = minOf(minY, cy - halfH)
-            maxY = maxOf(maxY, cy + halfH)
+        val minLeft = degrees.minOf { it[0] }
+        val minTop = degrees.minOf { it[1] }
+        val maxRight = degrees.maxOf { it[2] }
+        val maxBottom = degrees.maxOf { it[3] }
+        var minX = minLeft
+        var maxX = maxRight
+        var minY = minTop
+        var maxY = maxBottom
+        backdrop.set(0f, 0f, width.toFloat(), height.toFloat())
+        fill.color = Palette.PANEL
+        val corner = ui.dp(D.PLATE).toFloat()
+        canvas.drawRoundRect(backdrop, corner, corner, fill)
+        fill.color = Palette.STROKE
+        val spacing = ui.dp(D.SPACE).coerceAtLeast(1)
+        for (x in spacing until (width - spacing / 2) step spacing) {
+            for (y in spacing until (height - spacing / 2) step spacing) canvas.drawCircle(x.toFloat(), y.toFloat(), ui.density, fill)
         }
         // The glasses' own view, centred on the primary screen.
         val viewHalfW = Math.toDegrees(atan(layout.view.width / 2.0 / focal))
         val viewHalfH = Math.toDegrees(atan(layout.view.height / 2.0 / focal))
-        val centreX = (degrees[primary.coerceIn(0, layout.count - 1)][0] + degrees[primary.coerceIn(0, layout.count - 1)][2]) / 2
-        val centreY = (degrees[primary.coerceIn(0, layout.count - 1)][1] + degrees[primary.coerceIn(0, layout.count - 1)][3]) / 2
+        val centreX = Math.toDegrees(layout.yaw(primary, focal, gap))
+        val centreY = -Math.toDegrees(layout.pitch(primary, focal, gap))
         minX = minOf(minX, centreX - viewHalfW)
         maxX = maxOf(maxX, centreX + viewHalfW)
         minY = minOf(minY, centreY - viewHalfH)
         maxY = maxOf(maxY, centreY + viewHalfH)
 
-        val pad = ui.dp(10).toFloat()
+        val pad = ui.dp(D.GUTTER).toFloat()
         val scale = minOf((width - 2 * pad) / (maxX - minX), (height - 2 * pad) / (maxY - minY)).toFloat()
         val offsetX = (width - (maxX - minX).toFloat() * scale) / 2 - minX.toFloat() * scale
         val offsetY = (height - (maxY - minY).toFloat() * scale) / 2 - minY.toFloat() * scale
@@ -292,33 +337,61 @@ class ArrangementPreview(
             r[2].toFloat() * scale + offsetX, r[3].toFloat() * scale + offsetY,
         )
 
-        text.textSize = ui.dp(13f).toFloat()
+        text.typeface = D.digits
         for (i in 0 until layout.count) {
             map(degrees[i], boxes[i])
             val b = boxes[i]
-            fill.color = if (i == selected) Palette.CARD_PRESSED else Palette.CARD
-            canvas.drawRoundRect(b, ui.dp(5f).toFloat(), ui.dp(5f).toFloat(), fill)
-            stroke.color = if (i == selected) Palette.ACCENT else Palette.STROKE
-            stroke.strokeWidth = ui.dp(if (i == selected) 2.5f else 1.2f).toFloat()
-            canvas.drawRoundRect(b, ui.dp(5f).toFloat(), ui.dp(5f).toFloat(), stroke)
-            val name = "${i + 1}" + if (i == primary) " ★" else ""
-            canvas.drawText(name, b.centerX(), b.centerY() - ui.dp(2f), text)
-            text.textSize = ui.dp(10f).toFloat()
-            canvas.drawText(layout.specs[i].shape.label, b.centerX(), b.centerY() + ui.dp(12f), text)
-            text.textSize = ui.dp(13f).toFloat()
+            val selectedNow = i == selected
+            val radius = minOf(ui.dp(D.CUT).toFloat(), b.width() / 4, b.height() / 4)
+            fill.color = if (selectedNow) Palette.CARD_PRESSED else Palette.CARD
+            canvas.drawRoundRect(b, radius, radius, fill)
+            stroke.color = if (selectedNow) Palette.ACCENT else Palette.night.RIM
+            stroke.strokeWidth = ui.density * if (selectedNow) 2.5f else 1.2f
+            canvas.drawRoundRect(b, radius, radius, stroke)
+            text.color = if (selectedNow) Palette.ACCENT else Palette.TEXT
+            text.textSize = minOf(ui.sp(D.LEAD), b.width() * 0.85f, b.height() * 0.6f)
+            val shape = layout.specs[i].shape.label
+            val roomy = b.height() > ui.sp(D.LEAD) + ui.sp(D.SMALL) + ui.dp(D.SPACE) &&
+                b.width() > ui.sp(D.SMALL) * shape.length
+            val dy = if (roomy) -ui.dp(D.TINY).toFloat() else text.textSize * 0.35f
+            if (text.textSize >= ui.dp(D.BADGE)) canvas.drawText(numbers[i], b.centerX(), b.centerY() + dy, text)
+            if (roomy) {
+                text.color = Palette.TEXT_DIM
+                text.textSize = ui.sp(D.MICRO)
+                canvas.drawText(shape, b.centerX(), b.centerY() + text.textSize * 1.25f, text)
+            }
+            if (i == active) {
+                fill.color = Palette.night.OK
+                canvas.drawCircle(b.centerX(), b.bottom + ui.dp(D.GAP), ui.dp(D.TINY).toFloat(), fill)
+            }
         }
         box.set(
             ((centreX - viewHalfW) * scale + offsetX).toFloat(), ((centreY - viewHalfH) * scale + offsetY).toFloat(),
             ((centreX + viewHalfW) * scale + offsetX).toFloat(), ((centreY + viewHalfH) * scale + offsetY).toFloat(),
         )
-        canvas.drawRoundRect(box, ui.dp(4f).toFloat(), ui.dp(4f).toFloat(), dashed)
+        box.inset(-ui.dp(D.TINY).toFloat(), -ui.dp(D.TINY).toFloat())
+        canvas.drawRoundRect(box, ui.dp(D.CUT).toFloat(), ui.dp(D.CUT).toFloat(), dashed)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-            val hit = boxes.indexOfFirst { it.contains(event.x, event.y) }
-            if (hit >= 0) onSelect(hit)
+        // Full-size number keys below the diagram remain available for very
+        // small planes. Enlarge each miniature's hit area to at least 48 dp.
+        val half = ui.dp(D.HIT) * 0.5f
+        val hit = boxes.indexOfFirst { it.contains(event.x, event.y) }.takeIf { it >= 0 }
+            ?: boxes.indices.filter { i ->
+                val b = boxes[i]
+                kotlin.math.abs(event.x - b.centerX()) <= maxOf(half, b.width() / 2) &&
+                    kotlin.math.abs(event.y - b.centerY()) <= maxOf(half, b.height() / 2)
+            }.minByOrNull { i -> kotlin.math.hypot(event.x - boxes[i].centerX(), event.y - boxes[i].centerY()) } ?: -1
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> down = hit
+            MotionEvent.ACTION_CANCEL -> down = -1
+            MotionEvent.ACTION_UP -> if (hit >= 0 && down == hit) {
+                ui.feedback(this)
+                onSelect(hit)
+                down = -1
+            }
         }
         return true
     }

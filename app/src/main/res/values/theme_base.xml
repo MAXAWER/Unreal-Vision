@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="OpticalBase" parent="android:style/Theme.Material.Light.NoActionBar" />
+    <style name="OpticalDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorBackground">@color/alert</item>
+        <item name="android:windowElevation">8dp</item>
+    </style>
+</resources>

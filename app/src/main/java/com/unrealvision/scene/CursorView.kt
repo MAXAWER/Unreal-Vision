@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import com.unrealvision.ui.Palette
 
 /**
  * The pointer arrow, with a ring around its tip that fills up while a dwell click is pending.
@@ -32,7 +33,7 @@ class CursorView(context: Context) : View(context) {
         outline.style = Paint.Style.STROKE
         outline.strokeJoin = Paint.Join.ROUND
         // Not pure black: black is invisible on the glasses.
-        outline.color = 0xFF2A2F36.toInt()
+        outline.color = Palette.PANEL
         ring.style = Paint.Style.STROKE
         ring.strokeCap = Paint.Cap.ROUND
         setSize(48)
@@ -83,12 +84,12 @@ class CursorView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.translate(hotSpotInset.toFloat(), hotSpotInset.toFloat())
         if (progress > 0f) {
-            ring.color = 0x5539414D
+            ring.color = Palette.TRACK
             canvas.drawOval(ringBox, ring)
-            ring.color = 0xFF4C8DFF.toInt()
+            ring.color = Palette.ACCENT
             canvas.drawArc(ringBox, -90f, 360f * progress, false, ring)
         }
-        fill.color = if (pressed) 0xFF4C8DFF.toInt() else 0xFFFFFFFF.toInt()
+        fill.color = if (pressed) Palette.ACCENT else Palette.WHITE
         canvas.drawPath(arrow, fill)
         canvas.drawPath(arrow, outline)
     }

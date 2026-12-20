@@ -31,6 +31,8 @@ object AppRepository {
     private val waiting = ArrayList<(List<AppEntry>) -> Unit>()
     private var apps: List<AppEntry>? = null
     private var loading = false
+    var failed = false
+        private set
 
     /** Calls [done] on the main thread with all launchable apps, sorted by name. */
     fun load(context: Context, done: (List<AppEntry>) -> Unit) {
@@ -42,10 +44,18 @@ object AppRepository {
         if (loading) return
         loading = true
         val appContext = context.applicationContext
+        val requestVersion = version
         executor.execute {
-            val result = query(appContext)
+            val entries = try { query(appContext) } catch (_: RuntimeException) { null }
             mainHandler.post {
-                apps = result
+                if (version != requestVersion) {
+                    loading = false
+                    load(appContext) {}
+                    return@post
+                }
+                failed = entries == null
+                apps = entries
+                val result = entries.orEmpty()
                 loading = false
                 val callbacks = ArrayList(waiting)
                 waiting.clear()

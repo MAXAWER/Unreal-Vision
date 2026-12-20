@@ -427,7 +427,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         // The screen looked at only changes once another one is clearly nearer to the view's
         // centre, so that looking at the gap between two does not flip between them.
         val current = facingDesktop
-        if (current !in 0 until count || planeMiss[best] + FACING_MARGIN < planeMiss[current]) facingDesktop = best
+        if (best < 0 || current !in 0 until count || planeMiss[best] + FACING_MARGIN < planeMiss[current]) facingDesktop = best
         if (shownMatrices.size != count) shownMatrices = Array(count) { planeMatrices[it] }
         scene.setDesktopWarps(shownMatrices, planeVisible, cursorDesktop.coerceIn(0, count - 1))
 

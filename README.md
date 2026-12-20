@@ -1,19 +1,75 @@
+<div align="center">
+
+<img src="docs/images/glasses-multidisplay-setup.webp" alt="Unreal Vision multi-display setup on Nreal Air / XREAL Air AR glasses: three virtual monitors in an arc" width="760">
+
 # Unreal Vision
 
-Android-приложение для очков **Nreal Air (XREAL Air)**: превращает очки в полноценный второй экран
-телефона с собственным лаунчером, окнами, стабилизированным «экраном в пространстве» и
-управлением тачпадом, «воздушной мышью» или вообще без рук — с телефоном в кармане.
+**Android launcher, multi-monitor desktop and controller for Nreal Air / XREAL Air AR glasses**
 
-Всё нужное находится внутри приложения: ни Shizuku, ни root не требуются.
+**Лаунчер, мультидисплей и пульт для AR-очков Nreal Air / XREAL Air на Android**
 
-> **Статус.** Версия 0.1 (вывод на очки, лаунчер, окна, тачпад, выключение экрана) проверена
-> на ROG Phone 8. Новое в 0.2 и 0.3 (встроенный доступ, запуск без Wi‑Fi, стабилизация с
-> подавлением вибраций, управление головой, жесты, диспетчер приложений, рабочие столы)
-> собирается и покрыто unit-тестами, но **на реальном устройстве ещё не запускалось**: у
-> автора сборки нет ни телефона, ни очков, ни эмулятора. Если встроенный доступ не
-> запускается, на его экране есть **журнал** — кнопкой «Скопировать журнал» его можно
-> переслать. Раздел [«Что проверить в первую очередь»](#что-проверить-в-первую-очередь)
-> подскажет, куда смотреть.
+[![Build](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml/badge.svg?branch=claude/cool-knuth-f6zdde)](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/maxawer/unreal-vision?label=APK&color=4c8dff)](https://github.com/maxawer/unreal-vision/releases/latest)
+![Android 11+](https://img.shields.io/badge/Android-11%2B-3ddc84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?logo=kotlin&logoColor=white)
+![No root](https://img.shields.io/badge/root-not%20needed-success)
+![No Shizuku](https://img.shields.io/badge/Shizuku-not%20needed-success)
+
+[**⬇ Скачать APK / Download APK**](https://github.com/maxawer/unreal-vision/releases/latest) ·
+[Возможности](#возможности) · [Установка](#установка) · [Мультидисплей](#режимы-окон) ·
+[English](#english) · [Изменения 0.5](CHANGES-RU.md)
+
+</div>
+
+---
+
+**Unreal Vision** превращает очки **Nreal Air / XREAL Air** (а также Air 2, Air 2 Pro,
+Air 2 Ultra) в полноценный второй экран Android-смартфона: собственный лаунчер на очках,
+виртуальные экраны с любым разрешением, **до шести виртуальных мониторов вокруг вас** с окнами и
+панелью задач как в Windows, «экран в пространстве» со стабилизацией по гироскопу очков (3DoF),
+управление тачпадом, аэромышью, головой (без рук — телефон в кармане), Bluetooth-мышью и
+клавиатурой, а ещё выключение экрана телефона, пока очки продолжают показывать.
+Всё внутри одного приложения: **без root, без Shizuku, без компьютера** (встроенный ADB-доступ
+через отладку по Wi‑Fi самого телефона).
+
+**Unreal Vision** turns **Nreal Air / XREAL Air** AR glasses into a real second screen for an
+Android phone: its own launcher on the glasses, virtual displays at any resolution, **up to six
+virtual monitors around you** with Windows-like windows and a taskbar, a head-tracked screen in
+space (3DoF stabilization from the glasses' IMU), phone-as-touchpad, air mouse, hands-free head
+pointer with nod-to-click, Bluetooth mouse and keyboard, and a phone screen that can be switched
+off while the glasses keep showing. **No root, no Shizuku, no PC** — the app starts its own
+shell-level helper through the phone's own wireless debugging.
+
+## Как это выглядит
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/phone-home-day.webp" width="230" alt="Unreal Vision phone home screen with Nreal Air glasses status"><br><sub>Главный экран</sub></td>
+<td align="center"><img src="docs/images/phone-controller-head-mode.webp" width="230" alt="Phone controller: touchpad, window modes and head pointer for AR glasses"><br><sub>Пульт: тачпад, режимы, управление головой</sub></td>
+<td align="center"><img src="docs/images/phone-builtin-access-pairing.webp" width="230" alt="Built-in ADB access: wireless debugging pairing code without Shizuku"><br><sub>Встроенный доступ без Shizuku</sub></td>
+<td align="center"><img src="docs/images/phone-home-night.webp" width="230" alt="Unreal Vision dark theme"><br><sub>Ночная тема</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/glasses-desktops-switcher.webp" width="400" alt="Glasses launcher: running apps on three virtual desktops"><br><sub>На очках: запущенные приложения по экранам</sub></td>
+<td align="center"><img src="docs/images/glasses-windows-cursor.webp" width="400" alt="Windows with title bar, snap and taskbar on a virtual monitor in AR glasses"><br><sub>Окна, курсор, панель задач</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/images/glasses-settings.webp" width="400" alt="Settings on the glasses: refresh rate 120 Hz, resolution, stabilization"><br><sub>Настройки прямо на очках</sub></td>
+<td align="center"><img src="docs/images/phone-settings-multidisplay.webp" width="400" alt="Multi-display settings: number, arrangement and shape of virtual screens"><br><sub>Мультидисплей: число, расположение, форма экранов</sub></td>
+</tr>
+</table>
+
+<sub>Иллюстрации нарисованы по коду интерфейса (макеты интерфейса «Параллакс»), это не снимки
+с устройства: порядок строк и иконки приложений на них условные.
+Illustrations are rendered from the UI code, not device screenshots.</sub>
+
+> **Статус.** Версия 0.1 проверена на ROG Phone 8 (Android 16). Встроенный доступ подтверждён
+> на ROG Phone 8. Остальное новое собирается, покрыто unit-тестами и проверяется на устройстве
+> по мере выхода версий — если что-то не работает, на экране «Встроенный доступ» есть журнал:
+> кнопка «Скопировать журнал», и пришлите его в [Issues](https://github.com/maxawer/unreal-vision/issues).
 
 ## Возможности
 
@@ -284,6 +340,51 @@ Android-приложение для очков **Nreal Air (XREAL Air)**: пре
   телефона.
 - В режиме «Мини» без USB-доступа к очкам приложение не может включить 3D-режим само:
   переключите очки кнопкой, иначе окно увидят оба глаза.
+
+## English
+
+**Unreal Vision** is a free, open-source Android app for **Nreal Air / XREAL Air AR glasses**
+(also Air 2, Air 2 Pro, Air 2 Ultra) connected over USB-C (DisplayPort Alt Mode).
+
+- **Launcher on the glasses** with apps, running windows, display modes and all settings.
+- **Direct mode** — apps run natively on the glasses' display, 1080p at 120 Hz, DRM video works.
+- **Virtual screen** of any resolution, size and position; **floating windows**; **split screen**;
+  **mini window for one eye** (side-by-side 3D frame, e.g. for navigation).
+- **Multi-display (virtual multi-monitor desktop)** — 1 to 6 virtual monitors in an arc, a flat
+  wall, two rows or a column; 16:9, 9:16, 21:9, 4:3 or 1:1 each; a taskbar with Start on every
+  screen; Windows-like windows (snap left/right, maximize, drag between monitors); the cursor
+  moves from monitor to monitor.
+- **Screen in space** — 3DoF head tracking from the glasses' gyroscope and accelerometer keeps
+  the picture still (follow or world-locked), with tremor and vibration filtering; screens can
+  be larger than the field of view.
+- **Control**: phone as a touchpad (Android-style edge gestures: back, home, recent apps),
+  **air mouse** from the phone's gyroscope, **hands-free head pointer** (nod to click, shake for
+  back, dwell click, a hands-free dock) for a phone kept in the pocket, volume keys, the glasses'
+  brightness buttons, Bluetooth / USB mouse and keyboard.
+- **Phone screen off** while the glasses keep playing video.
+- **No root, no Shizuku, no PC**: one-time pairing with the phone's own *Wireless debugging*
+  starts a shell-level helper; after that a local ADB port keeps it working without Wi‑Fi
+  until reboot. A computer with `adb` works too.
+
+Download the APK from [Releases](https://github.com/maxawer/unreal-vision/releases/latest).
+Requires Android 11+ and a phone whose USB-C port outputs video. Developed and tested on an
+ASUS ROG Phone 8 (Android 16).
+
+*Unreal Vision is an independent project and is not affiliated with or endorsed by XREAL
+(formerly Nreal). Nreal and XREAL are trademarks of their respective owner.*
+
+## Ключевые слова / Keywords
+
+Nreal Air, XREAL Air, XREAL Air 2, XREAL Air 2 Pro, XREAL Air 2 Ultra, AR glasses,
+smart glasses, AR-очки, умные очки, очки дополненной реальности, AR glasses Android app,
+XREAL Beam alternative, Nebula alternative, Spacewalker alternative, Samsung DeX alternative,
+desktop mode, virtual display, virtual monitor, multi-monitor, multiple monitors, multi-display,
+мультидисплей, несколько мониторов, виртуальный монитор, виртуальный экран, второй экран,
+second screen, external display Android, DisplayPort Alt Mode, USB-C display, 3DoF, head
+tracking, IMU, gyroscope, стабилизация экрана, экран в пространстве, screen anchoring, air mouse,
+аэромышь, touchpad, тачпад, head mouse, hands-free control, управление головой, launcher,
+лаунчер для очков, floating windows, split screen, 120 Hz, ROG Phone, Android 16, wireless
+debugging, ADB, no root, без root, Shizuku alternative.
 
 ## Что проверить в первую очередь
 

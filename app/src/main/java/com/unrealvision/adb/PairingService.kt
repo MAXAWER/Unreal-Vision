@@ -92,6 +92,7 @@ class PairingService : Service() {
         )
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(getColor(R.color.accent))
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_PROGRESS)
             // Only the moment the code is wanted may make a sound or pop up.

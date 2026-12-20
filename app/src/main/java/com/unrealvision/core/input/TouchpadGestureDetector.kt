@@ -157,7 +157,8 @@ class TouchpadGestureDetector(private val listener: Listener) {
      * the lifted pointer is still included and [actionIndex] names it.
      */
     fun onTouch(timeMs: Long, action: Action, actionIndex: Int, count: Int, xs: FloatArray, ys: FloatArray) {
-        onTime(timeMs)
+        // Cancellation must never trigger a delayed tap or a hold.
+        if (action != Action.CANCEL) onTime(timeMs)
         when (action) {
             Action.DOWN -> onFirstDown(timeMs, xs[0], ys[0])
             Action.POINTER_DOWN -> onExtraDown(timeMs, count, xs, ys)
@@ -208,6 +209,7 @@ class TouchpadGestureDetector(private val listener: Listener) {
     private fun onFirstDown(timeMs: Long, x: Float, y: Float) {
         val secondTouch = state == State.TAP_WAIT
         if (state != State.IDLE && !secondTouch) cancel()
+        threeHoldFired = false
         downTime = timeMs
         startX = x
         startY = y

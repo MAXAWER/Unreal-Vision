@@ -438,4 +438,30 @@ class TouchpadGestureDetectorTest {
         touch(64, Action.UP, 220f to 305f)
         assertEquals(listOf("swipe1"), recorder.events)
     }
+
+    @Test fun cancelAtDeadlineDoesNotFireAnAction() {
+        touch(0, Action.DOWN, a)
+        touch(450, Action.CANCEL, a)
+        touch(500, Action.DOWN, a)
+        touch(510, Action.POINTER_DOWN, a, b, index = 1)
+        touch(520, Action.POINTER_DOWN, a, b, c, index = 2)
+        touch(1300, Action.CANCEL, a, b, c)
+        assertTrue(recorder.events.isEmpty())
+        assertFalse(detector.needsTicks)
+    }
+
+    @Test fun twoFingerBackStillWorksAfterScreenToggle() {
+        touch(0, Action.DOWN, a)
+        touch(5, Action.POINTER_DOWN, a, b, index = 1)
+        touch(10, Action.POINTER_DOWN, a, b, c, index = 2)
+        detector.onTime(800)
+        touch(810, Action.POINTER_UP, a, b, c, index = 2)
+        touch(820, Action.POINTER_UP, a, b, index = 1)
+        touch(830, Action.UP, a)
+        touch(900, Action.DOWN, a)
+        touch(905, Action.POINTER_DOWN, a, b, index = 1)
+        touch(950, Action.POINTER_UP, a, b, index = 1)
+        touch(960, Action.UP, a)
+        assertEquals(listOf("threeFingerHold", "twoFingerTap"), recorder.events)
+    }
 }

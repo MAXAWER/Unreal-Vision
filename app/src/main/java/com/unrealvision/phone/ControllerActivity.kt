@@ -2,7 +2,6 @@ package com.unrealvision.phone
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -20,17 +19,18 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.BaseAdapter
-import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.unrealvision.ControlMode
+import com.unrealvision.R
 import com.unrealvision.WindowMode
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
+import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.LauncherView
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
@@ -46,8 +46,17 @@ import com.unrealvision.ui.Ui
 class ControllerActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var root: LinearLayout
+    private lateinit var controls: android.widget.ScrollView
+    private lateinit var desktops: HorizontalScrollView
+    private lateinit var desktopItems: LinearLayout
+    private lateinit var source: TextView
     private lateinit var topBar: LinearLayout
-    private lateinit var modeRow: HorizontalScrollView
+    private var currentDialog: PanelDialog? = null
+    private var dialogInput: android.widget.EditText? = null
+    private var restoreDialog: (() -> Unit)? = null
+    private var statusDetail = ""
+    private var shownDesktop = -1
+    private lateinit var modeRow: View
     private lateinit var bottomBar: LinearLayout
     private lateinit var keyRow: LinearLayout
     private lateinit var pauseButton: TextView
@@ -71,8 +80,44 @@ class ControllerActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or UNFOCUSED_FLAGS)
         ui = Ui.forPhone(this)
         buildLayout()
-        setContentView(root)
+        ui.install(this, root, D.REMOTE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                if (VisionSession.screenOff) VisionSession.setScreenOff(false) else VisionSession.goBack()
+            }
+        }
         startRequested = true
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Keep the existing session and the screen-off flag across a fold or a rotation.
+        val restore = restoreDialog.takeIf { currentDialog?.isShowing == true }
+        val typed = dialogInput?.text?.toString()
+        currentDialog?.dismiss()
+        currentDialog = null
+        dialogInput = null
+        VisionSession.airMouse.paused = false
+        modeChips.clear()
+        ui = Ui.forPhone(this)
+        darkApplied = null
+        pocketApplied = false
+        shownDesktop = -1
+        buildLayout()
+        ui.install(this, root, D.REMOTE)
+        if (VisionSession.active) {
+            refresh()
+            if (restore != null && !VisionSession.pocketLocked && !VisionSession.screenOff) {
+                restore()
+                if (typed != null) dialogInput?.let { it.setText(typed); it.setSelection(typed.length) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        currentDialog?.dismiss()
+        currentDialog = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -114,55 +159,81 @@ class ControllerActivity : Activity() {
     // ------------------------------------------------------------ layout
 
     private fun buildLayout() {
-        root = ui.column()
-        root.setBackgroundColor(Palette.PANEL)
-        root.fitsSystemWindows = true
-
+        root = if (ui.landscape) ui.row() else ui.column()
+        root.setBackgroundColor(ui.p.PANEL)
+        val tools = ui.column()
+        ui.pad(tools, D.INSET, D.GAP)
         topBar = ui.row()
-        topBar.setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(4))
-        status = ui.label("", 13f, Palette.TEXT_DIM)
-        status.maxLines = 2
-        topBar.addView(status, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        topBar.addView(
-            ui.button("Настройки", size = 13f) { startActivity(Intent(this, SettingsActivity::class.java)) },
-            ui.lp(left = 8),
-        )
-        topBar.addView(ui.button("Стоп", size = 13f) { confirmStop() }, ui.lp(left = 8))
-        root.addView(topBar, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        status = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
+        status.maxLines = if (ui.short || ui.compact) 1 else 2
+        status.ellipsize = android.text.TextUtils.TruncateAt.END
+        ui.action(status) { showHelp() }
+        topBar.addView(status, ui.lp(0, Ui.WRAP, 1f))
+        topBar.addView(ui.icon(R.drawable.uv_help, "Жесты") { showHelp() }, ui.lp(left = D.TINY))
+        topBar.addView(ui.icon(R.drawable.uv_settings, "Настройки") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }, ui.lp(left = D.TINY))
+        topBar.addView(ui.icon(R.drawable.uv_stop, "Стоп", ui.p.DANGER) { confirmStop() }, ui.lp(left = D.TINY))
+        tools.addView(topBar, ui.lp(Ui.MATCH, bottom = D.GAP))
 
-        val chips = ui.row()
-        chips.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(4))
+        val chips = ui.flow(if (ui.compact) 2 else 3, equal = true)
         for ((mode, title) in LauncherView.MODE_TITLES) {
-            val chip = ui.chip(title, false, 13f) {
-                // The multi-display mode is chosen in its own menu: how many screens, where, which shape.
+            val chip = ui.chip(title, false, D.CAPTION) {
                 if (mode == WindowMode.DESKTOPS) startActivity(Intent(this, MultiDisplayActivity::class.java))
                 else VisionSession.setMode(mode)
             }
             modeChips[mode] = chip
-            chips.addView(chip, ui.lp(right = 8))
+            ui.pad(chip, D.TINY, D.GAP)
+            chips.addView(chip)
         }
-        modeRow = HorizontalScrollView(this)
-        modeRow.isHorizontalScrollBarEnabled = false
-        modeRow.addView(chips)
-        root.addView(modeRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        modeRow = chips
+        tools.addView(modeRow, ui.lp(Ui.MATCH))
+        desktopItems = ui.row()
+        desktops = ui.rail(desktopItems)
+        tools.addView(desktops, ui.lp(Ui.MATCH, top = D.GAP))
+
+        val inputs = ui.row()
+        source = ui.button("", size = D.SMALL) { chooseInput() }
+        source.setCompoundDrawables(null, null, ui.glyph(R.drawable.uv_down, ui.p.ACCENT), null)
+        source.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        source.compoundDrawablePadding = ui.dp(D.GAP)
+        inputs.addView(source, ui.lp(0, Ui.WRAP, 1f))
+        centerButton = ui.button("", size = D.CAPTION) { VisionSession.recenterView() }
+        centerButton.contentDescription = "Экран и курсор — по центру взгляда"
+        centerButton.tooltipText = centerButton.contentDescription
+        centerButton.setCompoundDrawables(ui.glyph(R.drawable.uv_focus, ui.p.ACCENT), null, null, null)
+        inputs.addView(centerButton, ui.lp(D.HIT, Ui.WRAP, left = D.GAP))
+        tools.addView(inputs, ui.lp(Ui.MATCH, top = D.GAP))
+        pauseButton = ui.button("Удерживайте, чтобы перехватить телефон — курсор замрёт", size = D.CAPTION) {}
+        pauseButton.setOnTouchListener(PauseHold())
+        tools.addView(pauseButton, ui.lp(Ui.MATCH, top = D.GAP))
+
+        // The control group scrolls independently on a short display, leaving a usable pad.
+        controls = object : android.widget.ScrollView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (ui.landscape) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                val cap = (View.MeasureSpec.getSize(heightMeasureSpec) * D.PAD_SPACE).toInt()
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST))
+            }
+        }
+        controls.addView(tools)
+        root.addView(controls, if (ui.landscape) ui.lp(0, Ui.MATCH, D.PAD_SPLIT) else ui.lp(Ui.MATCH))
 
         touchpad = TouchpadView(this)
-        root.addView(touchpad, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
-
-        pauseButton = ui.button("Удерживайте, чтобы перехватить телефон — курсор замрёт", size = 13f) {}
-        pauseButton.setOnTouchListener(PauseHold())
-        root.addView(pauseButton, ui.lp(Ui.MATCH, Ui.WRAP, left = 10, right = 10, bottom = 6))
-
-        centerButton = ui.button("◎  Экран и курсор — по центру взгляда", size = 13f) { VisionSession.recenterView() }
-        root.addView(centerButton, ui.lp(Ui.MATCH, Ui.WRAP, left = 10, right = 10, bottom = 6))
-
-        // Keys live here, not in a dialog: this window never takes the focus they are sent to.
+        val pad = ui.column()
+        pad.addView(touchpad, ui.lp(Ui.MATCH, 0, 1f))
         keyRow = ui.row()
-        keyRow.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(6))
+        val keys = ui.row()
         fun key(label: String, keyCode: Int) {
-            val button = ui.button(label, size = 14f) { VisionSession.sendKey(keyCode) }
-            button.setPadding(ui.dp(2), ui.dp(7), ui.dp(2), ui.dp(7))
-            keyRow.addView(button, ui.lp(0, Ui.WRAP, 1f, left = 4, right = 4))
+            val button = ui.button(label, size = D.SMALL) { VisionSession.sendKey(keyCode) }
+            ui.pad(button, D.TINY, D.TINY)
+            if (keyCode == KeyEvent.KEYCODE_DEL) {
+                button.text = ""
+                button.contentDescription = "Удалить"
+                button.setCompoundDrawables(ui.glyph(R.drawable.uv_erase), null, null, null)
+                button.setPadding(ui.dp((D.HIT - D.ICON) / 2), 0, 0, 0)
+            }
+            keys.addView(button, ui.lp(Ui.WRAP, Ui.WRAP, 1f, right = D.FINE))
         }
         key("⌫", KeyEvent.KEYCODE_DEL)
         key("←", KeyEvent.KEYCODE_DPAD_LEFT)
@@ -171,23 +242,79 @@ class ControllerActivity : Activity() {
         key("→", KeyEvent.KEYCODE_DPAD_RIGHT)
         key("Tab", KeyEvent.KEYCODE_TAB)
         key("Enter", KeyEvent.KEYCODE_ENTER)
-        root.addView(keyRow, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-
+        keyRow.addView(ui.rail(keys), ui.lp(Ui.MATCH))
+        pad.addView(keyRow, ui.lp(Ui.MATCH, left = D.INSET, right = D.GAP, bottom = D.GAP))
         bottomBar = ui.row()
-        bottomBar.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(8))
-        addBarButton("◀\nНазад") { VisionSession.goBack() }
-        addBarButton("⌂\nДомой") { VisionSession.goHome() }
-        addBarButton("⧉\nЗапущенные") { VisionSession.showAppSwitcher() }
-        addBarButton("▦\nПриложения") { showAppPicker() }
-        addBarButton("⌨\nТекст") { showTextDialog() }
-        addBarButton("☾\nЭкран") { askScreenOff() }
-        root.addView(bottomBar, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        val actions = ui.row()
+        fun addBarButton(icon: Int, title: String, onClick: () -> Unit) {
+            actions.addView(ui.icon(icon, title, run = onClick), ui.lp(D.HIT, D.ACTION, 1f, right = D.TINY))
+        }
+        addBarButton(R.drawable.uv_back, "Назад") { VisionSession.goBack() }
+        addBarButton(R.drawable.uv_home, "Домой") { VisionSession.goHome() }
+        addBarButton(R.drawable.uv_tasks, "Запущенные") { VisionSession.showAppSwitcher() }
+        addBarButton(R.drawable.uv_apps, "Приложения") { showAppPicker() }
+        addBarButton(R.drawable.uv_keyboard, "Текст") { showTextDialog() }
+        addBarButton(R.drawable.uv_moon, "Экран") { askScreenOff() }
+        bottomBar.addView(ui.rail(actions), ui.lp(Ui.MATCH))
+        pad.addView(bottomBar, ui.lp(Ui.MATCH, left = D.INSET, right = D.GAP, bottom = D.INSET))
+        root.addView(pad, if (ui.landscape) ui.lp(0, Ui.MATCH, 1f) else ui.lp(Ui.MATCH, 0, 1f))
     }
 
-    private fun addBarButton(text: String, onClick: () -> Unit) {
-        val button = ui.button(text, size = 12f, onClick = onClick)
-        button.setPadding(ui.dp(2), ui.dp(9), ui.dp(2), ui.dp(9))
-        bottomBar.addView(button, ui.lp(0, Ui.WRAP, 1f, left = 4, right = 4))
+    private fun chooseInput() {
+        restoreDialog = ::chooseInput
+        val options = ui.column()
+        val dialog = PanelDialog(this).title("Способ")
+        val prefs = VisionSession.prefs
+        fun add(mode: ControlMode, label: String) {
+            options.addView(ui.chip(label, mode == prefs.controlMode) {
+                dialog.dismiss()
+                VisionSession.engine.cancelGestures()
+                prefs.controlMode = mode
+            }, ui.lp(Ui.MATCH, bottom = D.GAP))
+        }
+        add(ControlMode.TOUCHPAD, "Тачпад")
+        add(ControlMode.AIR_MOUSE, "Аэромышь (телефон как пульт)")
+        add(ControlMode.HEAD, "Головой (без рук)")
+        options.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP, top = D.GAP, bottom = D.SPACE))
+        options.addView(ui.switchRow("Не реагировать на касания в кармане", prefs.pocketLock) {
+            prefs.pocketLock = it
+            dialog.dismiss()
+        }, ui.lp(Ui.MATCH))
+        show(dialog.content(options).negative("Закрыть", null).buildPanel())
+    }
+
+    private fun showHelp() {
+        restoreDialog = ::showHelp
+        val message = listOf(statusDetail, touchpad.hint).filter { it.isNotBlank() }.joinToString("\n\n")
+        show(PanelDialog(this).title("Жесты").message(message).positive("Понятно", null).buildPanel())
+    }
+
+    private fun updateDesktops() {
+        val live = VisionSession.canNavigateDesktops
+        desktops.visibility = if (live) View.VISIBLE else View.GONE
+        if (!live) return
+        val windows = VisionSession.windows
+        if (desktopItems.childCount != windows.desktopCount) {
+            desktopItems.removeAllViews()
+            shownDesktop = -1
+            for (i in 0 until windows.desktopCount) {
+                val button = ui.chip("${i + 1}", false) { VisionSession.visitDesktop(i) }
+                button.contentDescription = "Экран ${i + 1}"
+                desktopItems.addView(button, ui.lp(right = D.TINY))
+            }
+        }
+        val active = windows.activeDesktop
+        if (active == shownDesktop) return
+        shownDesktop = active
+        for (i in 0 until desktopItems.childCount) {
+            val button = desktopItems.getChildAt(i) as TextView
+            ui.selectTab(button, active == i)
+            if (active == i) button.post {
+                if (button.parent !== desktopItems || shownDesktop != i) return@post
+                val x = (button.left - desktops.width / 2 + button.width / 2).coerceAtLeast(0)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) desktops.smoothScrollTo(x, 0) else desktops.scrollTo(x, 0)
+            }
+        }
     }
 
     /** Freezes the air mouse while held, so the phone can be re-aimed. */
@@ -224,7 +351,17 @@ class ControllerActivity : Activity() {
         } else if (prefs.windowMode != VisionSession.effectiveMode) {
             lines += "Выбранный режим ждёт встроенный доступ — пока работает прямой вывод."
         }
-        status.text = lines.joinToString("\n")
+        statusDetail = lines.joinToString("\n")
+        if (status.text.toString() != lines.last()) status.text = lines.last()
+        status.contentDescription = statusDetail
+        status.setTextColor(if (lines.size > 1) ui.p.WARN else ui.p.TEXT_DIM)
+        val inputLabel = when (prefs.controlMode) {
+            ControlMode.TOUCHPAD -> "Тачпад"
+            ControlMode.AIR_MOUSE -> "Аэромышь (телефон как пульт)"
+            ControlMode.HEAD -> "Головой (без рук)"
+        }
+        if (source.text.toString() != inputLabel) source.text = inputLabel
+        updateDesktops()
         for ((mode, chip) in modeChips) ui.setChipSelected(chip, mode == prefs.windowMode)
 
         val airMouse = prefs.controlMode == ControlMode.AIR_MOUSE
@@ -239,10 +376,13 @@ class ControllerActivity : Activity() {
             else -> HINT_TOUCHPAD
         }
         applyDarkness(VisionSession.screenOff, VisionSession.softBlackout)
+        val interactive = !VisionSession.screenOff && !VisionSession.pocketLocked
+        controls.visibility = if (interactive) View.VISIBLE else View.GONE
+        bottomBar.visibility = controls.visibility
         pauseButton.visibility = if (airMouse && !VisionSession.screenOff) View.VISIBLE else View.GONE
         centerButton.visibility =
             if (VisionSession.canRecenterView && !VisionSession.screenOff) View.VISIBLE else View.GONE
-        keyRow.visibility = if (VisionSession.canSendKeys && !VisionSession.screenOff) View.VISIBLE else View.GONE
+        keyRow.visibility = if (VisionSession.canSendKeys && interactive) View.VISIBLE else View.GONE
     }
 
     /**
@@ -258,6 +398,7 @@ class ControllerActivity : Activity() {
         val now = SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         cancel.source = InputDevice.SOURCE_TOUCHSCREEN
+        currentDialog?.cancelTouch(cancel)
         super.dispatchTouchEvent(cancel)
         cancel.recycle()
     }
@@ -289,7 +430,13 @@ class ControllerActivity : Activity() {
         modeRow.visibility = bars
         bottomBar.visibility = bars
         touchpad.dark = dark
-        root.setBackgroundColor(if (dark) Palette.BLACK else Palette.PANEL)
+        root.setBackgroundColor(if (dark) Palette.BLACK else ui.p.PANEL)
+        (root.parent as? View)?.let { parent ->
+            parent.setBackgroundColor(if (dark) Palette.BLACK else ui.p.PANEL)
+            val w = if (dark) Ui.MATCH else (parent.width - parent.paddingLeft - parent.paddingRight)
+                .coerceIn(0, ui.dp(D.REMOTE))
+            if (w != 0 && w != root.layoutParams.width) root.layoutParams = root.layoutParams.apply { width = w }
+        }
 
         val fake = dark && soft
         val attributes = window.attributes
@@ -310,8 +457,16 @@ class ControllerActivity : Activity() {
     }
 
     /** Shows a dialog. It takes the key focus while it is open; closing it hands the focus back. */
-    private fun show(dialog: AlertDialog) {
-        dialog.setOnDismissListener { VisionSession.refocusGlasses() }
+    private fun show(dialog: PanelDialog) {
+        if (VisionSession.pocketLocked || isFinishing || isDestroyed) return
+        currentDialog = dialog
+        dialog.setOnDismissListener {
+            if (currentDialog !== dialog) return@setOnDismissListener
+            currentDialog = null
+            dialogInput = null
+            restoreDialog = null
+            if (VisionSession.active && !isFinishing && !isDestroyed) VisionSession.refocusGlasses()
+        }
         dialog.show()
     }
 
@@ -329,66 +484,91 @@ class ControllerActivity : Activity() {
     // ------------------------------------------------------------ actions
 
     private fun confirmStop() {
-        AlertDialog.Builder(this)
-            .setTitle("Остановить вывод на очки?")
-            .setMessage("Окна на очках закроются, экран телефона включится.")
-            .setPositiveButton("Остановить") { _, _ ->
+        restoreDialog = ::confirmStop
+        PanelDialog(this)
+            .title("Остановить вывод на очки?")
+            .message("Окна на очках закроются, экран телефона включится.")
+            .positive("Остановить") { _, _ ->
                 VisionSession.stop()
                 finish()
             }
-            .setNegativeButton("Отмена", null)
-            .create()
+            .negative("Отмена", null)
+            .buildPanel()
             .let { show(it) }
     }
 
     private fun askScreenOff() {
+        restoreDialog = ::askScreenOff
         val prefs = VisionSession.prefs
         if (prefs.screenOffHintSeen) {
             VisionSession.setScreenOff(true)
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Выключить экран телефона")
-            .setMessage(
-                "Экран телефона погаснет, а изображение на очках останется. Тачпад продолжит работать вслепую.\n\n" +
+        PanelDialog(this)
+            .title("Выключить экран телефона")
+            .message(
+                "Экран телефона погаснет, а изображение на очках останется. " +
+                    (if (prefs.touchpadWhileScreenOff) "Тачпад продолжит работать вслепую." else "Тачпад отключён в настройках.") + "\n\n" +
                     "Чтобы включить экран обратно, удерживайте на нём три пальца. Запасной способ — дважды нажать кнопку питания.",
             )
-            .setPositiveButton("Выключить") { _, _ ->
+            .positive("Выключить") { _, _ ->
                 prefs.screenOffHintSeen = true
                 VisionSession.setScreenOff(true)
             }
-            .setNegativeButton("Отмена", null)
-            .create()
+            .negative("Отмена", null)
+            .buildPanel()
             .let { show(it) }
     }
 
     private fun showAppPicker() {
+        restoreDialog = ::showAppPicker
         val content = ui.column()
-        content.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), 0)
-        val search = EditText(this)
-        search.hint = "Поиск"
+        val search = ui.field("Поиск")
+        dialogInput = search
         search.maxLines = 1
         search.isSingleLine = true
         content.addView(search, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         val list = ListView(this)
         val adapter = AppListAdapter()
         list.adapter = adapter
-        content.addView(list, LinearLayout.LayoutParams(Ui.MATCH, ui.dp(420)))
+        val state = ui.label("Загрузка списка приложений…", D.SMALL, ui.p.TEXT_DIM)
+        state.gravity = Gravity.CENTER
+        content.addView(state, ui.lp(Ui.MATCH, top = D.INSET))
+        content.addView(list, ui.lp(Ui.MATCH, 0, 1f))
+        val desired = (windowManager.currentWindowMetrics.bounds.height() * D.LIST_SPACE).toInt()
+        content.minimumHeight = desired.coerceAtMost(ui.dp(D.LOW))
 
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Запустить на очках")
-            .setView(content)
-            .setNegativeButton("Закрыть", null)
-            .create()
+        val dialog = PanelDialog(this)
+            .title("Запустить на очках")
+            .content(content, hasList = true)
+            .negative("Закрыть", null)
+            .buildPanel()
         var all: List<AppEntry> = emptyList()
+        var complete = false
         fun applyFilter() {
             val query = search.text.toString().trim().lowercase()
             adapter.setItems(if (query.isEmpty()) all else all.filter { query in it.label.lowercase() })
+            state.visibility = if (adapter.count == 0) View.VISIBLE else View.GONE
+            state.isClickable = complete && AppRepository.failed
+            state.isFocusable = state.isClickable
+            if (complete) state.text = when {
+                AppRepository.failed -> "Не удалось загрузить приложения. Ещё раз"
+                all.isEmpty() -> "Пока пусто."
+                else -> "Ничего не найдено"
+            }
         }
-        AppRepository.load(this) { loaded ->
-            all = AppRepository.withRecentFirst(loaded, VisionSession.prefs.recentApps)
-            applyFilter()
+        fun load() {
+            complete = false
+            state.text = "Загрузка списка приложений…"
+            AppRepository.load(this) { loaded ->
+                complete = true
+                all = AppRepository.withRecentFirst(loaded, VisionSession.prefs.recentApps)
+                applyFilter()
+            }
         }
+        state.minimumHeight = ui.dp(D.HIT)
+        state.setOnClickListener { if (AppRepository.failed) load() }
+        load()
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
 
@@ -397,6 +577,7 @@ class ControllerActivity : Activity() {
             override fun afterTextChanged(s: Editable?) = applyFilter()
         })
         list.setOnItemClickListener { _, _, position, _ ->
+            if (VisionSession.pocketLocked || position !in 0 until adapter.count) return@setOnItemClickListener
             VisionSession.launchApp(adapter.getItem(position))
             dialog.dismiss()
         }
@@ -404,22 +585,22 @@ class ControllerActivity : Activity() {
     }
 
     private fun showTextDialog() {
+        restoreDialog = ::showTextDialog
         if (!VisionSession.canSendKeys) {
-            AlertDialog.Builder(this)
-                .setTitle("Ввод текста")
-                .setMessage(
+            PanelDialog(this)
+                .title("Ввод текста")
+                .message(
                     "Отправка текста и клавиш работает через встроенный доступ (настраивается на главном экране).\n\n" +
                         "Без него просто выберите курсором поле ввода в приложении на очках — системная клавиатура появится здесь, на телефоне.",
                 )
-                .setPositiveButton("Понятно", null)
-                .create()
+                .positive("Понятно", null)
+                .buildPanel()
                 .let { show(it) }
             return
         }
         val content = ui.column()
-        content.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), 0)
-        val input = EditText(this)
-        input.hint = "Текст для приложения на очках"
+        val input = ui.field("Текст для приложения на очках")
+        dialogInput = input
         input.minLines = 2
         content.addView(input, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
@@ -430,14 +611,14 @@ class ControllerActivity : Activity() {
             clipboard.setPrimaryClip(ClipData.newPlainText("Unreal Vision", text))
             VisionSession.pasteClipboard(pressEnter)
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Ввод текста")
-            .setView(content)
-            .setPositiveButton("Вставить") { _, _ -> send(false) }
-            .setNeutralButton("Вставить и Enter") { _, _ -> send(true) }
-            .setNegativeButton("Закрыть", null)
-            .create()
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        val dialog = PanelDialog(this)
+            .title("Ввод текста")
+            .content(content)
+            .positive("Вставить") { _, _ -> send(false) }
+            .neutral("Вставить и Enter") { _, _ -> send(true) }
+            .negative("Закрыть", null)
+            .buildPanel()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         show(dialog)
         input.requestFocus()
     }
@@ -458,11 +639,11 @@ class ControllerActivity : Activity() {
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val row = convertView as? LinearLayout ?: ui.row().also { created ->
-                created.setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(8))
-                created.addView(ImageView(this@ControllerActivity), LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)))
-                val label = ui.singleLine(ui.label("", 16f))
+                ui.pad(created, D.TINY, D.GAP)
+                created.addView(ImageView(this@ControllerActivity), LinearLayout.LayoutParams(ui.dp(D.APP_ICON), ui.dp(D.APP_ICON)))
+                val label = ui.label("", D.BODY)
                 label.gravity = Gravity.CENTER_VERTICAL
-                created.addView(label, ui.lp(Ui.MATCH, Ui.WRAP, left = 14))
+                created.addView(label, ui.lp(Ui.MATCH, Ui.WRAP, left = D.OFFSET))
             }
             val entry = items[position]
             (row.getChildAt(0) as ImageView).setImageBitmap(entry.icon)

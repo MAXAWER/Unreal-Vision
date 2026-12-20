@@ -1,0 +1,46 @@
+Unreal Vision 0.4.0 / Parallax
+Offline checks, run from the source root
+
+XML parse: 41 files
+Kotlin resources: 33 unique references. Design names and imports checked
+Settings: {'section': 11, 'choice': 13, 'note': 18, 'stepper': 1, 'floatStepper': 12, 'intStepper': 20, 'toggle': 19, 'action': 3}
+day: 20 solid foreground/background pairs, minimum 5.799 to 1
+night: 20 solid foreground/background pairs, minimum 6.024 to 1
+Source checks passed. Android build, runtime and visual verification remain separate.
+
+Compared with the uploaded 0.4.0 project
+- The section definitions in SettingsPanel.build() and the list of permissions are unchanged.
+- Byte-identical Prefs.kt, strings.xml, wrapper JAR, debug key, settings.gradle.kts.
+- javac 21 parser accepted ScreenCapture.java syntax only. No Android classpath or type checking.
+- bash -n passed on gradlew, build-apk.sh and tools/capture.sh.
+
+Build attempt via ./build-apk.sh
+The wrapper failed before project configuration. No unit test, lint, Android test, assembly or installation was executed.
+Downloading https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+
+Exception in thread "main" java.net.SocketException: Network is unreachable
+	at java.base/sun.nio.ch.Net.connect0(Native Method)
+	at java.base/sun.nio.ch.Net.connect(Net.java:601)
+	at java.base/sun.nio.ch.Net.connect(Net.java:590)
+	at java.base/sun.nio.ch.NioSocketImpl.connect(NioSocketImpl.java:583)
+	at java.base/java.net.Socket.connect(Socket.java:751)
+	at java.base/sun.net.NetworkClient.doConnect(NetworkClient.java:178)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:539)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:598)
+	at java.base/sun.net.www.http.HttpClient$1.run(HttpClient.java:596)
+	at java.base/java.security.AccessController.doPrivileged(AccessController.java:571)
+	at java.base/sun.net.www.http.HttpClient.privilegedOpenServer(HttpClient.java:595)
+	at java.base/sun.net.www.http.HttpClient.openServer(HttpClient.java:639)
+	at java.base/sun.net.www.protocol.https.HttpsClient.<init>(HttpsClient.java:265)
+	at java.base/sun.net.www.protocol.https.HttpsClient.New(HttpsClient.java:378)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.getNewHttpClient(AbstractDelegateHttpsURLConnection.java:205)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect0(HttpURLConnection.java:1281)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.plainConnect(HttpURLConnection.java:1146)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.connect(HttpURLConnection.java:1075)
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:181)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1707)
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1632)
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getInputStream(HttpsURLConnectionImpl.java:223)
+	at org.gradle.wrapper.Install.forceFetch(SourceFile:2)
+	at org.gradle.wrapper.Install$1.call(SourceFile:8)
+	at org.gradle.wrapper.GradleWrapperMain.main(SourceFile:67)

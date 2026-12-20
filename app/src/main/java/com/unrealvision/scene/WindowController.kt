@@ -8,9 +8,9 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
 import com.unrealvision.core.clamp
+import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.core.layout.ScreenLayout
 import com.unrealvision.core.tracking.ScreenProjection
-import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.privileged.PrivilegedService
 import com.unrealvision.ui.AppEntry
@@ -738,8 +738,8 @@ class WindowController(private val prefs: Prefs) {
 
         /** Largest scene, in percent of the display, that may be hung in space. */
         const val MAX_SCENE_SCALE = 250
-        private const val TITLE_BAR_DP = 30f
-        private const val TASKBAR_DP = 38f
+        private const val TITLE_BAR_DP = com.unrealvision.ui.Design.BAR
+        private const val TASKBAR_DP = com.unrealvision.ui.Design.TASKBAR
         private const val SNAP_EDGE_DP = 18f
         private const val MIN_SCREEN_GAP = 16
         private const val SPLIT_GAP_DP = 8f

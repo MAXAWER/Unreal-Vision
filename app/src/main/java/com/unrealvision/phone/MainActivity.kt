@@ -10,9 +10,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.unrealvision.R
 import com.unrealvision.a11y.VisionAccessibilityService
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.session.VisionSession
+import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
 import kotlin.math.roundToInt
@@ -22,9 +24,7 @@ import kotlin.math.roundToInt
  * each missing piece, and starts the session.
  */
 class MainActivity : Activity() {
-    private enum class Level(val color: Int, val mark: String) {
-        OK(Palette.OK, "✓"), OPTIONAL(Palette.WARN, "!"), MISSING(Palette.DANGER, "✕"), INFO(Palette.TEXT_DIM, "·")
-    }
+    private enum class Level { OK, OPTIONAL, MISSING, INFO }
 
     private lateinit var ui: Ui
     private lateinit var column: LinearLayout
@@ -32,15 +32,15 @@ class MainActivity : Activity() {
     private val privilegedListener: () -> Unit = { rebuild() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_UnrealVision)
         super.onCreate(savedInstanceState)
         ui = Ui.forPhone(this)
         column = ui.column()
-        column.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(28))
+        column.setPadding(ui.dp(D.GUTTER), ui.dp(D.SPACE), ui.dp(D.GUTTER), ui.dp(D.END))
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Palette.PANEL)
-        scroll.fitsSystemWindows = true
+        scroll.id = android.R.id.list
         scroll.addView(column)
-        setContentView(scroll)
+        ui.install(this, scroll)
     }
 
     override fun onStart() {
@@ -55,6 +55,7 @@ class MainActivity : Activity() {
         PrivilegedClient.ensureStarted()
         // Attaching the glasses may have opened this activity, which grants access to them.
         if (VisionSession.usb.hasPermission()) VisionSession.usb.connect()
+
         rebuild()
     }
 
@@ -71,31 +72,31 @@ class MainActivity : Activity() {
 
     private fun rebuild() {
         column.removeAllViews()
-        column.addView(ui.label("Unreal Vision", 26f, bold = true))
-        column.addView(
-            ui.label("Экран, окна и управление для очков Nreal / XREAL Air", 14f, Palette.TEXT_DIM),
-            ui.lp(Ui.MATCH, Ui.WRAP, top = 6, bottom = 14),
-        )
-
         val running = VisionSession.active
-        column.addView(
-            ui.button(if (running) "Открыть пульт" else "Запустить", accent = true, size = 17f) { openController() },
-            ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8),
-        )
-        val secondary = ui.row()
-        secondary.addView(
-            ui.button("Настройки") { startActivity(Intent(this, SettingsActivity::class.java)) },
-            ui.lp(0, Ui.WRAP, 1f),
-        )
-        if (running) {
-            secondary.addView(ui.button("Остановить") { VisionSession.stop() }, ui.lp(0, Ui.WRAP, 1f, left = 8))
-        }
-        column.addView(secondary, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 18))
-
+        val mast = ui.row()
+        mast.addView(ui.label("Unreal Vision", D.TITLE, bold = true), ui.lp(0, Ui.WRAP, 1f))
+        mast.addView(ui.icon(R.drawable.uv_settings, "Настройки") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        column.addView(mast, ui.lp(Ui.MATCH))
+        val subtitle = ui.label("Экран, окна и управление для очков Nreal / XREAL Air", D.SMALL, ui.p.TEXT_DIM)
+        subtitle.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
+        column.addView(subtitle,
+            ui.lp(Ui.MATCH, bottom = D.SPACE, top = D.TINY))
         addGlassesItem()
-        addUsbItem()
-        addAccessItem()
+        val launch = ui.button(if (running) "Открыть пульт" else "Запустить", true, D.LEAD) { openController() }
+        launch.setCompoundDrawables(null, null, ui.glyph(R.drawable.uv_play, ui.p.INK), null)
+        launch.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        ui.pad(launch, D.GUTTER, D.INSET)
+        val controls = if (ui.compact) ui.column() else ui.row()
+        controls.addView(launch, if (ui.compact) ui.lp(Ui.MATCH) else ui.lp(0, Ui.WRAP, 1f))
+        if (running) controls.addView(ui.button("Остановить") { VisionSession.stop() }.apply {
+            setTextColor(ui.p.DANGER)
+        }, if (ui.compact) ui.lp(Ui.MATCH, top = D.GAP) else ui.lp(left = D.GAP))
+        column.addView(controls, ui.lp(Ui.MATCH, top = D.GAP, bottom = D.SPACE))
         addMultiDisplayItem()
+        addAccessItem()
+        addUsbItem()
         addAccessibilityItem()
         addOverlayItem()
         addNotificationItem()
@@ -104,9 +105,9 @@ class MainActivity : Activity() {
             ui.label(
                 "Минимум для работы — подключённые очки и один из способов управления: встроенный доступ (все режимы, " +
                     "выключение панели телефона) или служба специальных возможностей (прямой режим).",
-                12f, Palette.TEXT_DIM,
+                D.CAPTION, ui.p.TEXT_DIM,
             ),
-            ui.lp(Ui.MATCH, Ui.WRAP, top = 10),
+            ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT),
         )
     }
 
@@ -244,24 +245,61 @@ class MainActivity : Activity() {
     }
 
     private fun item(level: Level, title: String, text: String, actionText: String? = null, action: (() -> Unit)? = null) {
-        val card = ui.row()
-        card.background = ui.rounded(Palette.CARD, 14f)
-        card.setPadding(ui.dp(14), ui.dp(12), ui.dp(12), ui.dp(12))
-        val mark = ui.label(level.mark, 18f, level.color, bold = true)
-        card.addView(mark, ui.lp(26, Ui.WRAP))
-        val texts = ui.column()
-        texts.addView(ui.label(title, 15f, bold = true))
-        texts.addView(ui.label(text, 13f, Palette.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = 4))
-        card.addView(texts, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val color = when (level) {
+            Level.OK -> ui.p.OK
+            Level.MISSING -> ui.p.DANGER
+            Level.OPTIONAL -> ui.p.WARN
+            Level.INFO -> ui.p.TEXT_DIM
+        }
+        val symbol = when (level) {
+            Level.OK -> R.drawable.uv_check
+            Level.MISSING -> R.drawable.uv_warning
+            Level.OPTIONAL, Level.INFO -> R.drawable.uv_info
+        }
+        if (title == "Очки") {
+            val plate = ui.column()
+            plate.background = ui.rounded(Palette.PANEL, D.PLATE, Palette.STROKE)
+            val portrait = android.widget.ImageView(this)
+            portrait.setImageResource(R.drawable.uv_air)
+            portrait.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            portrait.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            plate.addView(portrait, ui.lp(Ui.MATCH, if (ui.short) D.HERO_LOW else D.HERO))
+            val connected = level == Level.OK
+            val headline = ui.label(title, D.LEAD, Palette.TEXT, bold = true)
+            headline.setCompoundDrawables(ui.glyph(symbol, if (connected) Palette.night.OK else Palette.night.WARN), null, null, null)
+            headline.compoundDrawablePadding = ui.dp(D.GAP)
+            plate.addView(headline, ui.lp(Ui.MATCH, left = D.GUTTER, right = D.GUTTER))
+            val detail = ui.label(text, D.SMALL, Palette.TEXT_DIM)
+            if (connected) detail.typeface = D.digits
+            plate.addView(detail, ui.lp(Ui.MATCH, top = D.TINY, left = D.GUTTER, right = D.GUTTER, bottom = D.GUTTER))
+            column.addView(plate, ui.lp(Ui.MATCH))
+            return
+        }
+
+        val block = ui.column()
+        val header = ui.label(title, D.LEAD, bold = true)
+        header.setCompoundDrawables(ui.glyph(if (title == "Мультидисплей") R.drawable.uv_displays else symbol, color), null, null, null)
+        header.compoundDrawablePadding = ui.dp(D.INSET)
+        block.addView(header, ui.lp(Ui.MATCH))
+        block.addView(ui.label(text, D.SMALL, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.GAP, left = D.END))
         if (actionText != null && action != null) {
-            card.addView(ui.button(actionText, size = 13f, onClick = action), ui.lp(left = 10))
+            val button = ui.button(actionText, size = D.SMALL, onClick = action)
+            button.setTextColor(ui.p.ACCENT)
+            if (title == "Мультидисплей" || title == ACCESS_TITLE) {
+                val shared = if (title == ACCESS_TITLE) AccessSetupActivity::class.java else MultiDisplayActivity::class.java
+                val target = if (title == ACCESS_TITLE) header else button
+                target.transitionName = if (title == ACCESS_TITLE) "accessTitle" else "panelTitle"
+                button.setOnClickListener {
+                    ui.feedback(it)
+                    val options = android.app.ActivityOptions.makeSceneTransitionAnimation(this, target, target.transitionName)
+                    startActivity(Intent(this, shared), options.toBundle())
+                }
+                block.setOnClickListener { button.performClick() }
+            }
+            block.addView(button, ui.lp(top = D.GAP, left = D.END))
         }
-        if (title == ACCESS_TITLE) {
-            // The access screen (with its log) can always be reached, whatever the card offers.
-            card.isClickable = true
-            card.setOnClickListener { startActivity(Intent(this, AccessSetupActivity::class.java)) }
-        }
-        column.addView(card, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
+        column.addView(block, ui.lp(Ui.MATCH, top = D.SPACE, bottom = D.SPACE))
+        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP))
     }
 
     private fun openUrl(url: String) = startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))

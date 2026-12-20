@@ -71,14 +71,14 @@ class DockView(context: Context) : View(context) {
                 canvas.drawRoundRect(box, size * 0.22f, size * 0.22f, paint)
             }
             drawIcon(canvas, button.action, box.centerX(), box.top + size * 0.4f, size * 0.2f, on)
-            text.color = if (on) Palette.TEXT else Palette.TEXT_DIM
+            text.color = if (on) Palette.INK else Palette.TEXT_DIM
             canvas.drawText(button.action.label, box.centerX(), box.bottom - size * 0.13f, text)
         }
     }
 
     /** Draws the symbol for [action] around ([cx], [cy]) within a radius of [r]. */
     private fun drawIcon(canvas: Canvas, action: DockAction, cx: Float, cy: Float, r: Float, on: Boolean) {
-        paint.color = Palette.TEXT
+        paint.color = if (on) Palette.INK else Palette.TEXT
         paint.strokeWidth = r * 0.24f
         paint.strokeCap = Paint.Cap.ROUND
         paint.strokeJoin = Paint.Join.ROUND
@@ -159,9 +159,9 @@ class DockView(context: Context) : View(context) {
     }
 
     private companion object {
-        const val HANDLE = 0xB04C8DFF.toInt()
+        const val HANDLE = Palette.HANDLE
 
         /** Not black: black would be a hole in the picture on the glasses. */
-        const val BACKDROP = 0xE615181D.toInt()
+        const val BACKDROP = Palette.BACKDROP
     }
 }

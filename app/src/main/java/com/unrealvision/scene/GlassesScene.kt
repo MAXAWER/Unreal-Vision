@@ -14,6 +14,7 @@ import com.unrealvision.input.Dock
 import com.unrealvision.input.DockAction
 import com.unrealvision.input.EventDispatcher
 import com.unrealvision.session.VisionSession
+import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.LauncherView
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
@@ -45,6 +46,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private var ui = Ui(context, 1f)
     private var launcher: LauncherView? = null
     private var builtDensity = 0f
+    private var launcherDensity = 0f
     private val location = IntArray(2)
     private val hideMessage = Runnable { message.visibility = View.GONE }
 
@@ -76,7 +78,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         addView(divider, LayoutParams(0, 0))
 
         // The scrim dims the windows behind the launcher; a click on it puts the launcher away.
-        launcherHost.setBackgroundColor(0xC0000000.toInt())
+        launcherHost.setBackgroundColor(Palette.SCRIM)
         launcherHost.setOnClickListener { if (VisionSession.canHideLauncher) VisionSession.setLauncherVisible(false) }
         addView(launcherHost, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -123,24 +125,34 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
             // Views built for another density are replaced; their windows live on in the controller.
             for (view in views.values) windowLayer.removeView(view)
             views.clear()
-            launcherHost.removeAllViews()
-            val created = LauncherView(context, ui)
-            launcherHost.addView(created)
-            launcher = created
 
             message.setTextColor(Palette.TEXT)
-            message.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 15f * density)
-            message.background = ui.rounded(Palette.CARD, 14f, Palette.ACCENT)
-            message.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10))
-            divider.background = ui.rounded(Palette.STROKE, 4f)
+            message.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, D.BODY * density)
+            message.background = ui.rounded(Palette.CARD, D.CONTROL, Palette.ACCENT)
+            message.setPadding(ui.dp(D.EDGE), ui.dp(D.COMPACT), ui.dp(D.EDGE), ui.dp(D.COMPACT))
+            divider.background = android.graphics.drawable.InsetDrawable(
+                ui.rounded(Palette.ACCENT, D.CUT), ui.dp(D.GUTTER), 0, ui.dp(D.GUTTER), 0,
+            )
             screenLayer.removeAllViews()
             frames.clear()
             taskbarLayer.removeAllViews()
             taskbars.clear()
         }
 
-        val margin = ui.dp(20)
-        val launcherParams = LayoutParams(viewport.width - 2 * margin, viewport.height - 2 * margin)
+        val margin = minOf(ui.dp(D.GUTTER), minOf(viewport.width, viewport.height) / 16)
+        // A tiny portrait desktop must still have room for at least one row
+        // of apps. Keep the rest of the scene at its requested optical scale.
+        val width = (viewport.width - 2 * margin).coerceAtLeast(1)
+        val height = (viewport.height - 2 * margin).coerceAtLeast(1)
+        val scale = minOf(density, width / D.OPTICAL_WIDTH, height / D.OPTICAL_HEIGHT).coerceAtLeast(0.25f)
+        if (launcher == null || launcherDensity != scale) {
+            launcherDensity = scale
+            launcherHost.removeAllViews()
+            val created = LauncherView(context, Ui(context, scale))
+            launcherHost.addView(created)
+            launcher = created
+        }
+        val launcherParams = LayoutParams(width, height)
         launcherParams.gravity = Gravity.TOP or Gravity.START
         launcherParams.leftMargin = viewport.left + margin
         launcherParams.topMargin = viewport.top + margin
@@ -148,10 +160,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
         val messageParams = message.layoutParams as LayoutParams
         messageParams.gravity = Gravity.TOP or Gravity.START
-        messageParams.leftMargin = home.left + ui.dp(40)
-        messageParams.topMargin = home.top + ui.dp(30)
+        messageParams.leftMargin = home.left + ui.dp(D.APP_ICON)
+        messageParams.topMargin = home.top + ui.dp(D.END)
         message.layoutParams = messageParams
-        message.maxWidth = home.width - ui.dp(80)
+        message.maxWidth = home.width - ui.dp(D.APP_ICON * 2)
 
         onWindowsChanged()
     }
@@ -160,10 +172,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     fun onActiveScreenChanged() {
         val home = controller.homeArea
         val params = message.layoutParams as LayoutParams
-        params.leftMargin = home.left + ui.dp(40)
-        params.topMargin = home.top + ui.dp(30)
+        params.leftMargin = home.left + ui.dp(D.APP_ICON)
+        params.topMargin = home.top + ui.dp(D.END)
         message.layoutParams = params
-        message.maxWidth = home.width - ui.dp(80)
+        message.maxWidth = home.width - ui.dp(D.APP_ICON * 2)
         applyDesktopWarps()
     }
 
@@ -195,9 +207,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         } else {
             val params = divider.layoutParams as LayoutParams
             params.gravity = Gravity.TOP or Gravity.START
-            params.width = dividerBounds.width
+            params.width = ui.dp(D.HIT)
             params.height = dividerBounds.height / 3
-            params.leftMargin = dividerBounds.left
+            params.leftMargin = dividerBounds.centerX.toInt() - params.width / 2
             params.topMargin = dividerBounds.top + dividerBounds.height / 3
             divider.layoutParams = params
             divider.visibility = View.VISIBLE
@@ -258,13 +270,16 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     /** Shows or hides the launcher according to the session and refreshes its contents. */
     fun syncLauncher() {
         val visible = VisionSession.launcherVisible
+        val entering = visible && launcherHost.visibility != View.VISIBLE
         launcherHost.visibility = if (visible) View.VISIBLE else View.GONE
+        if (entering) launcher?.let { ui.reveal(it) }
         if (visible) launcher?.refresh()
     }
 
     fun showMessage(text: String) {
         message.text = text
         message.visibility = View.VISIBLE
+        ui.reveal(message)
         removeCallbacks(hideMessage)
         postDelayed(hideMessage, MESSAGE_DURATION_MS)
     }

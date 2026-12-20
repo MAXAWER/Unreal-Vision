@@ -14,10 +14,12 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.unrealvision.R
 import com.unrealvision.WindowMode
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.session.VisionSession
+import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
 
@@ -40,7 +42,7 @@ class VdWindowView(
     private var grip: View? = null
     private var builtForMode: WindowMode? = null
     private var builtBarHeight = -1
-    private var builtFloating = false
+    private var builtMove = false
     private var focusedLook: Boolean? = null
 
     init {
@@ -53,17 +55,25 @@ class VdWindowView(
     fun sync() {
         val barHeight = controller.titleBarHeight
         val floatingNow = controller.mode == WindowMode.DESKTOPS && window.state == WindowState.FLOATING
-        if (builtForMode != controller.mode || builtBarHeight != barHeight || builtFloating != floatingNow) {
-            builtFloating = floatingNow
+        val move = controller.mode == WindowMode.DESKTOPS && controller.desktopCount > 1
+        if (builtForMode != controller.mode || builtBarHeight != barHeight || builtMove != move) {
+            builtMove = move
             buildChrome(barHeight)
         }
+        // Never replace a title bar in the middle of its own drag.
+        grip?.visibility = if (controller.mode == WindowMode.FLOATING || floatingNow) View.VISIBLE else View.GONE
         titleLabel?.let { if (it.text.toString() != window.title) it.text = window.title }
-        maximizeButton?.text = when {
-            controller.mode == WindowMode.DESKTOPS -> if (window.state == WindowState.MAXIMIZED) "❐" else "▢"
-            window.restoreBounds != null -> "❐"
-            else -> "▢"
+        maximizeButton?.let { button ->
+            val restored = if (controller.mode == WindowMode.DESKTOPS) window.state == WindowState.MAXIMIZED
+                else window.restoreBounds != null
+            if (button.tag != restored) {
+                button.tag = restored
+                button.text = ""
+                val id = if (restored) R.drawable.uv_restore else R.drawable.uv_resize
+                button.setCompoundDrawables(ui.glyph(id), null, null, null)
+                button.setPadding(ui.dp((D.HIT - D.ICON) / 2), 0, 0, 0)
+            }
         }
-
         val params = layoutParams as? LayoutParams ?: LayoutParams(0, 0)
         val bounds = window.bounds
         if (params.width != bounds.width || params.height != bounds.height ||
@@ -108,37 +118,45 @@ class VdWindowView(
         val desktops = controller.mode == WindowMode.DESKTOPS
         val bar = ui.row()
         bar.setBackgroundColor(Palette.CARD)
-        bar.setPadding(ui.dp(10), 0, 0, 0)
-        val title = ui.singleLine(ui.label(window.title, 12f, Palette.TEXT_DIM))
+        bar.setPadding(ui.dp(D.COMPACT), 0, 0, 0)
+        val title = ui.singleLine(ui.label(window.title, D.MICRO, Palette.TEXT_DIM))
         bar.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val buttonSize = LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight)
+        val buttons = ui.row()
+        val buttonSize = LinearLayout.LayoutParams(barHeight, barHeight)
         if (desktops) {
             // As on a desktop: halves, whole screen, the next screen, close.
-            bar.addView(barButton("◧") { controller.setWindowState(window, WindowState.LEFT) }, buttonSize)
-            bar.addView(barButton("◨") { controller.setWindowState(window, WindowState.RIGHT) }, LinearLayout.LayoutParams(buttonSize))
+            buttons.addView(barButton("◧") { controller.setWindowState(window, WindowState.LEFT) }, buttonSize)
+            buttons.addView(barButton("◨") { controller.setWindowState(window, WindowState.RIGHT) }, LinearLayout.LayoutParams(buttonSize))
             val maximize = barButton("▢") {
                 controller.setWindowState(window, if (window.state == WindowState.MAXIMIZED) WindowState.FLOATING else WindowState.MAXIMIZED)
             }
-            bar.addView(maximize, LinearLayout.LayoutParams(buttonSize))
+            buttons.addView(maximize, LinearLayout.LayoutParams(buttonSize))
             maximizeButton = maximize
             if (controller.desktopCount > 1) {
-                bar.addView(barButton("⇆") { VisionSession.moveWindowToNextScreen(window) }, LinearLayout.LayoutParams(buttonSize))
+                buttons.addView(barButton("⇆") { VisionSession.moveWindowToNextScreen(window) }, LinearLayout.LayoutParams(buttonSize))
             }
         }
         if (floating) {
             val maximize = barButton("▢") { controller.toggleMaximize(window) }
-            bar.addView(maximize, LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight))
+            buttons.addView(maximize, LinearLayout.LayoutParams(barHeight, barHeight))
             maximizeButton = maximize
         }
-        bar.addView(barButton("✕") { controller.close(window) }, LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight))
+        buttons.addView(barButton("✕") { controller.close(window) }, LinearLayout.LayoutParams(barHeight, barHeight))
+        val strip = ui.rail(buttons)
+        bar.addView(strip, ui.lp(Ui.WRAP, Ui.MATCH))
+        bar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val limit = (bar.width - ui.dp(D.HIT)).coerceAtLeast(ui.dp(D.HIT))
+            val targetWidth = minOf(buttons.childCount * barHeight, limit)
+            if (strip.layoutParams.width != targetWidth) strip.layoutParams = strip.layoutParams.apply { width = targetWidth }
+        }
         bar.setOnTouchListener(TitleDrag())
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, barHeight))
         titleBar = bar
         titleLabel = title
 
-        if (floating || (desktops && window.state == WindowState.FLOATING)) {
+        if (floating || desktops) {
             val handle = ResizeGrip(context)
-            val size = ui.dp(22)
+            val size = ui.dp(D.HIT)
             val params = LayoutParams(size, size)
             params.gravity = Gravity.BOTTOM or Gravity.END
             addView(handle, params)
@@ -147,8 +165,27 @@ class VdWindowView(
     }
 
     private fun barButton(symbol: String, onClick: () -> Unit): TextView {
-        val view = ui.label(symbol, 13f, Palette.TEXT)
+        val view = ui.label(symbol, D.CAPTION, Palette.TEXT)
         view.gravity = Gravity.CENTER
+        val icon = when (symbol) {
+            "◧" -> R.drawable.uv_left
+            "◨" -> R.drawable.uv_right
+            "⇆" -> R.drawable.uv_transfer
+            "✕" -> R.drawable.uv_close
+            else -> null
+        }
+        if (icon != null) {
+            view.text = ""
+            view.setCompoundDrawables(ui.glyph(icon), null, null, null)
+            view.setPadding(ui.dp((D.HIT - D.ICON) / 2), 0, 0, 0)
+        }
+        view.contentDescription = when (symbol) {
+            "◧" -> "Слева"
+            "◨" -> "Справа"
+            "⇆" -> "На следующий экран"
+            "✕" -> "Закрыть"
+            else -> "Развернуть или восстановить"
+        }
         view.background = ui.pressable(0, Palette.STROKE, 0f)
         view.isClickable = true
         view.setOnClickListener { onClick() }
@@ -186,7 +223,7 @@ class VdWindowView(
                     controller.focus(window)
                 }
                 MotionEvent.ACTION_MOVE -> if (desktops) {
-                    if (!dragging && kotlin.math.hypot(event.rawX - downX, event.rawY - downY) > ui.dp(14)) dragging = true
+                    if (!dragging && kotlin.math.hypot(event.rawX - downX, event.rawY - downY) > ui.dp(D.OFFSET)) dragging = true
                     if (dragging) {
                         val width = window.bounds.width
                         controller.dragWindow(window, event.rawX, event.rawY, grabX, grabY)
@@ -244,9 +281,9 @@ class VdWindowView(
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             triangle.reset()
-            triangle.moveTo(w.toFloat(), 0f)
+            triangle.moveTo(w.toFloat(), h * 0.55f)
             triangle.lineTo(w.toFloat(), h.toFloat())
-            triangle.lineTo(0f, h.toFloat())
+            triangle.lineTo(w * 0.55f, h.toFloat())
             triangle.close()
         }
 

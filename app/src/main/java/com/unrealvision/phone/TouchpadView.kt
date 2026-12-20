@@ -13,7 +13,8 @@ import android.view.MotionEvent
 import android.view.View
 import com.unrealvision.core.input.TouchpadGestureDetector
 import com.unrealvision.session.VisionSession
-import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Design as D
+import com.unrealvision.ui.Ui
 
 /**
  * The phone's screen as a touchpad. Raw touches are converted to density independent units and
@@ -25,6 +26,15 @@ class TouchpadView(context: Context) : View(context) {
     private val xs = FloatArray(MAX_POINTERS)
     private val ys = FloatArray(MAX_POINTERS)
 
+    private val ui = Ui.forPhone(context)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dots = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ui.p.GRID
+        strokeWidth = 2f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private var points = FloatArray(0)
+    private var contacts = 0
     private val border = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val frame = RectF()
@@ -36,6 +46,7 @@ class TouchpadView(context: Context) : View(context) {
             if (field == value) return
             field = value
             hintLayout = null
+            contentDescription = value
             invalidate()
         }
 
@@ -44,6 +55,7 @@ class TouchpadView(context: Context) : View(context) {
         set(value) {
             if (field == value) return
             field = value
+            contacts = 0
             invalidate()
         }
 
@@ -56,6 +68,7 @@ class TouchpadView(context: Context) : View(context) {
             if (field == value) return
             field = value
             if (value) {
+                contacts = 0
                 removeCallbacks(ticker)
                 detector.cancel()
             } else {
@@ -75,10 +88,11 @@ class TouchpadView(context: Context) : View(context) {
 
     init {
         border.style = Paint.Style.STROKE
-        border.strokeWidth = 1.5f * density
-        border.color = Palette.STROKE
-        textPaint.color = Palette.TEXT_DIM
-        textPaint.textSize = 14f * density
+        border.strokeWidth = D.PEN * density
+        border.color = ui.p.STROKE
+        border.strokeCap = Paint.Cap.ROUND
+        textPaint.color = ui.p.TEXT_DIM
+        textPaint.textSize = ui.sp(D.SMALL)
         applySettings()
     }
 
@@ -110,6 +124,18 @@ class TouchpadView(context: Context) : View(context) {
         }
         val index = event.actionIndex.coerceAtMost(count - 1)
         detector.onTouch(event.eventTime, action, index, count, xs, ys)
+        if (!dark) {
+            contacts = when (event.actionMasked) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
+                MotionEvent.ACTION_POINTER_UP -> {
+                    xs[index] = xs[count - 1]
+                    ys[index] = ys[count - 1]
+                    count - 1
+                }
+                else -> count
+            }
+            postInvalidateOnAnimation()
+        }
         removeCallbacks(ticker)
         if (detector.needsTicks) postOnAnimation(ticker)
         return true
@@ -123,6 +149,15 @@ class TouchpadView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         hintLayout = null
+        val spacing = ui.dp(D.GUTTER).coerceAtLeast(1)
+        val cols = (w / spacing - 2).coerceAtLeast(0)
+        val rows = (h / spacing - 2).coerceAtLeast(0)
+        points = FloatArray(cols * rows * 2)
+        var n = 0
+        for (row in 0 until rows) for (col in 0 until cols) {
+            points[n++] = w * 0.5f + (col - (cols - 1) * 0.5f) * spacing
+            points[n++] = h * 0.5f + (row - (rows - 1) * 0.5f) * spacing
+        }
         // Edge swipes are measured against the pad, in the same units as the touches.
         detector.config.padWidth = w / density
         detector.config.padHeight = h / density
@@ -131,27 +166,60 @@ class TouchpadView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (dark) return
-        val inset = 10f * density
-        frame.set(inset, inset, width - inset, height - inset)
-        canvas.drawRoundRect(frame, 22f * density, 22f * density, border)
-        // Where the edge swipes start: short marks on the sides and at the bottom.
-        val mark = 3f * density
-        val markLength = height * 0.18f
-        canvas.drawLine(inset + mark, height / 2f - markLength / 2f, inset + mark, height / 2f + markLength / 2f, border)
-        canvas.drawLine(width - inset - mark, height / 2f - markLength / 2f, width - inset - mark, height / 2f + markLength / 2f, border)
-        canvas.drawLine(width / 2f - width * 0.09f, height - inset - mark, width / 2f + width * 0.09f, height - inset - mark, border)
-        if (hint.isEmpty()) return
-        val textWidth = (width - 6 * inset).toInt()
-        if (textWidth <= 0) return
-        val layout = hintLayout ?: StaticLayout.Builder.obtain(hint, 0, hint.length, textPaint, textWidth)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setLineSpacing(6f * density, 1f)
-            .build()
-            .also { hintLayout = it }
-        canvas.save()
-        canvas.translate(3 * inset, (height - layout.height) / 2f)
-        layout.draw(canvas)
-        canvas.restore()
+        val edge = ui.dp(D.INSET).toFloat()
+        val inset = ui.dp(D.GAP).toFloat()
+        val radius = ui.dp(D.PLATE).toFloat()
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        frame.set(edge, inset, width - edge, height - inset)
+        fill.color = ui.p.CARD
+        canvas.drawRoundRect(frame, radius, radius, fill)
+        canvas.drawPoints(points, dots)
+        border.strokeWidth = density
+        border.color = ui.p.STROKE
+        canvas.drawRoundRect(frame, radius, radius, border)
+        border.strokeWidth = density * 3
+        border.color = ui.p.ACCENT
+        val span = minOf(height * 0.09f, ui.dp(D.END).toFloat())
+        canvas.drawLine(edge + inset, cy - span, edge + inset, cy + span, border)
+        canvas.drawLine(width - edge - inset, cy - span, width - edge - inset, cy + span, border)
+        canvas.drawLine(cx - span, height - 2 * inset, cx + span, height - 2 * inset, border)
+        if (contacts > 0) {
+            fill.color = ui.p.CARD_PRESSED
+            for (i in 0 until contacts) {
+                canvas.drawCircle(xs[i] * density, ys[i] * density, radius, fill)
+                canvas.drawCircle(xs[i] * density, ys[i] * density, radius, border)
+            }
+            return
+        }
+        val textWidth = width - ui.dp(D.END * 2)
+        if (textWidth <= 0 || hint.isEmpty()) return
+        val layout = hintLayout ?: run {
+            val summary = if (locked) hint else hint.substringBefore('\n')
+            StaticLayout.Builder.obtain(summary, 0, summary.length, textPaint, textWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(density * D.TINY, 1f)
+                .build().also { hintLayout = it }
+        }
+        val room = height > layout.height + ui.dp(D.HIT * 3)
+        val center = if (room) cy - ui.dp(D.GUTTER) else cy
+        border.strokeWidth = density * 2
+        val r = minOf(radius, height * 0.15f)
+        canvas.drawCircle(cx, center, r, border)
+        if (locked) {
+            val a = r * 0.38f
+            canvas.drawRect(cx - a, center, cx + a, center + a, border)
+            canvas.drawArc(cx - a / 2, center - a, cx + a / 2, center + a, 180f, 180f, false, border)
+        } else {
+            canvas.drawLine(cx - r / 3, center, cx + r / 3, center, border)
+            canvas.drawLine(cx, center - r / 3, cx, center + r / 3, border)
+        }
+        if (room) {
+            canvas.save()
+            canvas.translate((width - textWidth) / 2f, center + r + ui.dp(D.GUTTER))
+            layout.draw(canvas)
+            canvas.restore()
+        }
     }
 
     private companion object {

@@ -35,6 +35,11 @@ class GlassesActivity : Activity(), SceneHost {
             VisionSession.onSceneMisplaced()
             return
         }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                VisionSession.goBack()
+            }
+        }
         val created = GlassesScene(this)
         setContentView(created)
         scene = created

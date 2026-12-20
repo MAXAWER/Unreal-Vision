@@ -99,4 +99,20 @@ class ScreenLayoutTest {
         assertEquals(ScreenSpec(ScreenShape.ULTRAWIDE, 120), ScreenSpec.fit(specs, 3)[2])
         assertEquals(listOf(ScreenSpec()), ScreenSpec.fit(emptyList(), 1))
     }
+
+    @Test fun mapUsesActualGapAndForeshortensFlatSideScreens() {
+        val specs = Array(3) { ScreenSpec() }
+        val arc = layout(*specs)
+        for (degrees in listOf(0.0, 3.0, 15.0)) {
+            val gapAngle = Math.toRadians(degrees)
+            val first = arc.angularBounds(0, focal, gapAngle)
+            val second = arc.angularBounds(1, focal, gapAngle)
+            assertEquals(degrees, second[0] - first[2], 1e-6)
+        }
+        val flat = layout(*specs, arrangement = Arrangement.FLAT)
+        val left = flat.angularBounds(0, focal, gap)
+        val middle = flat.angularBounds(1, focal, gap)
+        assertTrue(left[2] < middle[0])
+        assertTrue(left[2] - left[0] < middle[2] - middle[0])
+    }
 }

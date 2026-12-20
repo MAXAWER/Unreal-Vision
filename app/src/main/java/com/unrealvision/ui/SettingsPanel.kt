@@ -7,7 +7,6 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -23,6 +22,7 @@ import com.unrealvision.WindowMode
 import com.unrealvision.core.layout.Anchor
 import com.unrealvision.core.layout.Eye
 import com.unrealvision.session.VisionSession
+import com.unrealvision.ui.Design as D
 import kotlin.math.roundToInt
 
 /**
@@ -32,9 +32,13 @@ import kotlin.math.roundToInt
 @SuppressLint("ViewConstructor")
 class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Prefs) : ScrollView(context) {
     private val column = ui.column()
+    private val index = ui.row()
+    private val anchors = ArrayList<Pair<View, TextView>>()
+    private var highlighted = -1
     private val updaters = ArrayList<() -> Unit>()
     private val handler = Handler(Looper.getMainLooper())
     private val prefsListener: () -> Unit = { refresh() }
+    private var number = 0
     private var pendingScroll: Float? = null
 
     /** How far down the list is scrolled, from 0 to 1. Setting it applies after the next layout. */
@@ -60,8 +64,9 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
     init {
         isFillViewport = true
         isVerticalScrollBarEnabled = true
-        column.setPadding(ui.dp(4), 0, ui.dp(12), ui.dp(24))
+        column.setPadding(0, 0, 0, ui.dp(D.END))
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        if (!ui.phone) column.addView(sectionIndex(), ui.lp(Ui.MATCH))
         build()
         refresh()
     }
@@ -74,6 +79,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
 
     override fun onDetachedFromWindow() {
         prefs.removeListener(prefsListener)
+        handler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
     }
 
@@ -306,32 +312,57 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
 
     // ------------------------------------------------------------ row builders
 
+    fun sectionIndex() = ui.rail(index)
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        val next = if (t > 0 && !canScrollVertically(1)) anchors.lastIndex
+            else anchors.indexOfLast { it.first.top <= t + ui.dp(D.SECTION) }
+        if (next < 0 || next == highlighted) return
+        anchors.getOrNull(highlighted)?.let { ui.selectTab(it.second, false) }
+        highlighted = next
+        val button = anchors[next].second
+        ui.selectTab(button, true)
+        (index.parent as? android.widget.HorizontalScrollView)?.let {
+            val x = (button.left - ui.dp(D.GAP)).coerceAtLeast(0)
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) it.smoothScrollTo(x, 0) else it.scrollTo(x, 0)
+        }
+    }
+
     private fun section(title: String) {
-        column.addView(ui.label(title, 13f, Palette.ACCENT, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 20, bottom = 8, left = 4))
+        number++
+        val marker = ui.heading(title, number)
+        val jump = ui.chip(title, number == 1, D.CAPTION) {
+            val y = (marker.top - ui.dp(D.GAP)).coerceAtLeast(0)
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) smoothScrollTo(0, y) else scrollTo(0, y)
+        }
+        ui.selectTab(jump, number == 1)
+        if (number == 1) highlighted = 0
+        anchors.add(marker to jump)
+        index.addView(jump, ui.lp(right = D.TINY))
+        column.addView(marker, ui.lp(Ui.MATCH, top = D.SECTION, bottom = D.GAP))
     }
 
     private fun note(text: String) {
-        column.addView(ui.label(text, 12f, Palette.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = 2, bottom = 6, left = 4, right = 4))
+        column.addView(ui.label(text, D.CAPTION, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.TINY, bottom = D.INSET))
     }
 
     private fun card(vertical: Boolean): LinearLayout {
+        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP))
         val card = if (vertical) ui.column() else ui.row()
-        card.background = ui.rounded(Palette.CARD, 12f)
-        card.setPadding(ui.dp(14), ui.dp(10), ui.dp(10), ui.dp(10))
-        column.addView(card, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
+        ui.pad(card, 0, D.INSET)
+        column.addView(card, ui.lp(Ui.MATCH))
         return card
     }
 
     private fun <T> choice(title: String, options: List<Pair<String, T>>, get: () -> T, set: (T) -> Unit) {
         val card = card(vertical = true)
-        card.addView(ui.label(title, 14f))
-        val chips = ui.row()
+        card.addView(ui.label(title, D.BODY, bold = true))
+        val directional = options.firstOrNull()?.second is Anchor
+        val chips = ui.flow(if (directional) 3 else Int.MAX_VALUE, equal = directional)
         val views = options.map { option -> ui.chip(option.first, false) { set(option.second) } }
-        for (view in views) chips.addView(view, ui.lp(right = 8))
-        val scroller = HorizontalScrollView(context)
-        scroller.isHorizontalScrollBarEnabled = false
-        scroller.addView(chips)
-        card.addView(scroller, ui.lp(Ui.MATCH, Ui.WRAP, top = 8))
+        for (view in views) chips.addView(view)
+        card.addView(chips, ui.lp(Ui.MATCH, top = D.GAP))
         updaters += {
             val current = get()
             views.forEachIndexed { index, view -> ui.setChipSelected(view, options[index].second == current) }
@@ -339,19 +370,28 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
     }
 
     private fun stepper(title: String, value: () -> String, decrease: () -> Unit, increase: () -> Unit) {
-        val card = card(vertical = false)
-        card.addView(ui.label(title, 14f), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        val minus = ui.button("−", size = 17f) {}
-        val plus = ui.button("+", size = 17f) {}
+        val block = card(vertical = true)
+        block.addView(ui.label(title, D.BODY, bold = true))
+        val line = ui.row()
+        val minus = ui.button("−", size = D.LEAD, onClick = decrease)
+        val plus = ui.button("+", size = D.LEAD, onClick = increase)
+        minus.contentDescription = "− $title"
+        plus.contentDescription = "+ $title"
+        ui.pad(minus, 0, D.TINY)
+        ui.pad(plus, 0, D.TINY)
         repeatable(minus, decrease)
         repeatable(plus, increase)
-        val valueLabel = ui.label("", 14f, bold = true)
+        val valueLabel = ui.label("", D.BODY, ui.p.ACCENT)
+        valueLabel.typeface = D.digits
         valueLabel.gravity = Gravity.CENTER
-        valueLabel.minWidth = ui.dp(92)
-        card.addView(minus, ui.lp(46, Ui.WRAP))
-        card.addView(valueLabel, ui.lp(left = 4, right = 4))
-        card.addView(plus, ui.lp(46, Ui.WRAP))
-        updaters += { valueLabel.text = value() }
+        line.addView(minus, ui.lp(D.ACTION))
+        line.addView(valueLabel, ui.lp(0, Ui.WRAP, 1f))
+        line.addView(plus, ui.lp(D.ACTION))
+        block.addView(line, ui.lp(Ui.MATCH, top = D.GAP))
+        updaters += {
+            val next = value()
+            if (valueLabel.text.toString() != next) valueLabel.text = next
+        }
     }
 
     private fun intStepper(
@@ -384,21 +424,25 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
 
     private fun toggle(title: String, get: () -> Boolean, set: (Boolean) -> Unit) {
         val card = card(vertical = false)
-        card.addView(ui.label(title, 14f), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(ui.label(title, D.BODY), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         val chip = ui.chip("", false) { set(!get()) }
-        chip.minWidth = ui.dp(72)
+        chip.minWidth = ui.dp(D.SWITCH)
         card.addView(chip)
         updaters += {
             val on = get()
-            chip.text = if (on) "Вкл" else "Выкл"
+            val label = if (on) "Вкл" else "Выкл"
+            if (chip.text.toString() != label) {
+                chip.text = label
+                chip.contentDescription = "$title, $label"
+            }
             ui.setChipSelected(chip, on)
         }
     }
 
     private fun action(title: String, buttonText: String, run: () -> Unit) {
-        val card = card(vertical = false)
-        card.addView(ui.label(title, 14f), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(ui.button(buttonText, onClick = run))
+        val card = card(vertical = true)
+        card.addView(ui.label(title, D.BODY))
+        card.addView(ui.button(buttonText, onClick = run), ui.lp(top = D.GAP))
     }
 
     /** Runs [step] on a click, and repeatedly while the button is held down. */
@@ -413,6 +457,8 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
                     repeated = false
                     val runnable = object : Runnable {
                         override fun run() {
+                            if (!v.isAttachedToWindow || !v.isPressed) return
+                            if (!repeated) ui.feedback(v)
                             repeated = true
                             step()
                             // A step can rebuild the whole launcher (interface scale) and take
@@ -428,7 +474,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
                     repeater?.let { handler.removeCallbacks(it) }
                     repeater = null
                     // A scroll that started on the button arrives as CANCEL and changes nothing.
-                    if (event.actionMasked == MotionEvent.ACTION_UP && !repeated) step()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !repeated) v.performClick()
                 }
             }
             true

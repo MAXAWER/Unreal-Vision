@@ -16,11 +16,12 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
+import com.unrealvision.R
 import com.unrealvision.adb.AccessLog
 import com.unrealvision.adb.Pairing
 import com.unrealvision.adb.PairingService
 import com.unrealvision.privileged.PrivilegedClient
-import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Ui
 
 /**
@@ -41,22 +42,40 @@ class AccessSetupActivity : Activity() {
     private val poll = object : Runnable {
         override fun run() {
             val now = switches()
-            if (now != lastSwitches) rebuild()
+            if (now != lastSwitches) rebuild() else updateJournal()
             handler.postDelayed(this, 1000)
         }
     }
     private var lastSwitches = ""
+    private var journal: android.widget.TextView? = null
+    private val fields = ArrayList<EditText>()
+    private var expandedIntro = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ui = Ui.forPhone(this)
         column = ui.column()
-        column.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(28))
+        column.setPadding(0, 0, 0, ui.dp(D.END))
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Palette.PANEL)
-        scroll.fitsSystemWindows = true
+        scroll.id = android.R.id.list
         scroll.addView(column)
-        setContentView(scroll)
+        val root = ui.column()
+        root.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), 0)
+        val header = ui.header("Встроенный доступ") { finishAfterTransition() }
+        header.getChildAt(0).transitionName = "accessTitle"
+        root.addView(header, ui.lp(Ui.MATCH, bottom = D.INSET))
+        root.addView(scroll, ui.lp(Ui.MATCH, 0, 1f))
+        ui.install(this, root)
+        expandedIntro = savedInstanceState?.getBoolean("expanded") ?: false
+        notificationsDenied = savedInstanceState?.getBoolean("denied") ?: false
+        askedForNotifications = savedInstanceState?.getBoolean("asked") ?: false
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("expanded", expandedIntro)
+        outState.putBoolean("denied", notificationsDenied)
+        outState.putBoolean("asked", askedForNotifications)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -93,7 +112,7 @@ class AccessSetupActivity : Activity() {
 
     private fun switches(): String =
         "${developerOptionsOn()}${PrivilegedClient.isUsbDebuggingOn}${PrivilegedClient.isWirelessDebuggingOn}" +
-            "${PrivilegedClient.canStartAlone}${PrivilegedClient.localPortSeen}${AccessLog.tail(1)}"
+            "${PrivilegedClient.canStartAlone}${PrivilegedClient.localPortSeen}"
 
     private fun developerOptionsOn(): Boolean = try {
         Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
@@ -103,18 +122,26 @@ class AccessSetupActivity : Activity() {
 
     private fun rebuild() {
         lastSwitches = switches()
-        // Typed text must survive the rebuilds status changes cause.
+        val focused = fields.indexOfFirst { it === currentFocus }
+        val caret = fields.getOrNull(focused)?.selectionStart ?: 0
+        fields.clear()
         column.removeAllViews()
-
-        val header = ui.row()
-        header.addView(ui.label("Встроенный доступ", 22f, bold = true), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        header.addView(ui.button("Готово", size = 14f) { finish() })
-        column.addView(header, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 10))
-
         text(
             "Виртуальные экраны, окна, стабилизация и выключение панели телефона требуют прав, которых у обычных " +
                 "приложений нет. Unreal Vision получает их сам, через отладку этого же телефона, и запускает " +
-                "собственный служебный процесс. Он работает до перезагрузки, без Wi‑Fi и без компьютера.\n" +
+                "собственный служебный процесс. Он работает до перезагрузки, без Wi‑Fi и без компьютера.",
+        )
+
+        val more = ui.button("Подробнее", size = D.SMALL) {
+            expandedIntro = !expandedIntro
+            rebuild()
+        }
+        ui.setChipSelected(more, expandedIntro)
+        more.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        more.setCompoundDrawables(null, null, ui.glyph(if (expandedIntro) R.drawable.uv_close else R.drawable.uv_down,
+            if (expandedIntro) ui.p.INK else ui.p.ACCENT), null)
+        column.addView(more, ui.lp(Ui.MATCH, bottom = D.GAP))
+        if (expandedIntro) text(
                 "После каждой перезагрузки Android требует для запуска одно из двух: любую сеть Wi‑Fi (интернет не " +
                 "нужен — подойдёт точка доступа другого телефона) или компьютер с кабелем. Обойти это без root " +
                 "нельзя: приложениям не разрешено оставлять порт отладки открытым после перезагрузки.",
@@ -125,7 +152,7 @@ class AccessSetupActivity : Activity() {
             PrivilegedClient.State.STARTING -> card("Запуск…", "Подключаюсь к отладке и запускаю служебный процесс. Шаги видны в журнале внизу.")
             PrivilegedClient.State.STOPPED -> buildStopped()
             PrivilegedClient.State.UNPAIRED -> if (PrivilegedClient.lastError != null) {
-                card("Не запущен", PrivilegedClient.lastError.orEmpty(), Palette.WARN, "Ещё раз") {
+                card("Не запущен", PrivilegedClient.lastError.orEmpty(), ui.p.WARN, "Ещё раз") {
                     PrivilegedClient.ensureStarted(userInitiated = true)
                 }
             }
@@ -133,11 +160,15 @@ class AccessSetupActivity : Activity() {
         if (PrivilegedClient.state != PrivilegedClient.State.READY) buildPairing()
         buildWithoutWifi()
         buildJournal()
+        fields.getOrNull(focused)?.let {
+            it.requestFocus()
+            it.setSelection(caret.coerceIn(0, it.length()))
+        }
     }
 
     /** The local port and the computer: the two ways that need no Wi‑Fi. */
     private fun buildWithoutWifi() {
-        column.addView(ui.label("Без Wi‑Fi", 17f, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 16, bottom = 8))
+        column.addView(ui.heading("Без Wi‑Fi", 2), ui.lp(Ui.MATCH, top = D.SECTION, bottom = D.GAP))
         val wanted = PrivilegedClient.localPortWanted
         val seen = PrivilegedClient.localPortSeen
         card(
@@ -162,36 +193,41 @@ class AccessSetupActivity : Activity() {
         ) { copy("Команда", command) }
         if (PrivilegedClient.state != PrivilegedClient.State.READY) {
             column.addView(
-                ui.button("Запустить (локальный порт или Wi‑Fi)", size = 14f) { PrivilegedClient.ensureStarted(userInitiated = true) },
-                ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8),
+                ui.button("Запустить (локальный порт или Wi‑Fi)", size = D.SMALL) { PrivilegedClient.ensureStarted(userInitiated = true) },
+                ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.GAP),
             )
         }
     }
 
     /** Every step of the last attempts, for sending along with a question. */
     private fun buildJournal() {
-        column.addView(ui.label("Журнал", 17f, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 16, bottom = 6))
+        column.addView(ui.heading("Журнал", 3), ui.lp(Ui.MATCH, top = D.SECTION, bottom = D.GAP))
         val lines = AccessLog.tail(JOURNAL_LINES)
-        val body = ui.label(if (lines.isEmpty()) "Пока пусто." else lines.joinToString("\n"), 11f, Palette.TEXT_DIM)
-        body.typeface = android.graphics.Typeface.MONOSPACE
-        body.background = ui.rounded(Palette.CARD, 10f)
-        body.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
+        val body = ui.label(if (lines.isEmpty()) "Пока пусто." else lines.joinToString("\n"), D.MICRO, ui.p.TEXT_DIM)
+        journal = body
+        body.typeface = D.digits
+        body.background = ui.rounded(ui.p.CARD, D.CUT)
+        body.setPadding(ui.dp(D.COMPACT), ui.dp(D.GAP), ui.dp(D.COMPACT), ui.dp(D.GAP))
         body.setTextIsSelectable(true)
-        column.addView(body, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
-        val row = ui.row()
-        row.addView(ui.button("Скопировать журнал", size = 13f) { copy("Журнал Unreal Vision", journalText()) }, ui.lp(0, Ui.WRAP, 1f))
-        row.addView(
-            ui.button("Поделиться", size = 13f) {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
-                try {
-                    startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
-                } catch (ignored: Throwable) {
-                }
-            },
-            ui.lp(0, Ui.WRAP, 1f, left = 8),
-        )
-        row.addView(ui.button("Очистить", size = 13f) { AccessLog.clear(); rebuild() }, ui.lp(left = 8))
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP))
+        column.addView(body, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.GAP))
+        val row = ui.flow()
+        row.addView(ui.button("Скопировать журнал", size = D.CAPTION) { copy("Журнал Unreal Vision", journalText()) })
+        row.addView(ui.button("Поделиться", size = D.CAPTION) {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
+            try {
+                startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
+            } catch (ignored: Throwable) {
+            }
+        })
+        row.addView(ui.button("Очистить", size = D.CAPTION) { AccessLog.clear(); updateJournal() })
+        column.addView(row, ui.lp(Ui.MATCH))
+    }
+
+    private fun updateJournal() {
+        val body = journal ?: return
+        if (body.hasSelection()) return
+        val text = AccessLog.tail(JOURNAL_LINES).joinToString("\n").ifEmpty { "Пока пусто." }
+        if (text != body.text.toString()) body.text = text
     }
 
     private fun journalText(): String =
@@ -210,13 +246,13 @@ class AccessSetupActivity : Activity() {
     }
 
     private fun buildReady() {
-        card("✓ Работает", "Служебный процесс запущен и останется запущенным до перезагрузки телефона.", Palette.OK)
+        card("✓ Работает", "Служебный процесс запущен и останется запущенным до перезагрузки телефона.", ui.p.OK)
         if (!PrivilegedClient.isUsbDebuggingOn) {
             card(
                 "! Включите «Отладка по USB»",
                 "Сейчас включена только отладка по Wi‑Fi. Android выключает её, когда пропадает Wi‑Fi, и вместе с ней " +
                     "остановит служебный процесс. С включённой «Отладкой по USB» он продолжит работать где угодно.",
-                Palette.WARN, "Открыть настройки",
+                ui.p.WARN, "Открыть настройки",
             ) { openDeveloperSettings() }
         }
         if (PrivilegedClient.expiryDisabled) {
@@ -244,8 +280,8 @@ class AccessSetupActivity : Activity() {
             )
         }
         column.addView(
-            ui.button("Остановить служебный процесс", size = 13f) { PrivilegedClient.stopHelper() },
-            ui.lp(Ui.MATCH, Ui.WRAP, top = 6),
+            ui.button("Остановить служебный процесс", size = D.CAPTION) { PrivilegedClient.stopHelper() },
+            ui.lp(Ui.MATCH, Ui.WRAP, top = D.DENSE),
         )
     }
 
@@ -256,14 +292,14 @@ class AccessSetupActivity : Activity() {
             } else {
                 "Телефон уже знает приложение, но служебный процесс не запущен (так бывает после перезагрузки)."
             }
-        card("Не запущен", reason, Palette.WARN, "Запустить") { PrivilegedClient.ensureStarted(userInitiated = true) }
+        card("Не запущен", reason, ui.p.WARN, "Запустить") { PrivilegedClient.ensureStarted(userInitiated = true) }
     }
 
     private fun buildPairing() {
         val paired = PrivilegedClient.isPaired
         column.addView(
-            ui.label(if (paired) "Сопряжение заново" else "Настройка — один раз", 17f, bold = true),
-            ui.lp(Ui.MATCH, Ui.WRAP, top = 14, bottom = 8),
+            ui.heading(if (paired) "Сопряжение заново" else "Настройка — один раз", 1),
+            ui.lp(Ui.MATCH, Ui.WRAP, top = D.OFFSET, bottom = D.GAP),
         )
         step(
             developerOptionsOn(), "1. Режим разработчика",
@@ -278,8 +314,8 @@ class AccessSetupActivity : Activity() {
             "Там же: «Отладка по Wi‑Fi». Телефон должен быть подключён к сети Wi‑Fi.",
         )
         column.addView(
-            ui.button("Открыть настройки для разработчиков", size = 14f) { openDeveloperSettings() },
-            ui.lp(Ui.MATCH, Ui.WRAP, bottom = 12),
+            ui.button("Открыть настройки для разработчиков", size = D.SMALL) { openDeveloperSettings() },
+            ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.INSET),
         )
 
         val working = Pairing.step == Pairing.Step.WORKING
@@ -304,8 +340,8 @@ class AccessSetupActivity : Activity() {
         if (details.isNotEmpty()) {
             val failed = Pairing.step == Pairing.Step.FAILED
             column.addView(
-                ui.label(details, 13f, if (failed) Palette.DANGER else Palette.ACCENT),
-                ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8),
+                ui.label(details, D.CAPTION, if (failed) ui.p.DANGER else ui.p.ACCENT),
+                ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.GAP),
             )
         }
         if (!working) {
@@ -313,10 +349,10 @@ class AccessSetupActivity : Activity() {
                 ui.button(if (Pairing.isRunning) "Открыть настройки и ввести код" else "Начать сопряжение", accent = true) {
                     beginPairing()
                 },
-                ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8),
+                ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.GAP),
             )
             if (Pairing.isRunning) {
-                column.addView(ui.button("Отмена", size = 13f) { Pairing.cancel() }, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
+                column.addView(ui.button("Отмена", size = D.CAPTION) { Pairing.cancel() }, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.GAP))
             }
             buildManualEntry()
         }
@@ -328,51 +364,47 @@ class AccessSetupActivity : Activity() {
             "Другой способ: откройте настройки и это приложение в режиме разделённого экрана и введите код здесь. " +
                 "Поле «Порт» обычно оставляют пустым — порт окна находится сам. Если вписывать, то число после " +
                 "двоеточия под кодом в окне сопряжения (не ${PrivilegedClient.LOCAL_PORT} и не порт с экрана «Отладка по Wi‑Fi»).",
-            top = 10,
+            top = D.COMPACT,
         )
-        val row = ui.row()
+        val row = ui.column()
         val codeField = field("Код", code, 6) { code = it }
         val portField = field(if (Pairing.port > 0) "авто: ${Pairing.port}" else "Порт", port, 5) { port = it }
-        row.addView(codeField, ui.lp(0, Ui.WRAP, 1.3f))
-        row.addView(portField, ui.lp(0, Ui.WRAP, 1f, left = 8))
+        row.addView(codeField, ui.lp(Ui.MATCH))
+        row.addView(portField, ui.lp(Ui.MATCH, top = D.GAP))
         row.addView(
-            ui.button("Сопрячь", size = 14f) {
+            ui.button("Сопрячь", size = D.SMALL) {
                 Pairing.submit(this, code, port.toIntOrNull() ?: 0)
             },
-            ui.lp(left = 8),
+            ui.lp(Ui.MATCH, top = D.GAP),
         )
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = 8))
+        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = D.GAP))
 
         if (PrivilegedClient.isPaired) {
             text(
                 "Если после сопряжения запуск пишет, что служба отладки не найдена: на экране «Отладка по Wi‑Fi» " +
                     "указан «IP-адрес и порт» — впишите число после двоеточия.",
-                top = 10,
+                top = D.COMPACT,
             )
             if (wirelessPort.isEmpty() && PrivilegedClient.manualPort > 0) wirelessPort = PrivilegedClient.manualPort.toString()
-            val portRow = ui.row()
-            portRow.addView(field("Порт подключения", wirelessPort, 5) { wirelessPort = it }, ui.lp(0, Ui.WRAP, 1f))
+            val portRow = ui.column()
+            portRow.addView(field("Порт подключения", wirelessPort, 5) { wirelessPort = it }, ui.lp(Ui.MATCH))
             portRow.addView(
-                ui.button("Запустить", size = 14f) {
+                ui.button("Запустить", size = D.SMALL) {
                     PrivilegedClient.manualPort = wirelessPort.toIntOrNull() ?: 0
                     PrivilegedClient.ensureStarted(userInitiated = true)
                 },
-                ui.lp(left = 8),
+                ui.lp(Ui.MATCH, top = D.GAP),
             )
-            column.addView(portRow, ui.lp(Ui.MATCH, Ui.WRAP, top = 4))
+            column.addView(portRow, ui.lp(Ui.MATCH, Ui.WRAP, top = D.TINY))
         }
     }
 
     private fun field(hint: String, value: String, maxLength: Int, onChange: (String) -> Unit): EditText {
-        val field = EditText(this)
-        field.hint = hint
+        val field = ui.field(hint)
+        fields += field
         field.setText(value)
         field.inputType = InputType.TYPE_CLASS_NUMBER
         field.filters = arrayOf(android.text.InputFilter.LengthFilter(maxLength))
-        field.setTextColor(Palette.TEXT)
-        field.setHintTextColor(Palette.TEXT_DIM)
-        field.background = ui.rounded(Palette.CARD, 10f, Palette.STROKE)
-        field.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10))
         field.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -412,27 +444,35 @@ class AccessSetupActivity : Activity() {
     // ------------------------------------------------------------ building blocks
 
     private fun text(value: String, top: Int = 0) {
-        column.addView(ui.label(value, 13f, Palette.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = top, bottom = 10))
+        column.addView(ui.label(value, D.CAPTION, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = top, bottom = D.COMPACT))
     }
 
     private fun step(done: Boolean, title: String, text: String) {
-        card((if (done) "✓ " else "") + title, text, if (done) Palette.OK else Palette.TEXT)
+        card((if (done) "✓ " else "") + title, text, if (done) ui.p.OK else ui.p.TEXT)
     }
 
     private fun card(
-        title: String, text: String, titleColor: Int = Palette.TEXT, actionText: String? = null, action: (() -> Unit)? = null,
+        title: String, text: String, titleColor: Int = ui.p.TEXT, actionText: String? = null, action: (() -> Unit)? = null,
     ) {
-        val card = ui.row()
-        card.background = ui.rounded(Palette.CARD, 14f)
-        card.setPadding(ui.dp(14), ui.dp(12), ui.dp(12), ui.dp(12))
-        val texts = ui.column()
-        texts.addView(ui.label(title, 15f, titleColor, bold = true))
-        texts.addView(ui.label(text, 13f, Palette.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = 4))
-        card.addView(texts, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        if (actionText != null && action != null) {
-            card.addView(ui.button(actionText, size = 13f, onClick = action), ui.lp(left = 10))
+        val block = ui.column()
+        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP))
+        ui.pad(block, 0, D.SPACE)
+        val heading = ui.label(title.removePrefix("✓ ").removePrefix("! "), D.LEAD, titleColor, bold = true)
+        val symbol = when {
+            title.startsWith("✓ ") -> R.drawable.uv_check
+            title.startsWith("! ") -> R.drawable.uv_warning
+            else -> null
         }
-        column.addView(card, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
+        if (symbol != null) {
+            heading.setCompoundDrawables(ui.glyph(symbol, titleColor), null, null, null)
+            heading.compoundDrawablePadding = ui.dp(D.GAP)
+        }
+        block.addView(heading, ui.lp(Ui.MATCH))
+        block.addView(ui.label(text, D.SMALL, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.GAP))
+        if (actionText != null && action != null) {
+            block.addView(ui.button(actionText, size = D.SMALL, onClick = action), ui.lp(top = D.INSET))
+        }
+        column.addView(block, ui.lp(Ui.MATCH))
     }
 
     private companion object {
