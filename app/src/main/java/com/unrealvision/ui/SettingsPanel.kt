@@ -102,7 +102,35 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
             { prefs.windowMode },
             { if (it == WindowMode.DESKTOPS) VisionSession.openMultiDisplaySetup(context) else VisionSession.setMode(it) },
         )
-        note("Прямой вывод — приложения идут сразу на экран очков: родные 120 Гц и защищённое видео. Остальные режимы используют виртуальные дисплеи и требуют встроенный доступ (настраивается на главном экране приложения).")
+        note("«Виртуальный экран» — режим по умолчанию: приложения открываются внутри сцены, и на них действуют стабилизация, размер, расстояние и 3D. Прямой вывод — приложения идут сразу на экран очков: родные 120 Гц, но без стабилизации. Все режимы, кроме прямого, используют виртуальные дисплеи и требуют встроенный доступ (настраивается на главном экране приложения). Приложения, которые запрещают захват картинки (Netflix, банки), сами открываются напрямую.")
+        readout("Открываются напрямую", { prefs.directApps.size.let { if (it == 0) "нет" else "$it шт." } })
+        action("Снова пробовать их в окне", "Сбросить") { prefs.directApps = emptySet() }
+
+        section("Размер, расстояние и объём")
+        intStepper("Размер экрана по диагонали", 20..400, 5, { "$it″" }, { prefs.screenDiagonal }, { prefs.screenDiagonal = it })
+        intStepper("Расстояние до экрана", 50..2000, 10, { formatMetres(it) }, { prefs.screenDistanceCm }, { prefs.screenDistanceCm = it })
+        readout("Видимый размер", { sizeSummary() })
+        toggle("Объём: экран на этом расстоянии для обоих глаз", { prefs.stereoDepth }, { prefs.stereoDepth = it })
+        note("Как настоящий телевизор: диагональ и расстояние вместе задают, сколько места экран занимает в поле зрения (100″ на 3 м — как очки показывают сами). «Объём» переводит очки в режим 3D (3840×1080, до 90 Гц): каждый глаз получает свою картинку со сдвигом, и глаза сводятся на выбранном расстоянии — экран ощущается ближе или дальше. Нужен доступ к очкам по USB; в «Прямом выводе» не действует.")
+        intStepper("Расстояние между зрачками", 50..80, 1, { "$it мм" }, { prefs.ipdMm }, { prefs.ipdMm = it })
+        intStepper("Калибровка: где сходятся картинки очков", 100..1000, 10, { formatMetres(it) }, { prefs.stereoZeroCm }, { prefs.stereoZeroCm = it })
+        note("Калибровка: поставьте одинаковые значения расстояния и калибровки — сдвига нет. Если экран на «3 м» кажется слишком близким, увеличьте калибровку; если двоится — уменьшите расстояние между зрачками или поставьте расстояние ближе к калибровке.")
+
+        section("3D-видео")
+        choice(
+            "Формат видео в окне",
+            listOf(
+                "Выкл" to com.unrealvision.core.layout.Video3d.OFF,
+                "SBS (половинки)" to com.unrealvision.core.layout.Video3d.SBS_HALF,
+                "SBS (полный)" to com.unrealvision.core.layout.Video3d.SBS_FULL,
+                "Верх-низ" to com.unrealvision.core.layout.Video3d.TB_HALF,
+                "Верх-низ (полный)" to com.unrealvision.core.layout.Video3d.TB_FULL,
+            ),
+            { prefs.video3d },
+            { prefs.video3d = it },
+        )
+        toggle("Поменять глаза местами", { prefs.video3dSwap }, { prefs.video3dSwap = it })
+        note("Для 3D-роликов «две картинки рядом» (SBS) или «одна над другой» из YouTube, браузера или плеера: включите формат во время просмотра — каждый глаз увидит свою половину, во весь экран. Очки сами перейдут в 3D-режим. Обычно нужен «SBS (половинки)»; если картинка «выворачивается» — поменяйте глаза. Для роликов 360° и VR180 есть VR-плеер на главном экране приложения.")
         choice(
             "Частота обновления",
             listOf("60 Гц" to 60, "72 Гц" to 72, "90 Гц" to 90, "120 Гц" to 120),
@@ -158,7 +186,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
             { prefs.stabilization },
             { prefs.stabilization = it },
         )
-        note("Картинка остаётся на месте, когда двигается голова: пропадает тряска при ходьбе и в транспорте. «Плавное следование» — экран мягко возвращается в центр взгляда, стоит отвернуться. «Закреплён» — висит там, где его оставили, пока его не отцентрируют. Действует на лаунчер, виртуальный экран, плавающие окна, разделённый экран и рабочие столы. Приложения в «Прямом выводе» рисует сама система, их картинку сдвигать нельзя — откройте их в режиме «Экран» или «Столы» (нужен встроенный доступ). Мини-окно остаётся привязанным к очкам. Нужна связь с очками по USB. После подключения дайте очкам пару секунд полежать или постоять неподвижно — гироскоп откалибруется.")
+        note("Картинка остаётся на месте, когда двигается голова: пропадает тряска при ходьбе и в транспорте. «Плавное следование» — экран мягко возвращается в центр взгляда, стоит отвернуться. «Закреплён» — висит там, где его оставили, пока его не отцентрируют. Действует на лаунчер, виртуальный экран, плавающие окна, разделённый экран и рабочие столы. Приложения в «Прямом выводе» рисует сама система, их картинку сдвигать нельзя — поэтому по умолчанию включён «Виртуальный экран» (нужен встроенный доступ). Мини-окно остаётся привязанным к очкам. Нужна связь с очками по USB. После подключения дайте очкам пару секунд полежать или постоять неподвижно — гироскоп откалибруется.")
         choice(
             "Подавление дрожания и вибраций",
             listOf("Выкл" to 0, "Слабое" to 1, "Среднее" to 2, "Сильное" to 3),
@@ -329,6 +357,14 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         }
     }
 
+    private fun formatMetres(centimetres: Int): String =
+        if (centimetres < 100) "$centimetres см" else "%.1f м".format(centimetres / 100f)
+
+    private fun sizeSummary(): String {
+        val factor = prefs.screenSizeFactor
+        return "${(factor * 100).roundToInt()}% поля зрения очков"
+    }
+
     private fun section(title: String) {
         number++
         val marker = ui.heading(title, number)
@@ -366,6 +402,19 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         updaters += {
             val current = get()
             views.forEachIndexed { index, view -> ui.setChipSelected(view, options[index].second == current) }
+        }
+    }
+
+    /** A value that is shown, not set. */
+    private fun readout(title: String, value: () -> String) {
+        val card = card(vertical = false)
+        card.addView(ui.label(title, D.BODY), LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        val valueLabel = ui.label("", D.BODY, ui.p.ACCENT)
+        valueLabel.typeface = D.digits
+        card.addView(valueLabel, ui.lp(Ui.WRAP))
+        updaters += {
+            val next = value()
+            if (valueLabel.text.toString() != next) valueLabel.text = next
         }
     }
 

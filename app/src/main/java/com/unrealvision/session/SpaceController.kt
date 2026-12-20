@@ -11,6 +11,7 @@ import com.unrealvision.core.tracking.HeadTracker
 import com.unrealvision.core.tracking.Quat
 import com.unrealvision.core.tracking.ScreenAnchor
 import com.unrealvision.core.tracking.ScreenProjection
+import com.unrealvision.core.tracking.ViewGeometry
 import com.unrealvision.core.tracking.WalkDetector
 import com.unrealvision.glasses.NrealAirUsb
 import com.unrealvision.scene.GlassesScene
@@ -78,6 +79,12 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     /** True while the scene is being drawn through the head's pose. */
     var stabilizing = false
         private set
+
+    /** True while the scene is drawn straight ahead at a size of its own, without the head. */
+    private var still = false
+
+    /** The screen's rotation against the head used for drawing: the anchor's, or none. */
+    private var view: DoubleArray = anchor.relative
 
     /** True when [gazeX] / [gazeY] hold the scene pixel the head points at. */
     var gazeValid = false
@@ -161,7 +168,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
      * [desktopLayout] when that is given.
      */
     /** Whether screen [index] of the multi-display mode is in sight right now. */
-    fun screenVisible(index: Int): Boolean = !stabilizing || desktops == null || planeVisible.getOrNull(index) == true
+    fun screenVisible(index: Int): Boolean = (!stabilizing && !still) || desktops == null || planeVisible.getOrNull(index) == true
 
     fun configure(
         scene: Size,
@@ -188,6 +195,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         }
         if (display.width <= 0 || display.height <= 0) return
         val focal = focal(display)
+        val sceneFocal = sceneFocal(display)
         anchor.mode = if (prefs.stabilization == Stabilization.FIXED) ScreenAnchor.Mode.FIXED else ScreenAnchor.Mode.FOLLOW
         anchor.horizonLock = prefs.stabHorizonLock
         anchor.followTime = prefs.stabFollowTime.toDouble().coerceIn(0.05, 2.0)
@@ -200,11 +208,11 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
             // The arrangement may be turned to bring one desktop to the front; the far side is
             // then further away.
             val front = frontDesktop.coerceIn(0, desktopLayout.count - 1)
-            halfX = desktopLayout.halfSpanX(focal, gapAngle) + abs(desktopLayout.yaw(front, focal, gapAngle))
-            halfY = desktopLayout.halfSpanY(focal, gapAngle) + abs(desktopLayout.pitch(front, focal, gapAngle))
+            halfX = desktopLayout.halfSpanX(sceneFocal, gapAngle) + abs(desktopLayout.yaw(front, sceneFocal, gapAngle))
+            halfY = desktopLayout.halfSpanY(sceneFocal, gapAngle) + abs(desktopLayout.pitch(front, sceneFocal, gapAngle))
         } else {
-            halfX = atan(scene.width / 2.0 / focal)
-            halfY = atan(scene.height / 2.0 / focal)
+            halfX = atan(scene.width / 2.0 / sceneFocal)
+            halfY = atan(scene.height / 2.0 / sceneFocal)
         }
         anchor.screenHalfX = halfX
         anchor.screenHalfY = halfY
@@ -230,8 +238,8 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
                 val pointX = if (desktopLayout != null) halfX else atan(tan(halfX) / gain)
                 val pointY = if (desktopLayout != null) halfY else atan(tan(halfY) / gain)
                 anchor.recenterOnLeave = false
-                anchor.leashX = cappedLeash(max(roamX, pointX), scene, display, focal, true)
-                anchor.leashY = cappedLeash(max(roamY, pointY), scene, display, focal, false)
+                anchor.leashX = cappedLeash(max(roamX, pointX), scene, display, sceneFocal, true)
+                anchor.leashY = cappedLeash(max(roamY, pointY), scene, display, sceneFocal, false)
             }
             oversized -> {
                 anchor.recenterOnLeave = false
@@ -272,29 +280,44 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
      * otherwise it is drawn plainly. [refreshRate] is the glasses' current rate, [cursorDesktop]
      * the desktop the cursor is on (desktops only).
      */
-    fun frame(scene: GlassesScene?, wanted: Boolean, dtSeconds: Double, refreshRate: Float, cursorDesktop: Int = 0) {
+    fun frame(
+        scene: GlassesScene?,
+        wanted: Boolean,
+        dtSeconds: Double,
+        refreshRate: Float,
+        cursorDesktop: Int = 0,
+        shaped: Boolean = false,
+    ) {
         val now = System.nanoTime()
         val age = now - tracker.lastSampleNanos
-        if (scene == null || !wanted || !tracker.hasPose || age > STALE_NANOS) {
+        val display = appliedDisplay
+        val size = appliedScene
+        if (scene == null || display.width <= 0 || size.width <= 0) {
             stop(scene)
             return
         }
-        val display = appliedDisplay
-        val size = appliedScene
-        if (display.width <= 0 || size.width <= 0) {
-            stop(scene)
+        if (!wanted || !tracker.hasPose || age > STALE_NANOS) {
+            // Not hung in space; a screen of another size than the glasses' picture is still
+            // drawn at that size, straight ahead.
+            if (shaped && sizeChanged) frameStill(scene, display, size, cursorDesktop) else stop(scene)
             return
+        }
+        if (still) {
+            still = false
+            recenter()
         }
         tracker.predict(age / 1e9 + predictionSeconds(refreshRate), rawHead)
         steady(dtSeconds)
         anchor.update(head, dtSeconds)
 
+        view = anchor.relative
         val focal = focal(display)
+        val sceneFocal = sceneFocal(display)
         val layout = desktops
         if (layout != null) {
-            frameDesktops(scene, layout, focal, display, dtSeconds, cursorDesktop)
+            frameDesktops(scene, layout, focal, sceneFocal, display, dtSeconds, cursorDesktop)
         } else {
-            frameScreen(scene, focal, display, size, dtSeconds)
+            frameScreen(scene, focal, sceneFocal, display, size, dtSeconds, anchorInSight = true)
         }
         stabilizing = true
 
@@ -327,20 +350,48 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         head.setSlerp(head, rawHead, alpha)
     }
 
-    private fun frameScreen(scene: GlassesScene, focal: Double, display: Size, size: Size, dtSeconds: Double) {
-        ScreenProjection.sceneToDisplay(anchor.relative, focal, size.width, size.height, display.width, display.height, matrix)
+    /** The screen is larger or smaller than the glasses' picture: [sizeFactor] is not 1. */
+    val sizeChanged: Boolean get() = abs(prefs.screenSizeFactor - 1.0) > SIZE_EPSILON
+
+    /** Draws the scene straight ahead at the chosen size, without the head's pose. */
+    private fun frameStill(scene: GlassesScene, display: Size, size: Size, cursorDesktop: Int) {
+        if (stabilizing) stop(scene)
+        still = true
+        arcPlaced = false
+        view = IDENTITY
+        val focal = focal(display)
+        val sceneFocal = sceneFocal(display)
+        val layout = desktops
+        if (layout != null) {
+            frameDesktops(scene, layout, focal, sceneFocal, display, 0.0, cursorDesktop)
+        } else {
+            frameScreen(scene, focal, sceneFocal, display, size, 0.0, anchorInSight = false)
+        }
+        gazeValid = false
+    }
+
+    private fun frameScreen(
+        scene: GlassesScene,
+        focal: Double,
+        sceneFocal: Double,
+        display: Size,
+        size: Size,
+        dtSeconds: Double,
+        anchorInSight: Boolean,
+    ) {
+        ScreenProjection.sceneToDisplay(view, sceneFocal, focal, size.width, size.height, display.width, display.height, matrix)
         // Only the part of the scene well in front of the viewer can be drawn: clip the rest away.
         val visible = visiblePart(matrix, size)
         // Out of sight once the view has turned further from the screen's centre than the screen
         // and the display reach together.
         val reachX = anchor.screenHalfX + atan(display.width / 2.0 / focal) + SIGHT_MARGIN
         val reachY = anchor.screenHalfY + atan(display.height / 2.0 / focal) + SIGHT_MARGIN
-        val inSight = visible && abs(anchor.offsetX) < reachX && abs(anchor.offsetY) < reachY
+        val inSight = visible && (!anchorInSight || (abs(anchor.offsetX) < reachX && abs(anchor.offsetY) < reachY))
         scene.setWarp(matrix, inSight, if (clip.width() == size.width && clip.height() == size.height) null else clip)
 
         gazeValid = false
-        if (pointing && inSight &&
-            ScreenProjection.gazePoint(anchor.relative, focal, size.width, size.height, pointerGain(), point)
+        if (pointing && inSight && anchorInSight &&
+            ScreenProjection.gazePoint(view, sceneFocal, size.width, size.height, pointerGain(), point)
         ) {
             filterGaze(point[0], point[1], dtSeconds)
         } else {
@@ -379,15 +430,16 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         scene: GlassesScene,
         layout: ScreenLayout,
         focal: Double,
+        sceneFocal: Double,
         display: Size,
         dtSeconds: Double,
         cursorDesktop: Int,
     ) {
         val count = layout.count
         // Bring the screen asked for to the front: at once after centring, gradually otherwise.
-        val front = frontDesktop.coerceIn(0, count - 1)
-        val targetYaw = layout.yaw(front, focal, gapAngle)
-        val targetPitch = layout.pitch(front, focal, gapAngle)
+        val front = (if (still) cursorDesktop else frontDesktop).coerceIn(0, count - 1)
+        val targetYaw = layout.yaw(front, sceneFocal, gapAngle)
+        val targetPitch = layout.pitch(front, sceneFocal, gapAngle)
         if (!arcPlaced) {
             arcYaw = targetYaw
             arcPitch = targetPitch
@@ -402,23 +454,23 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         var best = -1
         var bestMiss = Double.MAX_VALUE
         for (index in 0 until count) {
-            planeRotation(layout, index, focal)
+            planeRotation(layout, index, sceneFocal)
             val rect = layout.rect(index)
             val originX = layout.planeOriginX(index)
             val originY = layout.planeOriginY(index)
             val m = planeMatrices[index]
-            ScreenProjection.planeToDisplay(combined, focal, originX, originY, display.width, display.height, m)
+            ScreenProjection.planeToDisplay(combined, sceneFocal, focal, originX, originY, display.width, display.height, m)
             val depth = ScreenProjection.minDepth(m, rect.left.toDouble(), rect.top.toDouble(), rect.right.toDouble(), rect.bottom.toDouble())
             // How far the view's centre is from this screen, in focal lengths: 0 when on it.
             var miss = Double.MAX_VALUE
-            if (ScreenProjection.gazeOnPlane(combined, focal, originX, originY, 1.0, point)) {
+            if (ScreenProjection.gazeOnPlane(combined, sceneFocal, originX, originY, 1.0, point)) {
                 val dx = maxOf(rect.left - point[0], 0f, point[0] - rect.right)
                 val dy = maxOf(rect.top - point[1], 0f, point[1] - rect.bottom)
-                miss = hypot(dx.toDouble(), dy.toDouble()) / focal
+                miss = hypot(dx.toDouble(), dy.toDouble()) / sceneFocal
             }
             planeMiss[index] = miss
-            val angleToCentre = viewAngleTo(layout, index, focal)
-            planeVisible[index] = depth > MIN_DEPTH && angleToCentre < reach + screenHalfDiagonal(layout, index, focal) + SIGHT_MARGIN
+            val angleToCentre = viewAngleTo(layout, index, sceneFocal)
+            planeVisible[index] = depth > MIN_DEPTH && angleToCentre < reach + screenHalfDiagonal(layout, index, sceneFocal) + SIGHT_MARGIN
             if (miss < bestMiss) {
                 bestMiss = miss
                 best = index
@@ -434,10 +486,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         gazeValid = false
         // The head points on the screen it faces.
         val target = facingDesktop
-        if (pointing && target in 0 until count && planeVisible[target]) {
-            planeRotation(layout, target, focal)
+        if (pointing && !still && target in 0 until count && planeVisible[target]) {
+            planeRotation(layout, target, sceneFocal)
             val rect = layout.rect(target)
-            if (ScreenProjection.gazeOnPlane(combined, focal, layout.planeOriginX(target), layout.planeOriginY(target), pointerGain(), point)) {
+            if (ScreenProjection.gazeOnPlane(combined, sceneFocal, layout.planeOriginX(target), layout.planeOriginY(target), pointerGain(), point)) {
                 gazeScreen = target
                 filterGaze(
                     point[0].coerceIn(rect.left.toFloat(), rect.right - 1f),
@@ -458,7 +510,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
             layout.planePitch(index, focal, gapAngle) - arcPitch,
             turned,
         )
-        ScreenProjection.multiply(anchor.relative, turned, combined)
+        ScreenProjection.multiply(view, turned, combined)
     }
 
     /** Angle between the view's centre and the centre of screen [index]. */
@@ -469,7 +521,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         val x = kotlin.math.sin(yaw) * kotlin.math.cos(pitch)
         val y = kotlin.math.sin(pitch)
         val z = -kotlin.math.cos(yaw) * kotlin.math.cos(pitch)
-        val r = anchor.relative
+        val r = view
         val hz = r[6] * x + r[7] * y + r[8] * z
         return acos((-hz).coerceIn(-1.0, 1.0))
     }
@@ -493,12 +545,15 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     private fun stop(scene: GlassesScene?) {
         gazeValid = false
         facingDesktop = -1
-        if (!stabilizing) return
+        if (!stabilizing && !still) return
+        val wasStabilizing = stabilizing
         stabilizing = false
+        still = false
+        view = anchor.relative
         scene?.setWarp(null, true)
         scene?.setDesktopWarps(null, null, 0)
         // Whenever tracking picks up again the screen starts out straight ahead.
-        recenter()
+        if (wasStabilizing) recenter()
     }
 
     /** Draws [scene] plainly again, e.g. before it is handed to another owner. */
@@ -516,6 +571,9 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     private fun focal(display: Size): Double =
         ScreenProjection.focalLength(display.width, display.height, prefs.glassesFov.toFloat())
 
+    /** How far away the scene's pixels lie, so that the screen has the size the user chose. */
+    private fun sceneFocal(display: Size): Double = ViewGeometry.sceneFocal(focal(display), prefs.screenSizeFactor)
+
     private fun pointerGain(): Double = prefs.headPointerGain.toDouble().coerceIn(1.0, 4.0)
 
     /**
@@ -531,6 +589,8 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
 
     private companion object {
         const val STALE_NANOS = 250_000_000L
+        const val SIZE_EPSILON = 0.005
+        val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         const val SAVE_INTERVAL_NANOS = 20_000_000_000L
         const val AUTO_RECENTER_SECONDS = 2.5
         val MIN_LEASH = Math.toRadians(1.0)

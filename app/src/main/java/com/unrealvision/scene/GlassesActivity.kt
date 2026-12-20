@@ -41,7 +41,7 @@ class GlassesActivity : Activity(), SceneHost {
             }
         }
         val created = GlassesScene(this)
-        setContentView(created)
+        setContentView(StereoFrame(this, created))
         scene = created
         VisionSession.attachScene(created, this)
     }

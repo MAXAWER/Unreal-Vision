@@ -136,9 +136,15 @@ class WindowController(private val prefs: Prefs) {
     /** Angle between neighbouring screens. */
     val screenGapAngle: Double get() = Math.toRadians(prefs.desktopGap.coerceIn(0, 15).toDouble())
 
-    /** Focal length of the glasses in pixels, for laying screens out by angle. */
+    /**
+     * How far away the scene's pixels lie, in pixels, for laying screens out by angle: the
+     * glasses' focal length, shortened for a screen chosen larger than their picture.
+     */
     val focal: Double
-        get() = ScreenProjection.focalLength(displaySize.width, displaySize.height, prefs.glassesFov.toFloat())
+        get() = com.unrealvision.core.tracking.ViewGeometry.sceneFocal(
+            ScreenProjection.focalLength(displaySize.width, displaySize.height, prefs.glassesFov.toFloat()),
+            prefs.screenSizeFactor,
+        )
 
     /** Where the screens lie on the scene, and where they stand in space. */
     val screens: ScreenLayout
@@ -474,14 +480,15 @@ class WindowController(private val prefs: Prefs) {
     // ------------------------------------------------------------ windows
 
     /** Opens [app] in the window the current mode calls for, creating one if needed. */
-    fun launch(app: AppEntry) {
-        if (!mode.needsPrivileges) return
-        val window = pickWindow(app.packageName) ?: return
+    fun launch(app: AppEntry): VdWindow? {
+        if (!mode.needsPrivileges) return null
+        val window = pickWindow(app.packageName) ?: return null
         window.title = app.label
         window.packageName = app.packageName
         val intent = app.launchIntent()
         if (window.displayId >= 0) start(window, intent) else window.pendingIntent = intent
         focus(window)
+        return window
     }
 
     private fun pickWindow(packageName: String): VdWindow? {

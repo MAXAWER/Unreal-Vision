@@ -25,7 +25,7 @@ class GlassesPresentation(context: Context, display: Display) : Presentation(con
         window?.setBackgroundDrawable(ColorDrawable(Palette.BLACK))
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val created = GlassesScene(context)
-        setContentView(created)
+        setContentView(StereoFrame(context, created))
         scene = created
         setOnDismissListener {
             scene?.let { VisionSession.detachScene(it) }

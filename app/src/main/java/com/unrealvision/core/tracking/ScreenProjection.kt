@@ -38,8 +38,24 @@ object ScreenProjection {
         displayWidth: Int,
         displayHeight: Int,
         out: FloatArray,
+    ): Double = sceneToDisplay(relative, focal, focal, sceneWidth, sceneHeight, displayWidth, displayHeight, out)
+
+    /**
+     * [sceneToDisplay] for a scene whose pixels lie [sceneFocal] pixels away while the display
+     * projects with [displayFocal]: a smaller [sceneFocal] brings the screen nearer, so that it
+     * looks larger by [displayFocal] / [sceneFocal].
+     */
+    fun sceneToDisplay(
+        relative: DoubleArray,
+        sceneFocal: Double,
+        displayFocal: Double,
+        sceneWidth: Int,
+        sceneHeight: Int,
+        displayWidth: Int,
+        displayHeight: Int,
+        out: FloatArray,
     ): Double {
-        planeToDisplay(relative, focal, sceneWidth / 2.0, sceneHeight / 2.0, displayWidth, displayHeight, out)
+        planeToDisplay(relative, sceneFocal, displayFocal, sceneWidth / 2.0, sceneHeight / 2.0, displayWidth, displayHeight, out)
         return minDepth(out, 0.0, 0.0, sceneWidth.toDouble(), sceneHeight.toDouble())
     }
 
@@ -56,7 +72,20 @@ object ScreenProjection {
         displayWidth: Int,
         displayHeight: Int,
         out: FloatArray,
+    ) = planeToDisplay(relative, focal, focal, planeCx, planeCy, displayWidth, displayHeight, out)
+
+    /** [planeToDisplay] with the plane [sceneFocal] pixels away, projected with [displayFocal]. */
+    fun planeToDisplay(
+        relative: DoubleArray,
+        sceneFocal: Double,
+        displayFocal: Double,
+        planeCx: Double,
+        planeCy: Double,
+        displayWidth: Int,
+        displayHeight: Int,
+        out: FloatArray,
     ) {
+        val focal = sceneFocal
         val sceneCx = planeCx
         val sceneCy = planeCy
         val displayCx = displayWidth / 2.0
@@ -85,8 +114,8 @@ object ScreenProjection {
                     hz = -sceneCx * relative[6] + sceneCy * relative[7] - focal * relative[8]
                 }
             }
-            out[column] = ((focal * hx - displayCx * hz) / focal).toFloat()
-            out[3 + column] = ((-focal * hy - displayCy * hz) / focal).toFloat()
+            out[column] = ((displayFocal * hx - displayCx * hz) / focal).toFloat()
+            out[3 + column] = ((-displayFocal * hy - displayCy * hz) / focal).toFloat()
             depthRow[column] = -hz / focal
             out[6 + column] = depthRow[column].toFloat()
         }

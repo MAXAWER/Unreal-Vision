@@ -381,7 +381,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         displayRefreshRate = rate
         handler.removeCallbacks(panelRestore)
         if (newDisplay || resized) {
-            windows.setDisplaySize(displaySize)
+            windows.setDisplaySize(sceneDisplaySize)
             syncUiDensity()
             syncSpace()
             windows.relayout()
@@ -407,9 +407,71 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.clampToBounds()
         applyAndroidRefreshRate()
         if (newDisplay || resized) scene?.rebuild()
+        syncStereo()
         syncHelpers()
         updateCursor()
         notifyChanged()
+    }
+
+    // ------------------------------------------------------------ depth and 3D
+
+    /**
+     * The glasses show two eyes' pictures side by side, and the scene is drawn once per eye
+     * (the single-eye window instead uses one half on purpose).
+     */
+    private val stereoLayout: Boolean
+        get() = com.unrealvision.core.layout.SceneLayout.isSideBySide(displaySize) && windows.mode != WindowMode.MONO
+
+    /** The frame one copy of the scene is laid out in: one eye's half in stereo, else the display. */
+    private val sceneDisplaySize: Size
+        get() = if (stereoLayout) Size(displaySize.width / 2, displaySize.height) else displaySize
+
+    /** The modes whose windows lie on one plane, where a 3D video can be split before the warp. */
+    private val splitPossible: Boolean
+        get() = windows.mode == WindowMode.VIRTUAL || windows.mode == WindowMode.FLOATING || windows.mode == WindowMode.SPLIT
+
+    /** The glasses should be in side-by-side mode for depth or a 3D video, as far as the mode allows. */
+    private val stereoTimingWanted: Boolean
+        get() = prefs.stereoWanted && windows.mode != WindowMode.NATIVE && windows.mode != WindowMode.MONO &&
+            !appInFront
+
+    /** Something else (an app shown directly) has been in front of the scene for a while. */
+    private var appInFront = false
+
+    private var splitUnavailableShown = false
+
+    /** Tells the scene's frame how to draw the two eyes: depth, and the 3D video's halves. */
+    private fun syncStereo() {
+        val frame = scene?.stereoFrame ?: return
+        val stereo = stereoLayout
+        val eye = windows.displaySize
+        val shift = if (stereo && prefs.stereoDepth && eye.width > 0) {
+            val focal = com.unrealvision.core.tracking.ScreenProjection.focalLength(eye.width, eye.height, prefs.glassesFov.toFloat())
+            com.unrealvision.core.tracking.ViewGeometry.disparityPixels(
+                focal, prefs.ipdMm.toFloat(), prefs.screenDistanceCm / 100f, prefs.stereoZeroCm / 100f,
+            ).toFloat()
+        } else {
+            0f
+        }
+        frame.setStereo(stereo, shift)
+        val format = prefs.video3d
+        val target = windows.focused?.takeIf { splitPossible && format != com.unrealvision.core.layout.Video3d.OFF }
+        if (format != com.unrealvision.core.layout.Video3d.OFF && !splitPossible && windows.mode != WindowMode.NATIVE) {
+            if (!splitUnavailableShown) {
+                splitUnavailableShown = true
+                showMessage("3D-видео делится на два глаза в режимах «Экран», «Окна» и «Две половины».")
+            }
+        } else {
+            splitUnavailableShown = false
+        }
+        val rect = target?.let {
+            val bounds = it.bounds
+            android.graphics.RectF(
+                bounds.left.toFloat(), (bounds.top + windows.titleBarHeight).toFloat(),
+                bounds.right.toFloat(), bounds.bottom.toFloat(),
+            )
+        }
+        frame.setSplit(format, prefs.video3dSwap, rect)
     }
 
     private fun onGlassesGone() {
@@ -504,6 +566,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (host is GlassesActivity) presentationFallback = false
         applyAndroidRefreshRate()
         created.syncLauncher()
+        syncStereo()
         updateCursor()
         notifyChanged()
     }
@@ -586,6 +649,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (sceneFront == front) return
         engine.cancelGestures()
         sceneFront = front
+        appInFront = !front
+        // An app shown directly cannot be split in two: the glasses go back to one picture.
+        if (prefs.stereoWanted) applyGlassesTiming()
         syncCursorSpace()
         if (front) scene?.syncLauncher()
         updateCursor()
@@ -616,6 +682,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (windows.mode == mode) return
         engine.cancelGestures()
         windows.setMode(mode)
+        windows.setDisplaySize(sceneDisplaySize)
         launcherVisible = mode != WindowMode.DESKTOPS || windows.windows.isEmpty()
         if (mode == WindowMode.DESKTOPS) space.recenter(windows.primaryScreen)
         syncUiDensity()
@@ -629,6 +696,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             val rect = windows.usableRect(windows.primaryScreen)
             engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
         }
+        syncStereo()
         if (mode == WindowMode.MONO && active && !usb.isConnected) {
             showMessage("Нет доступа к очкам по USB: переключите их в 3D-режим кнопкой, иначе окно увидят оба глаза.")
         }
@@ -662,6 +730,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
         }
         if (densityBefore != appliedUiDensity || sceneResized) scene?.rebuild()
+        syncStereo()
         updateCursor()
         notifyChanged()
     }
@@ -739,6 +808,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The head is the pointer. */
     private val headPointing: Boolean get() = prefs.controlMode == ControlMode.HEAD
 
+    /** Whether the scene may be drawn at a size of its own (a single-eye window keeps its size). */
+    private fun shapeWanted(): Boolean =
+        sceneFront && scene != null && windows.mode != WindowMode.MONO && !windows.isSideBySide
+
     /** Whether the scene should hang in space right now, provided the head's pose is known. */
     private fun stabilizationWanted(): Boolean =
         prefs.stabilization != Stabilization.OFF && sceneFront && scene != null &&
@@ -804,7 +877,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun syncTicker() {
-        val want = active && glassesDisplay != null && (prefs.stabilization != Stabilization.OFF || headPointing)
+        val want = active && glassesDisplay != null &&
+            (prefs.stabilization != Stabilization.OFF || headPointing || space.sizeChanged)
         if (want == ticking) return
         ticking = want
         val choreographer = Choreographer.getInstance()
@@ -835,7 +909,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             notifyChanged()
         }
 
-        space.frame(scene, stabilizationWanted(), dt, displayRefreshRate, windows.activeDesktop)
+        space.frame(scene, stabilizationWanted(), dt, displayRefreshRate, windows.activeDesktop, shaped = shapeWanted())
         // On a screen that hangs in space the head points at a place; otherwise it nudges the cursor.
         // A resting head pointer moves nothing at all.
         val follow = headPointerFrame(now)
@@ -843,6 +917,25 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         airMouse.muted = gaze || (headPointing && !follow)
         if (gaze) engine.moveTo(space.gazeX, space.gazeY)
         if (handsFree.frame(now)) updateCursor()
+    }
+
+    /** Whether a 3D video can be shown: the windows are drawn by the scene. */
+    val canUseVideo3d: Boolean get() = active && windows.mode != WindowMode.NATIVE && windows.mode != WindowMode.MONO
+
+    /** The last 3D format used, for the quick switch. */
+    private var lastVideo3d = com.unrealvision.core.layout.Video3d.SBS_HALF
+
+    /** Turns the 3D video split on (with the format used last) or off. */
+    fun toggleVideo3d() {
+        if (!::app.isInitialized) return
+        val current = prefs.video3d
+        if (current == com.unrealvision.core.layout.Video3d.OFF) {
+            prefs.video3d = lastVideo3d
+            showMessage("3D-видео: каждый глаз видит свою половину. Формат и смена глаз — в настройках, раздел «3D-видео».")
+        } else {
+            lastVideo3d = current
+            prefs.video3d = com.unrealvision.core.layout.Video3d.OFF
+        }
     }
 
     /** Puts the screen in space straight ahead again, and the cursor in the middle of it. */
@@ -1274,7 +1367,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun applyGlassesTiming() {
         if (!active) return
-        val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO, prefs.refreshRate)
+        val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO || stereoTimingWanted, prefs.refreshRate)
+        if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
+            stereoUsbExplained = true
+            showMessage("Для объёма и 3D нужен доступ к очкам по USB: разрешите его в уведомлении или переподключите очки.")
+        }
         // A mode the glasses turned down is not asked for again until another one was wanted.
         if (wanted != rejectedGlassesMode) rejectedGlassesMode = null
         if (usb.isConnected && usb.displayMode != wanted && wanted != pendingGlassesMode && wanted != rejectedGlassesMode) {
@@ -1291,6 +1388,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
         applyAndroidRefreshRate()
     }
+
+    private var stereoUsbExplained = false
 
     /** Asks Android for the display mode matching the wanted refresh rate, by every available means. */
     private fun applyAndroidRefreshRate() {
@@ -1360,13 +1459,19 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             return
         }
         prefs.noteAppLaunched(app.packageName)
-        if (windows.mode.needsPrivileges) {
+        if (windows.mode.needsPrivileges && app.packageName !in prefs.directApps) {
             val existing = windows.windows.firstOrNull { it.packageName == app.packageName }
             if (desktopsShown && !launcherVisible) windows.launcherScreen = windows.activeDesktop
-            windows.launch(app)
+            val window = windows.launch(app)
             setLauncherVisible(false)
             if (existing != null && desktopsShown) activateWindow(existing)
             if (!sceneFront) showScene()
+            if (window != null) watchForSecureContent(window, app)
+            return
+        }
+        if (windows.mode.needsPrivileges) {
+            // An app that hides its picture from capture: shown by the system, outside the scene.
+            launchDirectly(app, explain = false)
             return
         }
         if (prefs.stabilization != Stabilization.OFF && !nativeStabilizationExplained) {
@@ -1388,6 +1493,40 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** The note on stabilization and apps in direct mode was shown in this session. */
     private var nativeStabilizationExplained = false
+
+    /** Starts [app] on the glasses' display itself, above the scene. */
+    private fun launchDirectly(app: AppEntry, explain: Boolean) {
+        val display = glassesDisplay ?: return
+        if (explain) {
+            showMessage("«${app.label}» запрещает захват изображения и на виртуальном экране было бы чёрным. Открыто напрямую — стабилизация на него не действует.")
+        }
+        sceneHost?.yieldToApps()
+        startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
+    }
+
+    /**
+     * Apps that set FLAG_SECURE are drawn black on a virtual display. Shortly after [window]
+     * started [app], its display is checked for such a window; if there is one, the window is
+     * closed, the app is opened directly instead and remembered for next time.
+     */
+    private fun watchForSecureContent(window: VdWindow, app: AppEntry) {
+        val pkg = app.packageName
+        for (delay in SECURE_CHECK_DELAYS_MS) {
+            handler.postDelayed({
+                val id = window.displayId
+                if (active && !window.released && window.packageName == pkg && id >= 0 && PrivilegedClient.isReady) {
+                    PrivilegedClient.async("", { it.exec(com.unrealvision.core.display.SecureWindows.COMMAND) }) { dump ->
+                        if (window.released || window.packageName != pkg || pkg in prefs.directApps) return@async
+                        if (pkg !in com.unrealvision.core.display.SecureWindows.securePackages(dump, id)) return@async
+                        Log.i(TAG, "$pkg shows secure content; opening it directly")
+                        prefs.directApps = prefs.directApps + pkg
+                        windows.close(window)
+                        launchDirectly(app, explain = true)
+                    }
+                }
+            }, delay)
+        }
+    }
 
     /**
      * Starts an activity on a display. The shell user may do so from the background and on any
@@ -1928,6 +2067,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // Screens with a taskbar need no launcher to be usable; a lone screen without windows does.
         if (windows.windows.isEmpty() && !desktopsShown) launcherVisible = true
         scene?.onWindowsChanged()
+        syncStereo()
         for (listener in ArrayList(listeners)) listener()
     }
 
@@ -1984,6 +2124,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private const val CURSOR_DP = 22f
+
+    /** When an app started in a window is checked for a picture it forbids capturing. */
+    private val SECURE_CHECK_DELAYS_MS = longArrayOf(1500L, 4000L, 9000L)
+
     private const val SCENE_START_TIMEOUT_MS = 2500L
     private const val SCENE_RECOVER_DELAY_MS = 300L
     private const val SCENE_BEHIND_DELAY_MS = 300L

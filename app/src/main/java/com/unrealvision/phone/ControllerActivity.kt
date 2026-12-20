@@ -61,6 +61,7 @@ class ControllerActivity : Activity() {
     private lateinit var keyRow: LinearLayout
     private lateinit var pauseButton: TextView
     private lateinit var centerButton: TextView
+    private lateinit var video3dButton: TextView
     private lateinit var status: TextView
     private lateinit var touchpad: TouchpadView
     private val modeChips = LinkedHashMap<WindowMode, TextView>()
@@ -203,6 +204,10 @@ class ControllerActivity : Activity() {
         centerButton.tooltipText = centerButton.contentDescription
         centerButton.setCompoundDrawables(ui.glyph(R.drawable.uv_focus, ui.p.ACCENT), null, null, null)
         inputs.addView(centerButton, ui.lp(D.HIT, Ui.WRAP, left = D.GAP))
+        video3dButton = ui.button("3D", size = D.CAPTION) { VisionSession.toggleVideo3d() }
+        video3dButton.contentDescription = "3D-видео: каждому глазу своя половина"
+        video3dButton.tooltipText = video3dButton.contentDescription
+        inputs.addView(video3dButton, ui.lp(D.HIT, Ui.WRAP, left = D.GAP))
         tools.addView(inputs, ui.lp(Ui.MATCH, top = D.GAP))
         pauseButton = ui.button("Удерживайте, чтобы перехватить телефон — курсор замрёт", size = D.CAPTION) {}
         pauseButton.setOnTouchListener(PauseHold())
@@ -382,6 +387,10 @@ class ControllerActivity : Activity() {
         pauseButton.visibility = if (airMouse && !VisionSession.screenOff) View.VISIBLE else View.GONE
         centerButton.visibility =
             if (VisionSession.canRecenterView && !VisionSession.screenOff) View.VISIBLE else View.GONE
+        val video3d = prefs.video3d != com.unrealvision.core.layout.Video3d.OFF
+        video3dButton.text = if (video3d) "3D ✓" else "3D"
+        video3dButton.setTextColor(if (video3d) ui.p.ACCENT else ui.p.TEXT)
+        video3dButton.visibility = if (VisionSession.canUseVideo3d && !VisionSession.screenOff) View.VISIBLE else View.GONE
         keyRow.visibility = if (VisionSession.canSendKeys && interactive) View.VISIBLE else View.GONE
     }
 

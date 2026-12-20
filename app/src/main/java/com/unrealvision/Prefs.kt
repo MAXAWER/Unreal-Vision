@@ -7,6 +7,8 @@ import com.unrealvision.core.layout.Arrangement
 import com.unrealvision.core.layout.Eye
 import com.unrealvision.core.layout.ScreenLayout
 import com.unrealvision.core.layout.ScreenSpec
+import com.unrealvision.core.layout.Video3d
+import com.unrealvision.core.tracking.ViewGeometry
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -75,8 +77,13 @@ class Prefs(context: Context) {
     private var batchDepth = 0
     private var changedInBatch = false
 
+    init {
+        migrate()
+    }
+
     // Display
-    var windowMode: WindowMode by enumPref("window_mode", WindowMode.NATIVE)
+    /** «Экран» by default: apps then run inside the scene, where stabilisation reaches them. */
+    var windowMode: WindowMode by enumPref("window_mode", WindowMode.VIRTUAL)
     var refreshRate: Int by intPref("refresh_rate", 120)
     var nativeDpi: Int by intPref("native_dpi", 0)
 
@@ -89,7 +96,7 @@ class Prefs(context: Context) {
     var screenOffsetY: Int by intPref("screen_offset_y", 0)
 
     // Screen in space (head tracking through the glasses' IMU)
-    var stabilization: Stabilization by enumPref("stabilization", Stabilization.OFF)
+    var stabilization: Stabilization by enumPref("stabilization", Stabilization.FOLLOW)
     var stabFollowTime: Float by floatPref("stab_follow_time", 0.3f)
     var stabDeadZone: Int by intPref("stab_dead_zone", 6)
     var stabHorizonLock: Boolean by boolPref("stab_horizon_lock", true)
@@ -111,6 +118,33 @@ class Prefs(context: Context) {
     var stabInvertYaw: Boolean by boolPref("stab_invert_yaw", false)
     var stabInvertPitch: Boolean by boolPref("stab_invert_pitch", false)
     var stabInvertRoll: Boolean by boolPref("stab_invert_roll", false)
+
+    // The screen as a real object: its diagonal and how far away it is.
+    /** Diagonal of the screen in space, inches. */
+    var screenDiagonal: Int by intPref("screen_diagonal", DEFAULT_DIAGONAL)
+
+    /** Distance of the screen in space, centimetres. */
+    var screenDistanceCm: Int by intPref("screen_distance_cm", DEFAULT_DISTANCE_CM)
+
+    /** Each eye gets its own picture, so the screen is seen at [screenDistanceCm]. */
+    var stereoDepth: Boolean by boolPref("stereo_depth", false)
+
+    /** Distance between the pupils, millimetres. */
+    var ipdMm: Int by intPref("ipd_mm", 63)
+
+    /** Where the glasses' optics make both eyes' pictures meet, centimetres (calibration). */
+    var stereoZeroCm: Int by intPref("stereo_zero_cm", DEFAULT_DISTANCE_CM)
+
+    /** The focused window shows a 3D video: each eye gets its half of the picture. */
+    var video3d: Video3d by enumPref("video_3d", Video3d.OFF)
+    var video3dSwap: Boolean by boolPref("video_3d_swap", false)
+
+    /** How much larger than the glasses' own picture the screen looks; 1 = pixel for pixel. */
+    val screenSizeFactor: Double
+        get() = ViewGeometry.sizeFactor(screenDiagonal.toFloat(), screenDistanceCm / 100f, glassesFov.toFloat())
+
+    /** Both eyes get their own picture: for depth, or for a 3D video. */
+    val stereoWanted: Boolean get() = stereoDepth || video3d != Video3d.OFF
 
     // Multi-display: several virtual screens around the user, with windows on them.
     var desktopCount: Int by intPref("desktop_count", 3)
@@ -234,6 +268,33 @@ class Prefs(context: Context) {
             store.edit().putString("gyro_bias", text).apply()
         }
 
+    /**
+     * Apps that forbid capturing their picture and are therefore opened directly on the glasses
+     * rather than in a window of the scene.
+     */
+    var directApps: Set<String>
+        get() = store.getString("direct_apps", "").orEmpty().split('|').filter { it.isNotEmpty() }.toSet()
+        set(value) {
+            val text = value.sorted().joinToString("|")
+            if (text == store.getString("direct_apps", "")) return
+            store.edit().putString("direct_apps", text).apply()
+            changed()
+        }
+
+    /**
+     * Settings written by an older version that the defaults of a newer one replace, once.
+     * 6 (0.6.0): direct mode gives way to «Экран», where apps are stabilised.
+     */
+    private fun migrate() {
+        val version = store.getInt("defaults_version", 0)
+        if (version >= DEFAULTS_VERSION) return
+        val editor = store.edit()
+        if (version < 6 && store.getString("window_mode", null) == WindowMode.NATIVE.name) {
+            editor.putString("window_mode", WindowMode.VIRTUAL.name)
+        }
+        editor.putInt("defaults_version", DEFAULTS_VERSION).apply()
+    }
+
     /** Packages launched recently, most recent first. */
     var recentApps: List<String>
         get() = store.getString("recent_apps", "").orEmpty().split('|').filter { it.isNotEmpty() }
@@ -329,7 +390,12 @@ class Prefs(context: Context) {
             }
         }
 
-    private companion object {
-        const val MAX_RECENT = 12
+    companion object {
+        private const val MAX_RECENT = 12
+        private const val DEFAULTS_VERSION = 6
+
+        /** 100″ at 3 m: the size at which the glasses show their picture pixel for pixel. */
+        const val DEFAULT_DIAGONAL = 100
+        const val DEFAULT_DISTANCE_CM = 300
     }
 }

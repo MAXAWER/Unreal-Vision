@@ -312,7 +312,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
      * Only drawing is affected: input keeps using the scene's own pixels.
      */
     fun setWarp(sceneToDisplay: FloatArray?, inSight: Boolean, visiblePart: android.graphics.Rect? = null) {
+        val frame = stereoFrame?.takeIf { it.takesWarp }
         if (sceneToDisplay == null) {
+            stereoFrame?.setSceneWarp(null)
             if (!warped) return
             warped = false
             setAnimationMatrix(null)
@@ -333,10 +335,29 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
             if (alpha != 0f) alpha = 0f
             return
         }
-        warp.setValues(sceneToDisplay)
-        warp.postTranslate(-location[0].toFloat(), -location[1].toFloat())
-        setAnimationMatrix(warp)
+        if (frame != null) {
+            // A 3D video is split before the warp: the parent draws it.
+            if (animationMatrix != null) setAnimationMatrix(null)
+            frame.setSceneWarp(sceneToDisplay)
+        } else {
+            warp.setValues(sceneToDisplay)
+            warp.postTranslate(-location[0].toFloat(), -location[1].toFloat())
+            setAnimationMatrix(warp)
+        }
         if (alpha != 1f) alpha = 1f
+    }
+
+    /** The parent that draws this scene once per eye, when there is one. */
+    val stereoFrame: StereoFrame? get() = parent as? StereoFrame
+
+    /** The parent started or stopped drawing the warp itself: hand it over again. */
+    fun onWarpRouteChanged() {
+        if (warped) {
+            setWarp(lastWarp.copyOf(), lastInSight, clipBounds)
+        } else {
+            stereoFrame?.setSceneWarp(null)
+            setAnimationMatrix(null)
+        }
     }
 
     /**
