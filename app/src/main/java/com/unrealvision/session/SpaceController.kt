@@ -583,9 +583,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     // ------------------------------------------------------------ the head for VR
 
     private val poseRaw = Quat()
-    private val poseRef = Quat()
-    private var poseRefValid = false
-    private val forward = DoubleArray(3)
+    private val vrRecenter = com.unrealvision.core.tracking.PoseRecenter()
 
     /**
      * The head's orientation for the VR player (head to world, x right, y up, z back), looked
@@ -596,31 +594,12 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         if (!tracking) return false
         val age = (System.nanoTime() - tracker.lastSampleNanos) / 1e9
         tracker.predict(age + predictionSeconds(refreshRate), poseRaw)
-        if (!poseRefValid) {
-            headingInverse(poseRaw, poseRef)
-            poseRefValid = true
-        }
-        out.setProduct(poseRef, poseRaw).normalize()
+        vrRecenter.apply(poseRaw, out)
         return true
     }
 
     /** What is straight ahead now becomes the front of the VR picture. */
-    fun recenterVr() {
-        poseRefValid = false
-    }
-
-    /** The turn about the vertical that undoes the heading of [q], leaving its tilt alone. */
-    private fun headingInverse(q: Quat, out: Quat) {
-        forward[0] = 0.0
-        forward[1] = 0.0
-        forward[2] = -1.0
-        q.rotate(forward)
-        val heading = kotlin.math.atan2(-forward[0], -forward[2])
-        out.w = kotlin.math.cos(-heading / 2)
-        out.x = 0.0
-        out.y = kotlin.math.sin(-heading / 2)
-        out.z = 0.0
-    }
+    fun recenterVr() = vrRecenter.recenter()
 
     /** Remembers the gyroscope's offset once it was learned or refined. */
     fun saveBias() {

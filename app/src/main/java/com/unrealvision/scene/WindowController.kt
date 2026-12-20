@@ -61,6 +61,9 @@ class VdWindow(val key: Int) {
 
     /** The window's display belongs to the virtual device that carries the glasses' sensors. */
     @Volatile var headSensors = false
+
+    /** A computer's screen streamed over the network, not a virtual display of this phone. */
+    var remote = false
 }
 
 /**
@@ -68,6 +71,20 @@ class VdWindow(val key: Int) {
  * The windows outlive the scene that draws them, so they survive the glasses re-connecting.
  */
 class WindowController(private val prefs: Prefs) {
+
+    /** Where the picture and the input of a computer's window go. */
+    interface RemoteHost {
+        /** The window's picture can go to [surface] now (null: not any more). */
+        fun onRemoteSurface(window: VdWindow, surface: Surface?)
+
+        /** The user closed the window. */
+        fun onRemoteClosed(window: VdWindow)
+
+        /** Pointer input over the picture, in the stream's own pixels. */
+        fun onRemotePointer(window: VdWindow, event: android.view.MotionEvent)
+    }
+
+    var remoteHost: RemoteHost? = null
 
     interface Listener {
         /** The list of windows, their frames or the focus changed. */
@@ -432,6 +449,10 @@ class WindowController(private val prefs: Prefs) {
         when (mode) {
             WindowMode.NATIVE -> {}
             WindowMode.VIRTUAL -> windows.firstOrNull()?.let { window ->
+                if (window.remote) {
+                    window.bounds = SceneLayout.fitAspect(area, window.contentWidth, window.contentHeight)
+                    return@let
+                }
                 window.bounds = SceneLayout.fitAspect(area, prefs.virtualWidth, prefs.virtualHeight)
                 if (commit) setContent(window, prefs.virtualWidth, prefs.virtualHeight, prefs.virtualDpi)
             }
@@ -643,6 +664,10 @@ class WindowController(private val prefs: Prefs) {
         window.released = true
         windows.remove(window)
         if (focused === window) focused = windows.lastOrNull()
+        if (window.remote) {
+            remoteHost?.onRemoteClosed(window)
+            return
+        }
         val id = window.displayId
         if (id >= 0) PrivilegedClient.async(Unit, { it.releaseVirtualDisplay(id) })
     }
@@ -650,7 +675,10 @@ class WindowController(private val prefs: Prefs) {
     /** The privileged service is gone and took every virtual display with it. */
     fun onPrivilegesLost() {
         if (windows.isEmpty()) return
-        for (window in windows) window.released = true
+        for (window in windows) {
+            window.released = true
+            if (window.remote) remoteHost?.onRemoteClosed(window)
+        }
         windows.clear()
         focused = null
         listener?.onWindowsChanged()
@@ -705,13 +733,54 @@ class WindowController(private val prefs: Prefs) {
 
     fun attachSurface(window: VdWindow, surface: Surface) {
         window.surface = surface
+        if (window.remote) remoteHost?.onRemoteSurface(window, surface)
         if (window.displayId >= 0) pushSurface(window)
     }
 
     fun detachSurface(window: VdWindow, surface: Surface) {
         if (window.surface !== surface) return
         window.surface = null
+        if (window.remote) remoteHost?.onRemoteSurface(window, null)
         if (window.displayId >= 0) pushSurface(window)
+    }
+
+    /**
+     * Opens a window for a computer's screen of [width] × [height] titled [title], in the place a
+     * new app would get; returns it, or null in direct mode.
+     */
+    fun openRemote(title: String, width: Int, height: Int): VdWindow? {
+        if (!mode.needsPrivileges) return null
+        windows.firstOrNull { it.remote }?.let { existing ->
+            existing.title = title
+            setRemoteSize(existing, width, height)
+            focus(existing)
+            return existing
+        }
+        // One-window modes give their window up to the computer.
+        if (mode == WindowMode.VIRTUAL || mode == WindowMode.MONO) windows.firstOrNull()?.let { release(it) }
+        val window = VdWindow(nextKey++)
+        window.remote = true
+        window.title = title
+        window.contentWidth = width.alignDown(2)
+        window.contentHeight = height.alignDown(2)
+        window.dpi = prefs.virtualDpi
+        window.slot = if (mode == WindowMode.DESKTOPS) launcherScreen else 0
+        if (mode == WindowMode.FLOATING) {
+            window.bounds = SceneLayout.cascade(workspace, windows.size, prefs.floatWidth, prefs.floatHeight + titleBarHeight)
+        }
+        windows += window
+        focused = window
+        relayout()
+        return window
+    }
+
+    /** The computer sends another picture size. */
+    fun setRemoteSize(window: VdWindow, width: Int, height: Int) {
+        if (!window.remote || (window.contentWidth == width && window.contentHeight == height)) return
+        window.contentWidth = width.alignDown(2)
+        window.contentHeight = height.alignDown(2)
+        listener?.onWindowContentResized(window)
+        relayout()
     }
 
     fun applyImePolicyToAll() {
@@ -719,6 +788,8 @@ class WindowController(private val prefs: Prefs) {
     }
 
     private fun setContent(window: VdWindow, width: Int, height: Int, dpi: Int) {
+        // A computer's picture keeps the computer's resolution; the window only scales it.
+        if (window.remote) return
         val w = width.coerceAtLeast(MIN_CONTENT_EDGE).alignDown(2)
         val h = height.coerceAtLeast(MIN_CONTENT_EDGE).alignDown(2)
         val d = dpi.coerceIn(MIN_DPI, MAX_DPI)

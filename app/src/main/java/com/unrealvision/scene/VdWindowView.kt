@@ -391,6 +391,10 @@ private class VdSurfaceView(
     }
 
     private fun forward(event: MotionEvent) {
+        if (window.remote) {
+            forwardRemote(event)
+            return
+        }
         val displayId = window.displayId
         if (displayId < 0 || width <= 0 || height <= 0) return
         val count = event.pointerCount.coerceAtMost(MAX_POINTERS)
@@ -408,6 +412,21 @@ private class VdSurfaceView(
         )
         try {
             PrivilegedClient.call(Unit) { it.injectMotion(copy, displayId) }
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    /** A computer's window: the event goes over the network, in the stream's pixels. */
+    private fun forwardRemote(event: MotionEvent) {
+        if (width <= 0 || height <= 0) return
+        val copy = MotionEvent.obtain(event)
+        copy.setLocation(
+            SceneLayout.toContentX(event.x, width, window.contentWidth),
+            SceneLayout.toContentY(event.y, height, window.contentHeight),
+        )
+        try {
+            controller.remoteHost?.onRemotePointer(window, copy)
         } finally {
             copy.recycle()
         }
