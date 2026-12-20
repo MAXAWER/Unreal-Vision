@@ -46,7 +46,9 @@ class VisionAccessibilityService : AccessibilityService() {
 
     /**
      * Asks the system for the events of mice, or gives them back (Android 14 and later). While
-     * asked for they arrive in [onMotionEvent] and no longer move the phone's own pointer.
+     * asked for they arrive in [onMotionEvent] and are kept from the apps. The system's own
+     * pointer arrow is not: it is moved before the events get this far, so it stays where the
+     * system shows it and follows the mouse there.
      */
     fun setMouseCapture(enabled: Boolean) {
         if (Build.VERSION.SDK_INT < 34) return

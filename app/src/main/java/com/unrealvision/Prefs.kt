@@ -23,6 +23,9 @@ enum class WindowMode(val needsPrivileges: Boolean) {
 
     /** One small window shown to a single eye. */
     MONO(true),
+
+    /** Several full virtual screens, one app each, standing around the user. */
+    DESKTOPS(true),
 }
 
 enum class PointerStyle { TOUCH, MOUSE }
@@ -54,6 +57,12 @@ enum class Stabilization {
 
 /** When the row of hands-free buttons is shown on the glasses. */
 enum class DockMode { AUTO, ALWAYS, OFF }
+
+/** Where letting the head pointer rest clicks. */
+enum class DwellScope { OFF, DOCK, EVERYWHERE }
+
+/** What the brightness buttons on the glasses do. */
+enum class GlassesButtons { BRIGHTNESS, CONTROL }
 
 /** All user settings, persisted in SharedPreferences. Read and written on the main thread. */
 class Prefs(context: Context) {
@@ -89,10 +98,27 @@ class Prefs(context: Context) {
     /** Diagonal field of view of the glasses, degrees. */
     var glassesFov: Int by intPref("glasses_fov", 46)
 
+    /**
+     * How strongly tremor and vibration are kept out of the picture's movement: 0 off, 1 light,
+     * 2 medium, 3 strong (also used while walking).
+     */
+    var stabSmoothing: Int by intPref("stab_smoothing", 2)
+
     // Flips the sense of one axis of the glasses' gyroscope, should a model report it the other way.
     var stabInvertYaw: Boolean by boolPref("stab_invert_yaw", false)
     var stabInvertPitch: Boolean by boolPref("stab_invert_pitch", false)
     var stabInvertRoll: Boolean by boolPref("stab_invert_roll", false)
+
+    // Desktops (several virtual screens around the user)
+    var desktopCount: Int by intPref("desktop_count", 3)
+    var desktopRows: Int by intPref("desktop_rows", 1)
+
+    /** Not a setting: the desktop that was in front last. */
+    var desktopCurrent: Int
+        get() = store.getInt("desktop_current", 0)
+        set(value) {
+            store.edit().putInt("desktop_current", value).apply()
+        }
 
     // Floating windows
     var floatWidth: Int by intPref("float_width", 1000)
@@ -140,6 +166,13 @@ class Prefs(context: Context) {
     var dockMode: DockMode by enumPref("dock_mode", DockMode.AUTO)
     var pocketLock: Boolean by boolPref("pocket_lock", true)
     var externalMouse: Boolean by boolPref("external_mouse", true)
+    var dwellScope: DwellScope by enumPref("dwell_scope", DwellScope.DOCK)
+    var headNodClick: Boolean by boolPref("head_nod_click", true)
+    var headShakeBack: Boolean by boolPref("head_shake_back", true)
+
+    /** Seconds without deliberate pointing after which the head pointer rests (hidden, still); 0 = never. */
+    var headRestSeconds: Int by intPref("head_rest_seconds", 4)
+    var glassesButtons: GlassesButtons by enumPref("glasses_buttons", GlassesButtons.BRIGHTNESS)
 
     // Behaviour
     var keyboardOnPhone: Boolean by boolPref("keyboard_on_phone", true)

@@ -10,7 +10,10 @@ import kotlin.math.hypot
  *  - one finger: move the cursor; a short touch is a click; resting the finger presses and holds
  *    (drag, long-press, text selection) until it is lifted;
  *  - two fingers: move together to scroll, apart or together to pinch, tap for the secondary action;
- *  - three fingers: tap, or rest for a long hold.
+ *  - three fingers: tap, rest for a long hold, or swipe left / right;
+ *  - from the edges, as on the phone itself: in from the left or right edge goes back, up from
+ *    the bottom edge goes home, and up from the bottom edge with a pause before letting go opens
+ *    the list of running apps. These never move the cursor.
  *
  * With [Config.oneFingerScrolls] (air mouse mode, where the cursor follows the phone's rotation)
  * a moving finger scrolls instead of moving the cursor.
@@ -38,6 +41,19 @@ class TouchpadGestureDetector(private val listener: Listener) {
 
         var oneFingerScrolls: Boolean = false
         var pinchEnabled: Boolean = true
+
+        /** Size of the pad in input units; edge gestures need it. Zero switches them off. */
+        var padWidth: Float = 0f
+        var padHeight: Float = 0f
+
+        /** How far from an edge a touch must start to be an edge swipe, in input units. */
+        var edgeZone: Float = 40f
+
+        /** How far an edge swipe has to travel, as a share of the pad's width (sides) or height (bottom). */
+        var edgeTravel: Float = 0.12f
+
+        /** Holding still this long at the end of a swipe up from the bottom opens the app list. */
+        var edgePauseMs: Long = 350
     }
 
     interface Listener {
@@ -69,6 +85,18 @@ class TouchpadGestureDetector(private val listener: Listener) {
         fun onThreeFingerTap()
 
         fun onThreeFingerHold()
+
+        /** Swipe in from the left or right edge. */
+        fun onEdgeBack() {}
+
+        /** Swipe up from the bottom edge. */
+        fun onSwipeHome() {}
+
+        /** Swipe up from the bottom edge, held still for a moment before letting go. */
+        fun onAppSwitcher() {}
+
+        /** Three fingers swiped sideways: +1 to the right, -1 to the left. */
+        fun onThreeFingerSwipe(direction: Int) {}
     }
 
     enum class Action { DOWN, POINTER_DOWN, MOVE, POINTER_UP, UP, CANCEL }
@@ -76,6 +104,9 @@ class TouchpadGestureDetector(private val listener: Listener) {
     private enum class State {
         IDLE, ONE_PENDING, CURSOR, HOLD, ONE_SCROLL, TAP_WAIT, SECOND_PENDING,
         TWO_PENDING, SCROLL, PINCH, THREE_PENDING,
+
+        /** A swipe from an edge is under way; [edge] tells which. */
+        EDGE,
 
         /** A multi-finger touch that never became a gesture is down to its last finger. */
         ONE_LEFT,
@@ -104,10 +135,19 @@ class TouchpadGestureDetector(private val listener: Listener) {
     private var multiFingers = 0
     private var threeHoldFired = false
 
+    private enum class Edge { NONE, LEFT, RIGHT, BOTTOM }
+
+    /** The edge the current one-finger touch started at, if any. */
+    private var edge = Edge.NONE
+    private var edgeStillSince = 0L
+    private var edgeStillX = 0f
+    private var edgeStillY = 0f
+    private var edgeFired = false
+
     /** True while a time based transition is pending; call [onTime] every frame or so. */
     val needsTicks: Boolean
         get() = state == State.ONE_PENDING || state == State.SECOND_PENDING ||
-            state == State.TAP_WAIT || state == State.THREE_PENDING
+            state == State.TAP_WAIT || state == State.THREE_PENDING || state == State.EDGE
 
     /** True while a press started by [Listener.onPressStart] is active. */
     val isHolding: Boolean get() = state == State.HOLD
@@ -143,6 +183,13 @@ class TouchpadGestureDetector(private val listener: Listener) {
                 threeHoldFired = true
                 listener.onThreeFingerHold()
             }
+            State.EDGE -> if (edge == Edge.BOTTOM && !edgeFired && edgeReached() &&
+                timeMs - edgeStillSince >= config.edgePauseMs
+            ) {
+                // Up from the bottom and holding still: the list of apps, as on the phone.
+                edgeFired = true
+                listener.onAppSwitcher()
+            }
             else -> Unit
         }
     }
@@ -168,6 +215,40 @@ class TouchpadGestureDetector(private val listener: Listener) {
         lastY = y
         lastTime = timeMs
         state = if (secondTouch) State.SECOND_PENDING else State.ONE_PENDING
+        edge = if (secondTouch) Edge.NONE else edgeAt(x, y)
+    }
+
+    private fun edgeAt(x: Float, y: Float): Edge {
+        val width = config.padWidth
+        val height = config.padHeight
+        if (width <= 0f || height <= 0f) return Edge.NONE
+        val zone = config.edgeZone
+        return when {
+            y >= height - zone -> Edge.BOTTOM
+            x <= zone -> Edge.LEFT
+            x >= width - zone -> Edge.RIGHT
+            else -> Edge.NONE
+        }
+    }
+
+    /** The edge swipe has gone far enough to count. */
+    private fun edgeReached(): Boolean = when (edge) {
+        Edge.LEFT -> lastX - startX >= config.padWidth * config.edgeTravel
+        Edge.RIGHT -> startX - lastX >= config.padWidth * config.edgeTravel
+        Edge.BOTTOM -> startY - lastY >= config.padHeight * config.edgeTravel
+        Edge.NONE -> false
+    }
+
+    /** A touch that started at an edge became an edge swipe if it first moved away from that edge. */
+    private fun startsEdgeSwipe(x: Float, y: Float): Boolean {
+        val dx = x - startX
+        val dy = y - startY
+        return when (edge) {
+            Edge.LEFT -> dx > 0 && dx > abs(dy)
+            Edge.RIGHT -> dx < 0 && -dx > abs(dy)
+            Edge.BOTTOM -> dy < 0 && -dy > abs(dx)
+            Edge.NONE -> false
+        }
     }
 
     private fun onExtraDown(timeMs: Long, count: Int, xs: FloatArray, ys: FloatArray) {
@@ -218,7 +299,13 @@ class TouchpadGestureDetector(private val listener: Listener) {
         val y = ys[0]
         when (state) {
             State.ONE_PENDING -> if (travelled(x, y)) {
-                if (config.oneFingerScrolls) {
+                if (edge != Edge.NONE && startsEdgeSwipe(x, y)) {
+                    state = State.EDGE
+                    edgeFired = false
+                    edgeStillSince = timeMs
+                    edgeStillX = x
+                    edgeStillY = y
+                } else if (config.oneFingerScrolls) {
                     state = State.ONE_SCROLL
                     listener.onScrollStart()
                 } else {
@@ -256,9 +343,23 @@ class TouchpadGestureDetector(private val listener: Listener) {
                 lastCentroidX = cx
                 lastCentroidY = cy
             }
-            State.THREE_PENDING -> if (count >= 3 && !multiMoved) {
-                val moved = hypot(centroid(xs, count) - startCentroidX, centroid(ys, count) - startCentroidY)
-                if (moved > config.slop * 3f) multiMoved = true
+            State.THREE_PENDING -> if (count >= 3) {
+                lastCentroidX = centroid(xs, count)
+                lastCentroidY = centroid(ys, count)
+                if (!multiMoved) {
+                    val moved = hypot(lastCentroidX - startCentroidX, lastCentroidY - startCentroidY)
+                    if (moved > config.slop * 3f) multiMoved = true
+                }
+            }
+            State.EDGE -> {
+                lastX = x
+                lastY = y
+                // Moving on restarts the pause that opens the app list.
+                if (hypot(x - edgeStillX, y - edgeStillY) > config.slop) {
+                    edgeStillSince = timeMs
+                    edgeStillX = x
+                    edgeStillY = y
+                }
             }
             State.ONE_LEFT -> if (travelled(x, y)) {
                 // The other fingers only brushed the pad: carry on with the one that stayed.
@@ -347,14 +448,33 @@ class TouchpadGestureDetector(private val listener: Listener) {
             State.ONE_SCROLL, State.SCROLL -> listener.onScrollEnd()
             State.PINCH -> listener.onPinchEnd()
             State.TWO_PENDING, State.THREE_PENDING, State.ONE_LEFT -> finishMultiTap(timeMs)
+            State.EDGE -> finishEdgeSwipe()
             else -> Unit
         }
         state = State.IDLE
+        edge = Edge.NONE
+    }
+
+    private fun finishEdgeSwipe() {
+        if (edgeFired || !edgeReached()) return
+        when (edge) {
+            Edge.LEFT, Edge.RIGHT -> listener.onEdgeBack()
+            Edge.BOTTOM -> listener.onSwipeHome()
+            Edge.NONE -> Unit
+        }
     }
 
     /** All fingers of a multi-finger touch are up: it was a tap if it was short and stayed put. */
     private fun finishMultiTap(timeMs: Long) {
-        if (multiMoved || threeHoldFired) return
+        if (threeHoldFired) return
+        if (multiMoved) {
+            // Three fingers moved sideways, mostly: to the next or the previous app.
+            val dx = lastCentroidX - startCentroidX
+            val dy = lastCentroidY - startCentroidY
+            val far = config.padWidth > 0f && abs(dx) >= config.padWidth * THREE_SWIPE_TRAVEL
+            if (multiFingers >= 3 && far && abs(dx) > 2f * abs(dy)) listener.onThreeFingerSwipe(if (dx > 0) 1 else -1)
+            return
+        }
         val held = timeMs - multiDownTime
         if (multiFingers >= 3) {
             if (held <= config.threeFingerTapTimeoutMs) listener.onThreeFingerTap()
@@ -392,4 +512,9 @@ class TouchpadGestureDetector(private val listener: Listener) {
 
     private fun span(xs: FloatArray, ys: FloatArray, count: Int): Float =
         if (count < 2) 0f else hypot(xs[1] - xs[0], ys[1] - ys[0])
+
+    private companion object {
+        /** A three-finger swipe travels at least this share of the pad's width. */
+        const val THREE_SWIPE_TRAVEL = 0.2f
+    }
 }

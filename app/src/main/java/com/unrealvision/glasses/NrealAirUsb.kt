@@ -71,6 +71,9 @@ class NrealAirUsb(context: Context) {
     @Volatile var brightness: Int? = null
         private set
 
+    /** The brightness buttons are used as controls: a press does not change the brightness. */
+    @Volatile var buttonsAsControls = false
+
     private var connection: UsbDeviceConnection? = null
     private var mcuInterface: UsbInterface? = null
     private var mcuIn: UsbEndpoint? = null
@@ -293,7 +296,16 @@ class NrealAirUsb(context: Context) {
     private fun onMcuPush(packet: McuPacket) {
         val button = packet.asButtonEvent() ?: return
         when (button.virtual) {
-            NrealProtocol.BUTTON_BRIGHTNESS_UP, NrealProtocol.BUTTON_BRIGHTNESS_DOWN -> brightness = button.value
+            NrealProtocol.BUTTON_BRIGHTNESS_UP, NrealProtocol.BUTTON_BRIGHTNESS_DOWN -> {
+                val before = brightness
+                if (buttonsAsControls && before != null && before != button.value) {
+                    // The glasses changed their brightness by themselves; the buttons are meant
+                    // as controls now, so the brightness goes back to what it was.
+                    worker.post { mcuCommand(NrealProtocol.MCU_W_BRIGHTNESS, byteArrayOf(before.toByte())) }
+                } else {
+                    brightness = button.value
+                }
+            }
             NrealProtocol.BUTTON_MODE_2D, NrealProtocol.BUTTON_MODE_3D -> worker.post {
                 displayMode = readDisplayMode()
                 notifyChanged()
@@ -335,9 +347,17 @@ class NrealAirUsb(context: Context) {
         var sumPitch = 0f
         var sumDt = 0f
         val self = Thread.currentThread()
+        var failures = 0
         while (!self.isInterrupted && imuReader === self) {
             val read = conn.bulkTransfer(endpoint, buffer, buffer.size, READ_TIMEOUT_MS)
-            if (read <= 0) continue
+            if (read <= 0) {
+                // A timeout is the normal pause between samples; a failure that returns at once
+                // would otherwise spin this thread.
+                failures = if (read < 0) failures + 1 else 0
+                if (failures > 3) Thread.sleep(20)
+                continue
+            }
+            failures = 0
             val sample = NrealProtocol.parseImuSample(buffer, read) ?: continue
             val previous = lastTimestamp
             lastTimestamp = sample.timestampNs

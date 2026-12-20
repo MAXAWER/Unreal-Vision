@@ -8,6 +8,7 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
 import com.unrealvision.core.clamp
+import com.unrealvision.core.layout.DesktopLayout
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.privileged.PrivilegedService
@@ -35,6 +36,15 @@ class VdWindow(val key: Int) {
 
     /** Floating: the frame to return to when un-maximising. */
     var restoreBounds: IRect? = null
+
+    /**
+     * Floating: where the window was while the scene was larger than the display, and how far
+     * the scene reached beyond the display then. When the scene shrinks for a while (the head
+     * was not tracked) and comes back, so does the window.
+     */
+    var spaceBounds: IRect? = null
+    var spaceMarginX = 0
+    var spaceMarginY = 0
 
     var surface: Surface? = null
     var pendingIntent: Intent? = null
@@ -87,19 +97,62 @@ class WindowController(private val prefs: Prefs) {
 
     /** True in the modes whose whole picture is drawn by the scene, on one undivided frame. */
     val canHangInSpace: Boolean
-        get() = !isSideBySide && (mode == WindowMode.VIRTUAL || mode == WindowMode.FLOATING || mode == WindowMode.SPLIT)
+        get() = !isSideBySide && (
+            mode == WindowMode.VIRTUAL || mode == WindowMode.FLOATING || mode == WindowMode.SPLIT ||
+                mode == WindowMode.DESKTOPS
+            )
 
     /** Size of the scene in percent of the display: above 100 only while that can be seen. */
     val sceneScale: Int
-        get() = if (oversizeAllowed && canHangInSpace) prefs.screenScale.clamp(100, MAX_SCENE_SCALE) else 100
+        get() = if (oversizeAllowed && canHangInSpace && mode != WindowMode.DESKTOPS) {
+            prefs.screenScale.clamp(100, MAX_SCENE_SCALE)
+        } else {
+            100
+        }
 
     /** Size of the scene the windows live in; the display shows all of it, or a part. */
     val sceneSize: Size
         get() {
+            if (mode == WindowMode.DESKTOPS && !isSideBySide) return desktops.canvas
             val scale = sceneScale
             if (scale == 100) return displaySize
             return Size((displaySize.width * scale / 100).alignDown(2), (displaySize.height * scale / 100).alignDown(2))
         }
+
+    // ------------------------------------------------------------ desktops
+
+    val desktopCount: Int get() = prefs.desktopCount.coerceIn(DesktopLayout.MIN_COUNT, DesktopLayout.MAX_COUNT)
+
+    /** Where the desktops lie on the scene, and where they stand in space. */
+    val desktops: DesktopLayout
+        get() = DesktopLayout(
+            desktopCount,
+            prefs.desktopRows.coerceIn(1, 2),
+            physicalViewport.let { Size(it.width, it.height) },
+            (DESKTOP_GAP_DP * uiDensity).toInt().alignDown(2),
+        )
+
+    /** The desktop in front: the one looked at, or the one shown when the head is not tracked. */
+    var activeDesktop: Int = prefs.desktopCurrent.coerceIn(0, DesktopLayout.MAX_COUNT - 1)
+        set(value) {
+            val next = value.coerceIn(0, desktopCount - 1)
+            if (field == next) return
+            field = next
+            prefs.desktopCurrent = next
+        }
+
+    fun desktopRect(index: Int): IRect = desktops.rect(index.coerceIn(0, desktopCount - 1))
+
+    fun windowOnDesktop(index: Int): VdWindow? = windows.firstOrNull { it.slot == index }
+
+    /** The frame of desktop [index]'s window: the content keeps its aspect, a title bar on top. */
+    private fun desktopWindowBounds(index: Int): IRect {
+        val rect = desktopRect(index)
+        val bar = titleBarHeight
+        val content = IRect(rect.left, rect.top + bar, rect.right, rect.bottom)
+        val fitted = SceneLayout.fitAspect(content, prefs.virtualWidth, prefs.virtualHeight)
+        return IRect(fitted.left, fitted.top - bar, fitted.right, fitted.bottom)
+    }
 
     /** The part of the display's frame one eye's picture lives in. */
     val physicalViewport: IRect
@@ -114,11 +167,12 @@ class WindowController(private val prefs: Prefs) {
      * the scene is larger than the display.
      */
     val viewport: IRect
-        get() = if (sceneScale == 100) physicalViewport else SceneLayout.fullViewport(sceneSize)
+        get() = if (sceneSize == displaySize) physicalViewport else SceneLayout.fullViewport(sceneSize)
 
     /** The display-sized middle of the viewport: what is in view while the head faces the scene. */
     val homeArea: IRect
         get() {
+            if (mode == WindowMode.DESKTOPS && !isSideBySide) return desktopRect(activeDesktop)
             val area = viewport
             val physical = physicalViewport
             if (area.width <= physical.width && area.height <= physical.height) return area
@@ -133,12 +187,15 @@ class WindowController(private val prefs: Prefs) {
     /** The viewport after the user's "screen size" and "screen position" settings. */
     val workspace: IRect
         get() = when (mode) {
-            WindowMode.NATIVE, WindowMode.MONO -> viewport
+            WindowMode.NATIVE, WindowMode.MONO, WindowMode.DESKTOPS -> viewport
             else -> SceneLayout.workspace(viewport, prefs.screenScale, prefs.screenOffsetX, prefs.screenOffsetY)
         }
 
     val titleBarHeight: Int
-        get() = if (mode == WindowMode.FLOATING || mode == WindowMode.SPLIT) (TITLE_BAR_DP * uiDensity).toInt() else 0
+        get() = when (mode) {
+            WindowMode.FLOATING, WindowMode.SPLIT, WindowMode.DESKTOPS -> (TITLE_BAR_DP * uiDensity).toInt()
+            else -> 0
+        }
 
     val splitGap: Int get() = (SPLIT_GAP_DP * uiDensity).toInt().alignDown(2)
 
@@ -159,12 +216,19 @@ class WindowController(private val prefs: Prefs) {
             WindowMode.VIRTUAL, WindowMode.MONO -> 1
             WindowMode.SPLIT -> 2
             WindowMode.FLOATING -> MAX_FLOATING
+            WindowMode.DESKTOPS -> desktopCount
         }
         val ordered = listOfNotNull(focused) + windows.filter { it !== focused }
         for (extra in ordered.drop(capacity)) release(extra)
+        if (newMode == WindowMode.DESKTOPS) {
+            // The focused app goes on the desktop in front, the others next to it.
+            val front = activeDesktop.coerceIn(0, desktopCount - 1)
+            ordered.take(capacity).forEachIndexed { index, window -> window.slot = (front + index) % desktopCount }
+        }
         windows.forEachIndexed { index, window ->
-            window.slot = index.coerceAtMost(1)
+            if (newMode != WindowMode.DESKTOPS) window.slot = index.coerceAtMost(1)
             window.restoreBounds = null
+            window.spaceBounds = null
             if (newMode == WindowMode.FLOATING) {
                 window.bounds = SceneLayout.cascade(workspace, index, prefs.floatWidth, prefs.floatHeight + titleBarHeight)
             }
@@ -185,9 +249,24 @@ class WindowController(private val prefs: Prefs) {
         if (marginX != laidOutMarginX || marginY != laidOutMarginY) {
             // The scene grew or shrank around its middle: free windows stay where they were seen.
             if (mode == WindowMode.FLOATING) {
+                val dx = marginX - laidOutMarginX
+                val dy = marginY - laidOutMarginY
                 for (window in windows) {
-                    window.bounds = window.bounds.offset(marginX - laidOutMarginX, marginY - laidOutMarginY)
-                    window.restoreBounds = window.restoreBounds?.offset(marginX - laidOutMarginX, marginY - laidOutMarginY)
+                    val remembered = window.spaceBounds
+                    if (remembered != null && marginX == window.spaceMarginX && marginY == window.spaceMarginY) {
+                        // Back to the size it was seen at: back to where it was then.
+                        window.bounds = remembered
+                        window.spaceBounds = null
+                    } else {
+                        if (dx < 0 || dy < 0) {
+                            // Shrinking may push it inwards; remember where it was.
+                            window.spaceBounds = window.bounds
+                            window.spaceMarginX = laidOutMarginX
+                            window.spaceMarginY = laidOutMarginY
+                        }
+                        window.bounds = window.bounds.offset(dx, dy)
+                    }
+                    window.restoreBounds = window.restoreBounds?.offset(dx, dy)
                 }
             }
             laidOutMarginX = marginX
@@ -208,6 +287,20 @@ class WindowController(private val prefs: Prefs) {
                 for (window in windows) {
                     window.bounds = if (window.slot == 0) panes.first else panes.second
                     if (commit) setContent(window, window.bounds.width, window.bounds.height - chrome, prefs.splitDpi)
+                }
+            }
+            WindowMode.DESKTOPS -> {
+                val count = desktopCount
+                // Fewer desktops than before: their apps move to free ones, or close.
+                for (window in ArrayList(windows)) {
+                    if (window.slot < count) continue
+                    val free = (0 until count).firstOrNull { slot -> windows.none { it.slot == slot } }
+                    if (free != null) window.slot = free else release(window)
+                }
+                if (activeDesktop >= count) activeDesktop = count - 1
+                for (window in windows) {
+                    window.bounds = desktopWindowBounds(window.slot)
+                    if (commit) setContent(window, prefs.virtualWidth, prefs.virtualHeight, prefs.virtualDpi)
                 }
             }
             WindowMode.MONO -> windows.firstOrNull()?.let { window ->
@@ -261,6 +354,8 @@ class WindowController(private val prefs: Prefs) {
                 else -> focused ?: windows.first()
             }
             WindowMode.FLOATING -> if (windows.size < MAX_FLOATING) createWindow(0) else focused ?: windows.last()
+            // An app opens on the desktop in front, over whatever runs there already.
+            WindowMode.DESKTOPS -> windowOnDesktop(activeDesktop) ?: createWindow(activeDesktop)
         }
     }
 
@@ -347,6 +442,14 @@ class WindowController(private val prefs: Prefs) {
         focus(next)
     }
 
+    /** Gives the focus to the window before the focused one, going round. */
+    fun focusPrevious() {
+        if (windows.size < 2) return
+        // The window under the focused one in stacking order, which focusing raises.
+        val next = if (mode == WindowMode.FLOATING) windows[windows.size - 2] else windows[(windows.indexOf(focused) - 1).mod(windows.size)]
+        focus(next)
+    }
+
     fun close(window: VdWindow) {
         if (window !in windows) return
         release(window)
@@ -382,6 +485,7 @@ class WindowController(private val prefs: Prefs) {
     fun moveBy(window: VdWindow, dx: Int, dy: Int) {
         if (mode != WindowMode.FLOATING) return
         window.restoreBounds = null
+        window.spaceBounds = null
         window.bounds = SceneLayout.move(window.bounds, dx, dy, workspace)
         listener?.onWindowsChanged()
     }
@@ -390,6 +494,7 @@ class WindowController(private val prefs: Prefs) {
     fun resizeBy(window: VdWindow, dx: Int, dy: Int) {
         if (mode != WindowMode.FLOATING) return
         window.restoreBounds = null
+        window.spaceBounds = null
         window.bounds = SceneLayout.resize(window.bounds, dx, dy, workspace)
         listener?.onWindowsChanged()
     }
@@ -480,6 +585,7 @@ class WindowController(private val prefs: Prefs) {
         /** Largest scene, in percent of the display, that may be hung in space. */
         const val MAX_SCENE_SCALE = 250
         private const val TITLE_BAR_DP = 30f
+        private const val DESKTOP_GAP_DP = 24f
         private const val SPLIT_GAP_DP = 8f
         private const val MONO_MARGIN_DP = 12f
         private const val MIN_CONTENT_EDGE = 200

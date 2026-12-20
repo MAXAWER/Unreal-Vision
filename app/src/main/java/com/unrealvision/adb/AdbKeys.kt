@@ -45,12 +45,19 @@ internal object AdbKeys {
     @Synchronized
     fun get(context: Context): Identity {
         cached?.let { return it }
-        val identity = try {
-            read(context)
-        } catch (t: Throwable) {
-            Log.w(TAG, "stored ADB key is unreadable, creating a new one: $t")
-            null
-        } ?: create(context)
+        // A key that is there but cannot be read right now (the keystore can fail for a moment)
+        // is not replaced: the phone trusts that one, and a new one would need pairing again.
+        val identity = if (!exists(context)) {
+            create(context)
+        } else {
+            try {
+                read(context)
+            } catch (t: Throwable) {
+                Log.w(TAG, "stored ADB key is unreadable right now: $t")
+                AccessLog.fail("чтение ключа приложения", t)
+                throw t
+            } ?: create(context)
+        }
         cached = identity
         return identity
     }

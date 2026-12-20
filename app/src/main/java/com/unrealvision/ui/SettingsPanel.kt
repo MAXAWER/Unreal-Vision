@@ -13,6 +13,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.unrealvision.ControlMode
 import com.unrealvision.DockMode
+import com.unrealvision.DwellScope
+import com.unrealvision.GlassesButtons
 import com.unrealvision.GyroSource
 import com.unrealvision.PointerStyle
 import com.unrealvision.Prefs
@@ -88,6 +90,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
                 "Виртуальный экран" to WindowMode.VIRTUAL,
                 "Плавающие окна" to WindowMode.FLOATING,
                 "Разделённый экран" to WindowMode.SPLIT,
+                "Рабочие столы" to WindowMode.DESKTOPS,
                 "Мини-окно" to WindowMode.MONO,
             ),
             { prefs.windowMode },
@@ -149,7 +152,14 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
             { prefs.stabilization },
             { prefs.stabilization = it },
         )
-        note("Картинка остаётся на месте, когда двигается голова: пропадает тряска при ходьбе и в транспорте. «Плавное следование» — экран мягко возвращается в центр взгляда, стоит отвернуться. «Закреплён» — висит там, где его оставили, пока его не отцентрируют. Действует на лаунчер, виртуальный экран, плавающие окна и разделённый экран; приложения в прямом выводе и мини-окно остаются привязанными к очкам. Нужна связь с очками по USB. После подключения дайте очкам пару секунд полежать или постоять неподвижно — гироскоп откалибруется.")
+        note("Картинка остаётся на месте, когда двигается голова: пропадает тряска при ходьбе и в транспорте. «Плавное следование» — экран мягко возвращается в центр взгляда, стоит отвернуться. «Закреплён» — висит там, где его оставили, пока его не отцентрируют. Действует на лаунчер, виртуальный экран, плавающие окна, разделённый экран и рабочие столы. Приложения в «Прямом выводе» рисует сама система, их картинку сдвигать нельзя — откройте их в режиме «Экран» или «Столы» (нужен встроенный доступ). Мини-окно остаётся привязанным к очкам. Нужна связь с очками по USB. После подключения дайте очкам пару секунд полежать или постоять неподвижно — гироскоп откалибруется.")
+        choice(
+            "Подавление дрожания и вибраций",
+            listOf("Выкл" to 0, "Слабое" to 1, "Среднее" to 2, "Сильное" to 3),
+            { prefs.stabSmoothing },
+            { prefs.stabSmoothing = it },
+        )
+        note("Мелкая дрожь головы и вибрация (транспорт, шаги) не дёргают картинку, а настоящие повороты проходят почти без задержки. Сильнее — спокойнее картинка, но чуть больше запаздывание при резких поворотах. При ходьбе включается сильное само.")
         floatStepper("Плавность следования", 0.1f, 1.5f, 0.05f, { "%.2f с".format(it) },
             { prefs.stabFollowTime }, { prefs.stabFollowTime = it })
         intStepper("Свободный поворот до следования", 1..20, 1, { "$it°" }, { prefs.stabDeadZone }, { prefs.stabDeadZone = it })
@@ -164,6 +174,12 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         toggle("Инверсия оси: наклоны вверх-вниз", { prefs.stabInvertPitch }, { prefs.stabInvertPitch = it })
         toggle("Инверсия оси: наклон к плечу", { prefs.stabInvertRoll }, { prefs.stabInvertRoll = it })
         note("Инверсии нужны, только если по какой-то оси картинка не стоит на месте, а уезжает вдвое быстрее головы.")
+
+        section("Рабочие столы")
+        intStepper("Количество столов", 2..6, 1, { "$it" }, { prefs.desktopCount }, { prefs.desktopCount = it })
+        choice("Расположение", listOf("Один ряд" to 1, "Два ряда" to 2), { prefs.desktopRows }, { prefs.desktopRows = it })
+        action("Следующий стол", "Показать") { VisionSession.switchApp(1) }
+        note("Несколько полноразмерных виртуальных экранов, на каждом своё приложение. Со стабилизацией они стоят дугой вокруг вас: поверните голову — и курсор, клавиши и лаунчер перейдут на стол, на который вы смотрите. «Центрировать» ставит этот стол прямо перед вами. Без стабилизации виден один стол, а переключают их три пальца влево/вправо по тачпаду, кнопка «Окна» на панели без рук или список «Запущенные». Разрешение и плотность столов — как у виртуального экрана.")
 
         section("Плавающие окна")
         intStepper("Ширина нового окна", 320..1920, 40, { "$it px" }, { prefs.floatWidth }, { prefs.floatWidth = it })
@@ -229,8 +245,26 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         floatStepper("Усиление поворота головы", 1f, 3f, 0.1f, { "×%.1f".format(it) },
             { prefs.headPointerGain }, { prefs.headPointerGain = it })
         note("На стабилизированном экране курсор стоит там, куда повёрнута голова; усиление позволяет достать до краёв небольшим поворотом. Без стабилизации голова толкает курсор, как аэромышь, — там действуют настройки раздела «Гироскоп».")
-        toggle("Нажатие задержкой курсора", { prefs.dwellClick }, { prefs.dwellClick = it })
+        intStepper("Курсор отдыхает через", 0..10, 1, { if (it == 0) "Никогда" else "$it с" },
+            { prefs.headRestSeconds }, { prefs.headRestSeconds = it })
+        note("Если голова какое-то время ничего не наводит (смотрите видео, читаете), курсор прячется и замирает — ничего не нажимается и не бегает перед глазами. Разбудить: кивнуть, нажать громкость+, кнопку на очках или коснуться тачпада. При ходьбе курсор замирает сам.")
+        toggle("Кивок — нажатие", { prefs.headNodClick }, { prefs.headNodClick = it })
+        toggle("Покачать головой — назад", { prefs.headShakeBack }, { prefs.headShakeBack = it })
+        note("Кивок: быстро вниз и обратно; нажатие произойдёт там, где курсор был до кивка. Покачать: быстро влево-вправо-влево. Медленные повороты головы жестами не считаются.")
+        choice(
+            "Нажатие задержкой курсора",
+            listOf("Выкл" to DwellScope.OFF, "Только кнопки панели" to DwellScope.DOCK, "Везде" to DwellScope.EVERYWHERE),
+            { prefs.dwellScope },
+            { prefs.dwellScope = it },
+        )
         intStepper("Время задержки", 400..2500, 100, { "%.1f с".format(it / 1000f) }, { prefs.dwellMs }, { prefs.dwellMs = it })
+        choice(
+            "Кнопки яркости на очках",
+            listOf("Яркость" to GlassesButtons.BRIGHTNESS, "Управление" to GlassesButtons.CONTROL),
+            { prefs.glassesButtons },
+            { prefs.glassesButtons = it },
+        )
+        note("«Управление»: «+» — нажатие (или разбудить курсор), «−» — назад; яркость при этом не меняется. Работает при связи с очками по USB.")
         choice(
             "Панель кнопок на очках",
             listOf("Авто" to DockMode.AUTO, "Всегда" to DockMode.ALWAYS, "Выкл" to DockMode.OFF),

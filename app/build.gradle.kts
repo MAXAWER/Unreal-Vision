@@ -11,8 +11,8 @@ android {
         applicationId = "com.unrealvision"
         minSdk = 30
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         // Phones with a DisplayPort output are all 64-bit ARM; this keeps the bundled TLS
         // library (needed to pair with wireless debugging) from quadrupling the APK.
@@ -28,6 +28,18 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // A private key for builds handed to others: an update signed with the public debug key
+        // could be made by anyone, and it would inherit the app's shell access. Given through
+        // the environment (or Gradle properties), never stored in the repository.
+        val privateStore = System.getenv("UV_KEYSTORE") ?: (project.findProperty("UV_KEYSTORE") as String?)
+        if (privateStore != null) {
+            create("private") {
+                storeFile = file(privateStore)
+                storePassword = System.getenv("UV_KEYSTORE_PASSWORD") ?: project.findProperty("UV_KEYSTORE_PASSWORD") as String?
+                keyAlias = System.getenv("UV_KEY_ALIAS") ?: project.findProperty("UV_KEY_ALIAS") as String?
+                keyPassword = System.getenv("UV_KEY_PASSWORD") ?: project.findProperty("UV_KEY_PASSWORD") as String?
+            }
+        }
     }
 
     buildTypes {
@@ -36,7 +48,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("private") ?: signingConfigs.getByName("debug")
         }
     }
 

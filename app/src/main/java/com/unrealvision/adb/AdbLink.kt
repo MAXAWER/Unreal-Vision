@@ -43,22 +43,69 @@ internal class AdbLink(context: Context) : AbsAdbConnectionManager() {
      * @throws AdbPairingRequiredException when the daemon answers but does not trust our key
      */
     @Throws(AdbPairingRequiredException::class)
-    fun tryConnect(port: Int): Boolean {
+    fun tryConnect(port: Int, what: String = "отладка по Wi‑Fi"): Boolean {
         if (port <= 0) return false
         return try {
-            connect(LOCALHOST, port)
+            val ok = connect(LOCALHOST, port)
+            AccessLog.add("подключение ($what, порт $port): ${if (ok) "есть" else "нет ответа"}")
+            ok
         } catch (e: AdbPairingRequiredException) {
+            AccessLog.add("подключение ($what, порт $port): телефон не знает ключ приложения")
             throw e
         } catch (t: Throwable) {
             Log.i(TAG, "adb connect to port $port failed: $t")
+            AccessLog.add("подключение ($what, порт $port): ${describe(t)}")
             false
         }
     }
 
+    /**
+     * Connects to a classic `adb tcpip` listener on this phone, which needs no Wi‑Fi. A key the
+     * daemon does not know yet makes the phone ask "Allow debugging?"; with [allowPrompt] the
+     * connection waits for that answer instead of failing at once.
+     */
+    fun tryConnectLocal(port: Int, allowPrompt: Boolean): Boolean {
+        if (port <= 0) return false
+        if (!portOpen(port)) {
+            AccessLog.add("локальный порт $port: закрыт")
+            return false
+        }
+        isThrowOnUnauthorised = !allowPrompt
+        if (allowPrompt) setTimeout(PROMPT_WAIT_S, TimeUnit.SECONDS)
+        return try {
+            if (allowPrompt) AccessLog.add("локальный порт $port: жду подтверждения «Разрешить отладку» на телефоне")
+            val ok = connect(LOCALHOST, port)
+            AccessLog.add("локальный порт $port: ${if (ok) "подключено" else "нет ответа"}")
+            ok
+        } catch (t: Throwable) {
+            AccessLog.add("локальный порт $port: ${describe(t)}")
+            false
+        } finally {
+            isThrowOnUnauthorised = true
+            setTimeout(8, TimeUnit.SECONDS)
+        }
+    }
+
+    /**
+     * Asks the daemon to listen on [port] as well ("adb tcpip"): it restarts for that, which ends
+     * this connection. Afterwards it can be reached through [tryConnectLocal] until the phone
+     * reboots, with or without Wi‑Fi.
+     */
+    fun requestLocalPort(port: Int): String = try {
+        val stream = openStream("tcpip:$port")
+        val output = readAll(stream, 4000)
+        AccessLog.add("переключение adb на локальный порт $port: ${output.trim().ifEmpty { "без ответа" }}")
+        output
+    } catch (t: Throwable) {
+        AccessLog.fail("переключение adb на локальный порт $port", t)
+        ""
+    }
+
     /** Runs [command] in a shell on the phone and returns what it printed. */
     @Throws(IOException::class, InterruptedException::class)
-    fun shell(command: String, timeoutMs: Long): String {
-        val stream = openStream("shell:$command")
+    fun shell(command: String, timeoutMs: Long): String = readAll(openStream("shell:$command"), timeoutMs)
+
+    private fun readAll(stream: io.github.muntashirakon.adb.AdbStream, timeoutMs: Long): String {
         val finished = CountDownLatch(1)
         val watchdog = Thread {
             try {
@@ -93,6 +140,19 @@ internal class AdbLink(context: Context) : AbsAdbConnectionManager() {
         const val DEVICE_NAME = "UnrealVision"
         private const val TAG = "UnrealVision"
         private const val MAX_OUTPUT = 64 * 1024
+        private const val PROMPT_WAIT_S = 45L
+
+        /** Whether anything listens on [port] of this phone; answers within a fraction of a second. */
+        fun portOpen(port: Int): Boolean = try {
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress(LOCALHOST, port), 400)
+                true
+            }
+        } catch (t: Throwable) {
+            false
+        }
+
+        fun describe(t: Throwable): String = "${t.javaClass.simpleName}: ${t.message ?: "—"}"
     }
 }
 
@@ -127,7 +187,9 @@ internal object AdbPorts {
                 Log.w("UnrealVision", "could not stop ADB discovery: $t")
             }
         }
-        return found.get()
+        val port = found.get()
+        AccessLog.add("поиск службы $type (до ${timeoutMs / 1000} с): ${if (port > 0) "порт $port" else "не найдена"}")
+        return port
     }
 
     /** The TLS port as the daemon publishes it in a system property; 0 where apps may not read it. */

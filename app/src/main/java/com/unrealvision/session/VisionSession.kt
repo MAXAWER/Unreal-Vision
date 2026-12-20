@@ -11,6 +11,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -29,6 +30,8 @@ import android.view.MotionEvent
 import android.widget.Toast
 import com.unrealvision.ControlMode
 import com.unrealvision.DockMode
+import com.unrealvision.DwellScope
+import com.unrealvision.GlassesButtons
 import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.WindowMode
@@ -56,6 +59,7 @@ import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
+import com.unrealvision.ui.LauncherView
 import java.lang.ref.WeakReference
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -168,11 +172,35 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** An external mouse was used in this session. */
     private var mouseUsed = false
     private var mouseButtons = 0
+
+    /** The mouse that was last heard from, so that its going away can be told from another's. */
+    private var mouseDevice = -1
+    private var mouseWatched = false
+    private val mouseWatcher = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) {}
+
+        override fun onInputDeviceChanged(deviceId: Int) {}
+
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            // It will not report the release of a button it went away with.
+            if (deviceId == mouseDevice) releaseMouse()
+        }
+    }
+
+    // Volume keys as buttons. A key that was taken from the system when it went down is taken
+    // when it comes up as well, and one that was left to the system is left to it throughout.
+    private var volumeUpTaken = false
+    private var volumeDownTaken = false
+
+    /** Volume up is holding the pointer's button down. */
     private var volumeUpHeld = false
+
+    /** Volume down has done its part for this press (or is not down). */
     private var volumeDownUsed = true
     private val volumeDownHold = Runnable {
         volumeDownUsed = true
         haptic(true)
+        handsFree.onOtherInput()
         goHome()
     }
 
@@ -538,7 +566,21 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Reported by the scene's host; a host that has already been replaced is ignored. */
     fun onSceneFront(reporter: GlassesScene, front: Boolean) {
-        if (scene !== reporter || sceneFront == front) return
+        if (scene !== reporter) return
+        handler.removeCallbacks(sceneBehind)
+        if (!front && sceneFront) {
+            // Bringing the activity to the front again (to hand the key focus back) pauses it for
+            // a moment; only a scene that stays behind is treated as such.
+            handler.postDelayed(sceneBehind, SCENE_BEHIND_DELAY_MS)
+            return
+        }
+        applySceneFront(front)
+    }
+
+    private val sceneBehind = Runnable { applySceneFront(false) }
+
+    private fun applySceneFront(front: Boolean) {
+        if (sceneFront == front) return
         engine.cancelGestures()
         sceneFront = front
         syncCursorSpace()
@@ -581,6 +623,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun applySettings() {
+        usb.buttonsAsControls = prefs.glassesButtons == GlassesButtons.CONTROL
         engine.applySettings()
         airMouse.applySettings()
         sceneTarget?.style = prefs.pointerStyle
@@ -637,6 +680,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         removeOverlay()
         overlayRetryAt = 0L
         releaseMouse()
+        releaseVolumeKeys()
         syncMouseCapture()
         updateCursor()
         notifyChanged()
@@ -702,11 +746,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val size = windows.sceneSize
         val resized = size != appliedSceneSize
         appliedSceneSize = size
-        space.configure(size, windows.displaySize, headPointing)
+        space.configure(size, windows.displaySize, headPointing, if (desktopsShown) windows.desktops else null)
         syncCursorSpace()
         syncTicker()
         return resized
     }
+
+    /** Several desktops stand around the user (the multi-desktop mode, on a 2D frame). */
+    private val desktopsShown: Boolean get() = windows.mode == WindowMode.DESKTOPS && !windows.isSideBySide
 
     private fun syncSpaceAndLayout() {
         if (!syncSpace()) return
@@ -725,8 +772,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val inScene = sceneFront && scene != null
         val size = windows.sceneSize
         val display = windows.displaySize
-        val marginX = if (inScene) (size.width - display.width) / 2f else 0f
-        val marginY = if (inScene) (size.height - display.height) / 2f else 0f
+        // With desktops the display shows the one in front; otherwise the middle of the scene.
+        val front = if (desktopsShown) windows.desktopRect(windows.activeDesktop) else null
+        val marginX = if (!inScene) 0f else front?.left?.toFloat() ?: ((size.width - display.width) / 2f)
+        val marginY = if (!inScene) 0f else front?.top?.toFloat() ?: ((size.height - display.height) / 2f)
         if (marginX == cursorMarginX && marginY == cursorMarginY) return
         val dx = marginX - cursorMarginX
         val dy = marginY - cursorMarginY
@@ -767,10 +816,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             notifyChanged()
         }
 
-        space.frame(scene, stabilizationWanted(), dt, displayRefreshRate)
+        space.frame(scene, stabilizationWanted(), dt, displayRefreshRate, windows.activeDesktop)
+        if (desktopsShown) followFacingDesktop()
         // On a screen that hangs in space the head points at a place; otherwise it nudges the cursor.
-        val gaze = headPointing && space.gazeValid
-        airMouse.muted = gaze
+        // A resting head pointer moves nothing at all.
+        val follow = headPointerFrame(now)
+        val gaze = headPointing && follow && space.gazeValid
+        airMouse.muted = gaze || (headPointing && !follow)
         if (gaze) engine.moveTo(space.gazeX, space.gazeY)
         if (handsFree.frame(now)) updateCursor()
     }
@@ -778,8 +830,162 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Puts the screen in space straight ahead again, and the cursor in the middle of it. */
     fun recenterView() {
         if (!::app.isInitialized) return
-        space.recenter()
+        // Desktops: the one in front stays in front, now straight ahead.
+        space.recenter(windows.activeDesktop)
+        if (desktopsShown) syncSpace()
         centerCursor()
+    }
+
+    // ------------------------------------------------------------ the head as pointer
+
+    private val headGestures = com.unrealvision.core.input.HeadGestures()
+    private val headRates = DoubleArray(3)
+
+    /** The head pointer is pointing; otherwise it rests: hidden, still, clicking nothing. */
+    var headAwake = true
+        private set
+    private var headMovedAt = 0L
+    private var headAnchorX = 0f
+    private var headAnchorY = 0f
+
+    // Where the cursor was lately, to click where it was before a nod moved it.
+    private val trailTime = LongArray(TRAIL_SIZE)
+    private val trailX = FloatArray(TRAIL_SIZE)
+    private val trailY = FloatArray(TRAIL_SIZE)
+    private var trailNext = 0
+
+    /**
+     * Runs the head pointer for one frame: gestures, walking, resting. Returns whether the head
+     * may move the cursor now.
+     */
+    private fun headPointerFrame(now: Long): Boolean {
+        if (!headPointing) {
+            headAwake = true
+            return true
+        }
+        val walking = space.walking
+        // Whatever showed the cursor (a key, the touchpad, a mouse) woke the pointer, too.
+        if (!headAwake && engine.visible) wakeHead(now)
+
+        space.headRates(headRates)
+        val gesture = if (walking) com.unrealvision.core.input.HeadGestures.Gesture.NONE
+        else headGestures.update(headRates[0], headRates[1], now)
+        when (gesture) {
+            com.unrealvision.core.input.HeadGestures.Gesture.NOD -> if (!headAwake) {
+                wakeHead(now)
+                haptic(false)
+            } else if (prefs.headNodClick && !engine.pressed) {
+                clickBeforeNod()
+            }
+            com.unrealvision.core.input.HeadGestures.Gesture.SHAKE -> if (headAwake && prefs.headShakeBack) {
+                haptic(false)
+                handsFree.onOtherInput()
+                goBack()
+                headMovedAt = now
+            }
+            else -> Unit
+        }
+
+        if (headAwake) {
+            // Only real pointing counts as use; the head is never quite still.
+            val radius = windows.physicalViewport.height * HEAD_MOVE_FRACTION
+            if (kotlin.math.abs(engine.x - headAnchorX) > radius || kotlin.math.abs(engine.y - headAnchorY) > radius) {
+                headAnchorX = engine.x
+                headAnchorY = engine.y
+                headMovedAt = now
+            }
+            val rest = prefs.headRestSeconds
+            val busy = engine.pressed || handsFree.dwellPending || engine.gesturing
+            if (walking || (rest > 0 && now - headMovedAt > rest * 1000L && !busy)) sleepHead()
+        }
+        trailTime[trailNext] = now
+        trailX[trailNext] = engine.x
+        trailY[trailNext] = engine.y
+        trailNext = (trailNext + 1) % TRAIL_SIZE
+        // While walking the cursor stays where it is, even when a key showed it.
+        return headAwake && !walking
+    }
+
+    private fun wakeHead(now: Long) {
+        headAwake = true
+        headMovedAt = now
+        headAnchorX = engine.x
+        headAnchorY = engine.y
+        engine.wake()
+        notifyChanged()
+    }
+
+    private fun sleepHead() {
+        headAwake = false
+        handsFree.onOtherInput()
+        engine.hide()
+        notifyChanged()
+    }
+
+    /** Clicks where the cursor was just before the nod began, not where the nod took it. */
+    private fun clickBeforeNod() {
+        val before = headGestures.nodStartedAt
+        var x = engine.x
+        var y = engine.y
+        var best = Long.MIN_VALUE
+        for (i in 0 until TRAIL_SIZE) {
+            val t = trailTime[i]
+            if (t != 0L && t <= before && t > best) {
+                best = t
+                x = trailX[i]
+                y = trailY[i]
+            }
+        }
+        haptic(false)
+        engine.placeAt(x, y)
+        engine.click()
+        headMovedAt = SystemClock.uptimeMillis()
+    }
+
+    // ------------------------------------------------------------ desktops
+
+    /** The desktop the head turned to becomes the one in front, unless something is held. */
+    private fun followFacingDesktop() {
+        val facing = space.facingDesktop
+        if (facing < 0 || facing == windows.activeDesktop) return
+        if (engine.pressed || engine.gesturing) return
+        setActiveDesktop(facing)
+    }
+
+    /** Makes desktop [index] the one in front: the cursor, the launcher and the keys go there. */
+    private fun setActiveDesktop(index: Int) {
+        if (!desktopsShown) return
+        val next = index.coerceIn(0, windows.desktopCount - 1)
+        if (next == windows.activeDesktop) return
+        engine.cancelGestures()
+        windows.activeDesktop = next
+        // The cursor keeps its place, now on the other desktop.
+        syncCursorSpace()
+        windows.windowOnDesktop(next)?.let { windows.focus(it) }
+        scene?.rebuild()
+        updateCursor()
+        notifyChanged()
+    }
+
+    /**
+     * Shows desktop [index]: without head tracking it replaces the one on the display; with it
+     * the desktops turn until that one stands straight ahead.
+     */
+    fun showDesktop(index: Int) {
+        if (!desktopsShown) return
+        if (space.stabilizing) {
+            space.bringToFront(index)
+            syncSpace()
+        }
+        setActiveDesktop(index)
+    }
+
+    /** An empty desktop was clicked: it comes to the front, with the launcher to fill it. */
+    fun onEmptyDesktopClicked(index: Int) {
+        showDesktop(index)
+        launcherVisible = true
+        scene?.syncLauncher()
+        notifyChanged()
     }
 
     /** True while the picture can be re-centred, i.e. the head's pose is in use. */
@@ -853,13 +1059,26 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun syncMouseCapture() {
         val want = active && glassesDisplay != null && prefs.externalMouse
         VisionAccessibilityService.instance?.setMouseCapture(want)
+        if (want != mouseWatched) {
+            mouseWatched = want
+            val input = app.getSystemService(InputManager::class.java)
+            if (want) {
+                input?.registerInputDeviceListener(mouseWatcher, handler)
+            } else {
+                input?.unregisterInputDeviceListener(mouseWatcher)
+            }
+        }
         if (!want) releaseMouse()
     }
 
+    /** Lets go of what the mouse holds; its buttons count as up until they are pressed anew. */
     private fun releaseMouse() {
         if (mouseButtons and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
         mouseButtons = 0
     }
+
+    /** True while the head says where the cursor is, and anything else can only add to that. */
+    private fun gazePointing(): Boolean = ticking && headPointing && space.gazeValid
 
     /** An event of an external mouse, handed over by the accessibility service. */
     fun onExternalMouse(event: MotionEvent) {
@@ -868,14 +1087,29 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             mouseUsed = true
             updateCursor()
         }
-        var dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
-        var dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
-        for (i in 0 until event.historySize) {
-            dx += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i)
-            dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
+        mouseDevice = event.deviceId
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_CANCEL) {
+            // The system took the gesture away. What is held is let go; a button that is still
+            // down in fact only counts again once it was released and pressed anew.
+            if (mouseButtons and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
+            mouseButtons = event.buttonState
+            return
         }
-        val gain = MOUSE_GAIN * prefs.touchpadSensitivity
-        if (dx != 0f || dy != 0f) engine.moveBy(dx * gain, dy * gain)
+
+        // One report of the mouse arrives as several events (button, movement, wheel) that all
+        // carry its movement; it is taken from the ones that are about movement only.
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
+            var dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
+            var dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
+            for (i in 0 until event.historySize) {
+                dx += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i)
+                dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
+            }
+            val gain = MOUSE_GAIN * prefs.touchpadSensitivity
+            // Next to the head the mouse moves the cursor away from where the head points.
+            if (gazePointing()) engine.nudgeBy(dx * gain, dy * gain) else engine.moveBy(dx * gain, dy * gain)
+        }
 
         val buttons = event.buttonState
         val pressedNow = buttons and mouseButtons.inv()
@@ -883,10 +1117,18 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         mouseButtons = buttons
         if (pressedNow and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryDown()
         if (releasedNow and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
-        if (pressedNow and (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_BACK) != 0) goBack()
-        if (pressedNow and MotionEvent.BUTTON_TERTIARY != 0) goHome()
+        // The side button for "back" is not handled here: the system turns it into a back key
+        // of its own accord, and that key is not held back from the apps.
+        if (pressedNow and MotionEvent.BUTTON_SECONDARY != 0) {
+            handsFree.onOtherInput()
+            goBack()
+        }
+        if (pressedNow and MotionEvent.BUTTON_TERTIARY != 0) {
+            handsFree.onOtherInput()
+            goHome()
+        }
 
-        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
+        if (action == MotionEvent.ACTION_SCROLL) {
             // One notch of the wheel; forward moves the content down, as on a desktop.
             val step = windows.physicalViewport.height * MOUSE_WHEEL_FRACTION * prefs.scrollSpeed
             engine.wheel(-event.getAxisValue(MotionEvent.AXIS_HSCROLL) * step, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * step)
@@ -989,9 +1231,25 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             if (!sceneFront) showScene()
             return
         }
+        if (prefs.stabilization != Stabilization.OFF && !nativeStabilizationExplained) {
+            // The user expects the app to hang in space as well; say why it does not.
+            nativeStabilizationExplained = true
+            toast(
+                if (PrivilegedClient.isReady) {
+                    "В «Прямом» режиме приложение рисует система, и стабилизация на него не действует. " +
+                        "Выберите режим «Экран» или «Столы» — там стабилизированы и приложения."
+                } else {
+                    "В «Прямом» режиме приложение рисует система, и стабилизация на него не действует. " +
+                        "Для стабилизации приложений нужен встроенный доступ и режим «Экран» или «Столы»."
+                },
+            )
+        }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
     }
+
+    /** The note on stabilization and apps in direct mode was shown in this session. */
+    private var nativeStabilizationExplained = false
 
     /**
      * Starts an activity on a display. The shell user may do so from the background and on any
@@ -1066,10 +1324,20 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     /** Goes to the next window, or back to the app that was used before this one. */
-    fun switchApp() {
+    fun switchApp() = switchApp(1)
+
+    /**
+     * Goes to the next ([direction] +1) or previous (-1) desktop or window, or back to the app
+     * that was used before this one.
+     */
+    fun switchApp(direction: Int) {
         if (!active) return
+        if (sceneFront && windows.mode == WindowMode.DESKTOPS) {
+            showDesktop((windows.activeDesktop + direction).mod(windows.desktopCount))
+            return
+        }
         if (sceneFront && windows.mode.needsPrivileges && windows.windows.size >= 2) {
-            windows.focusNext()
+            if (direction >= 0) windows.focusNext() else windows.focusPrevious()
             setLauncherVisible(false)
             return
         }
@@ -1080,6 +1348,40 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             // Nothing to switch to yet: the launcher is where the next app comes from.
             goHome()
         }
+    }
+
+    /** Shows the launcher (leaving an app that runs directly on the glasses for it). */
+    fun showHome() {
+        if (!active) return
+        if (!sceneFront || scene == null) {
+            launcherVisible = true
+            showScene()
+            notifyChanged()
+            return
+        }
+        setLauncherVisible(true)
+    }
+
+    /** The app switcher: the launcher, opened on the list of running windows and recent apps. */
+    fun showAppSwitcher() {
+        if (!active) return
+        LauncherView.openRunningNext()
+        engine.cancelGestures()
+        launcherVisible = true
+        if (!sceneFront || scene == null) showScene() else scene?.syncLauncher()
+        notifyChanged()
+    }
+
+    /** Closing an app means stopping it, which needs the helper. */
+    val canCloseApps: Boolean get() = PrivilegedClient.isReady
+
+    /** Closes [packageName]: its windows go, and the app itself is stopped. */
+    fun closeApp(packageName: String) {
+        for (window in ArrayList(windows.windows)) if (window.packageName == packageName) windows.close(window)
+        PrivilegedClient.async(Unit, { it.forceStopPackage(packageName) })
+        prefs.recentApps = prefs.recentApps.filter { it != packageName }
+        scene?.syncLauncher()
+        notifyChanged()
     }
 
     /** Keys can only be sent to other apps through the privileged service. */
@@ -1125,45 +1427,100 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
      * Volume keys seen by the accessibility service. Returns true when the key was used up.
      *
      * Volume up is the pointer's button: a press is a click, holding it drags. Volume down goes
-     * back, or home when held. Both together put the screen and the cursor straight ahead.
+     * back, or home when held. Both together, in either order, put the screen and the cursor
+     * straight ahead.
+     *
+     * A key is only taken while there is a picture on the glasses to use it on; otherwise it
+     * goes on changing the volume. Its release always goes the way its press went.
      */
     fun onHardwareKey(event: KeyEvent): Boolean {
-        if (!::app.isInitialized || !active || !prefs.volumeKeysAsButtons) return false
-        val first = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
-        val up = event.action == KeyEvent.ACTION_UP
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> {
-                if (first) {
-                    volumeUpHeld = true
-                    engine.primaryDown()
-                } else if (up) {
-                    volumeUpHeld = false
-                    engine.primaryUp()
-                }
+        if (!::app.isInitialized) return false
+        val volumeUp = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> true
+            KeyEvent.KEYCODE_VOLUME_DOWN -> false
+            else -> return false
+        }
+        val taken = if (volumeUp) volumeUpTaken else volumeDownTaken
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                // A key that is held down repeats: more of what its first press was.
+                if (event.repeatCount > 0) return taken
+                val take = active && glassesDisplay != null && prefs.volumeKeysAsButtons
+                if (volumeUp) volumeUpTaken = take else volumeDownTaken = take
+                if (!take) return false
+                if (volumeUp) onVolumeUpPressed() else onVolumeDownPressed()
                 return true
             }
-            KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                if (first) {
-                    handler.removeCallbacks(volumeDownHold)
+            KeyEvent.ACTION_UP -> {
+                if (!taken) return false
+                if (volumeUp) {
+                    volumeUpTaken = false
                     if (volumeUpHeld) {
-                        // Whatever the first key took hold of is let go without a click.
-                        volumeDownUsed = true
-                        engine.cancelGestures()
-                        recenterView()
-                        haptic(true)
-                    } else {
-                        volumeDownUsed = false
-                        handler.postDelayed(volumeDownHold, VOLUME_HOLD_MS)
+                        volumeUpHeld = false
+                        engine.primaryUp()
                     }
-                } else if (up) {
+                } else {
+                    volumeDownTaken = false
                     handler.removeCallbacks(volumeDownHold)
-                    if (!volumeDownUsed) goBack()
+                    if (!volumeDownUsed) {
+                        handsFree.onOtherInput()
+                        goBack()
+                    }
                     volumeDownUsed = true
                 }
                 return true
             }
         }
-        return false
+        return taken
+    }
+
+    private fun onVolumeUpPressed() {
+        if (volumeDownTaken) {
+            // The other key of the pair is down already: this is the two together, not a click.
+            handler.removeCallbacks(volumeDownHold)
+            if (!volumeDownUsed) {
+                volumeDownUsed = true
+                recenterView()
+                haptic(true)
+            }
+            return
+        }
+        if (headPointing && !headAwake) {
+            // A resting head pointer is only woken: the cursor shows where the head points, and
+            // the next press clicks there.
+            wakeHead(SystemClock.uptimeMillis())
+            haptic(false)
+            return
+        }
+        volumeUpHeld = true
+        engine.primaryDown()
+    }
+
+    private fun onVolumeDownPressed() {
+        handler.removeCallbacks(volumeDownHold)
+        if (volumeUpTaken) {
+            volumeDownUsed = true
+            if (volumeUpHeld) {
+                // Whatever the first key took hold of is let go without a click.
+                volumeUpHeld = false
+                engine.cancelGestures()
+            }
+            recenterView()
+            haptic(true)
+        } else {
+            volumeDownUsed = false
+            handler.postDelayed(volumeDownHold, VOLUME_HOLD_MS)
+        }
+    }
+
+    /** Forgets keys that are down: whoever reported them is gone, and so is their release. */
+    private fun releaseVolumeKeys() {
+        handler.removeCallbacks(volumeDownHold)
+        if (volumeUpHeld) engine.primaryUp()
+        volumeUpHeld = false
+        volumeDownUsed = true
+        volumeUpTaken = false
+        volumeDownTaken = false
     }
 
     // ------------------------------------------------------------ phone screen
@@ -1258,6 +1615,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     override val cursorBounds: IRect
         get() = when {
             glassesDisplay == null -> IRect(0, 0, 0, 0)
+            // Desktops: the cursor stays on the one in front.
+            sceneFront && scene != null && desktopsShown -> windows.desktopRect(windows.activeDesktop)
             // The scene may be larger than the display; anything else is seen in display pixels.
             sceneFront && scene != null -> windows.viewport
             else -> windows.physicalViewport
@@ -1291,13 +1650,38 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     override fun onCursorChanged() = updateCursor()
 
+    override fun onCursorPlaced() = handsFree.onCursorPlaced()
+
+    override val cursorInUse: Boolean get() = handsFree.dwellPending
+
     override fun interceptPress(x: Float, y: Float): Boolean = handsFree.interceptPress(x, y)
 
-    override fun onBack() = goBack()
+    override fun onBack() {
+        handsFree.onOtherInput()
+        goBack()
+    }
 
-    override fun onHome() = goHome()
+    override fun onHome() {
+        handsFree.onOtherInput()
+        goHome()
+    }
 
     override fun onThreeFingerHold() = toggleScreenOff()
+
+    override fun onShowHome() {
+        handsFree.onOtherInput()
+        showHome()
+    }
+
+    override fun onAppSwitcher() {
+        handsFree.onOtherInput()
+        showAppSwitcher()
+    }
+
+    override fun onSwitchApp(direction: Int) {
+        handsFree.onOtherInput()
+        switchApp(direction)
+    }
 
     override fun haptic(strong: Boolean) {
         if (!prefs.haptics) return
@@ -1317,11 +1701,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val current = scene
         val live = active && glassesDisplay != null
         handsFree.configure(
-            cursorBounds,
+            // The dock sits at the edge of what is in view by default, not of a larger scene.
+            if (sceneFront && current != null) windows.homeArea else cursorBounds,
             appliedUiDensity.coerceAtLeast(0.75f),
             dockShown = live && dockWanted(),
-            dwellOn = live && headPointing && prefs.dwellClick,
+            dwellOn = live && headPointing && prefs.dwellScope != DwellScope.OFF,
             dwellMs = prefs.dwellMs,
+            dwellEverywhere = prefs.dwellScope == DwellScope.EVERYWHERE,
         )
         val dockDirty = handsFree.onCursorMoved()
         val progress = handsFree.progress
@@ -1415,6 +1801,24 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     override fun onGlassesButton(event: ButtonEvent) {
         Log.i(TAG, "glasses button $event")
+        if (!active || prefs.glassesButtons != GlassesButtons.CONTROL) return
+        when (event.virtual) {
+            com.unrealvision.core.glasses.NrealProtocol.BUTTON_BRIGHTNESS_UP -> {
+                handsFree.onOtherInput()
+                if (headPointing && !headAwake) {
+                    wakeHead(SystemClock.uptimeMillis())
+                } else {
+                    haptic(false)
+                    engine.wake()
+                    engine.click()
+                }
+            }
+            com.unrealvision.core.glasses.NrealProtocol.BUTTON_BRIGHTNESS_DOWN -> {
+                handsFree.onOtherInput()
+                haptic(false)
+                goBack()
+            }
+        }
     }
 
     /** Sends pointer events to an app that runs directly on the glasses' display. */
@@ -1429,6 +1833,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private const val CURSOR_DP = 22f
     private const val SCENE_START_TIMEOUT_MS = 2500L
     private const val SCENE_RECOVER_DELAY_MS = 300L
+    private const val SCENE_BEHIND_DELAY_MS = 300L
     private const val SCENE_RECOVER_WINDOW_MS = 10_000L
     private const val MAX_SCENE_RECOVERIES = 3
     private const val OVERLAY_RETRY_MS = 2000L
@@ -1450,6 +1855,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Part of the picture's height one press of a dock scroll button moves the content by. */
     private const val DOCK_SCROLL_FRACTION = 0.35f
+
+    /** Pointing further than this share of the picture's height counts as using the pointer. */
+    private const val HEAD_MOVE_FRACTION = 0.03f
+    private const val TRAIL_SIZE = 64
     private const val MOUSE_WHEEL_FRACTION = 0.12f
     private const val MOUSE_GAIN = 1.25f
 }

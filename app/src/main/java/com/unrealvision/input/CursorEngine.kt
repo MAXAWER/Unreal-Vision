@@ -15,6 +15,11 @@ import kotlin.math.abs
  * Input arrives from the phone's touchpad (as recognised gestures), from the air mouse (as
  * relative movement), from the head (as a position) and from buttons; output goes to whichever
  * [PointerTarget] the host says is in front right now.
+ *
+ * The cursor changes place in two ways, and they are kept apart. It is *pointed* somewhere by
+ * the user ([moveBy], [moveTo], [nudgeBy]), or it is *placed* somewhere by the app ([center],
+ * [placeAt], [shiftBy], [clampToBounds]). Only the former says anything about what the user
+ * wants; of the latter the host is told through [Host.onCursorPlaced].
  */
 class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadGestureDetector.Listener {
 
@@ -29,6 +34,19 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         fun onCursorChanged()
 
         /**
+         * The cursor was put somewhere instead of being pointed there (centred, moved along with
+         * the picture, pulled back into its area). It has not arrived anywhere by the user's
+         * doing, and what it was over before is left behind. Called before [onCursorChanged].
+         */
+        fun onCursorPlaced() {}
+
+        /**
+         * True while something is going on at the cursor although it keeps still (a click that
+         * comes from letting it rest is counting down): it must not hide meanwhile.
+         */
+        val cursorInUse: Boolean get() = false
+
+        /**
          * A press is about to happen at ([x], [y]). Returning true means the host used it up
          * itself (a button of its own is there) and nothing is to be sent to the target.
          */
@@ -39,6 +57,15 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         fun onHome()
 
         fun onThreeFingerHold()
+
+        /** Leave whatever is shown for the launcher (a swipe up from the bottom edge). */
+        fun onShowHome() = onHome()
+
+        /** Show the list of running apps and windows. */
+        fun onAppSwitcher() {}
+
+        /** Go to the next (+1) or previous (-1) app, window or desktop. */
+        fun onSwitchApp(direction: Int) {}
 
         fun haptic(strong: Boolean)
     }
@@ -92,6 +119,19 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     private var wakeX = 0f
     private var wakeY = 0f
 
+    // A pointer that knows where it points ([moveTo]), and what [nudgeBy] added to it.
+    private var pointed = false
+    private var pointX = 0f
+    private var pointY = 0f
+    private var nudgeX = 0f
+    private var nudgeY = 0f
+
+    /** A scroll or a pinch is under way: fingers on the touchpad, a wheel, a button that scrolls. */
+    val gesturing: Boolean get() = scrolling || pinching || wheeling
+
+    /** Whether ([px], [py]) is a place the cursor can be at right now. */
+    fun inBounds(px: Float, py: Float): Boolean = host.cursorBounds.contains(px, py)
+
     /** Re-reads the settings that shape pointer behaviour. */
     fun applySettings() {
         ballistics.sensitivity = BASE_SENSITIVITY * prefs.touchpadSensitivity
@@ -105,11 +145,26 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         config.oneFingerScrolls = pointedElsewhere
     }
 
+    // ------------------------------------------------------------ placing the cursor
+
     /** Puts the cursor in the middle of its area, e.g. after the display changed. */
     fun center() {
         val bounds = host.cursorBounds
-        x = bounds.centerX.toFloat()
-        y = bounds.centerY.toFloat()
+        placeAt(bounds.centerX.toFloat(), bounds.centerY.toFloat())
+    }
+
+    /**
+     * Puts the cursor at a position that nothing pointed at, e.g. after the view was re-centred.
+     * Whatever [nudgeBy] added to the pointer is dropped with it.
+     */
+    fun placeAt(newX: Float, newY: Float) {
+        val bounds = host.cursorBounds
+        x = if (bounds.isEmpty) newX else newX.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        y = if (bounds.isEmpty) newY else newY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        pointed = false
+        nudgeX = 0f
+        nudgeY = 0f
+        host.onCursorPlaced()
         host.onCursorChanged()
     }
 
@@ -117,8 +172,12 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     fun clampToBounds() {
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        x = x.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        y = y.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        val nextX = x.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        val nextY = y.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        val pulled = nextX != x || nextY != y
+        x = nextX
+        y = nextY
+        if (pulled) host.onCursorPlaced()
         host.onCursorChanged()
     }
 
@@ -129,14 +188,24 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     fun shiftBy(dx: Float, dy: Float) {
         x += dx
         y += dy
+        if (dx != 0f || dy != 0f) host.onCursorPlaced()
         clampToBounds()
     }
 
-    /** Relative movement in display pixels, from the touchpad, the air mouse or a real mouse. */
+    // ------------------------------------------------------------ pointing
+
+    /**
+     * Relative movement in display pixels, from the touchpad, the air mouse or a real mouse that
+     * moves the cursor all by itself. With a pointer that knows where it points in charge, use
+     * [nudgeBy] instead.
+     */
     fun moveBy(dx: Float, dy: Float) {
         if (dx == 0f && dy == 0f) return
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
+        pointed = false
+        nudgeX = 0f
+        nudgeY = 0f
         x = (x + dx).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
         y = (y + dy).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
         wake()
@@ -144,19 +213,45 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     }
 
     /**
-     * Puts the cursor at a position, for a pointer that knows where it points (the head). Such a
+     * Says where a pointer that knows where it points (the head) points right now, to be called
+     * for as long as it is in charge. The cursor goes there, plus what [nudgeBy] added. Such a
      * pointer is never quite still, so the cursor is only woken by real movement and can still
      * hide while the head rests.
      */
     fun moveTo(newX: Float, newY: Float) {
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        val nextX = newX.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        val nextY = newY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        pointed = true
+        pointX = newX
+        pointY = newY
+        val nextX = (newX + nudgeX).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        val nextY = (newY + nudgeY).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
         if (nextX == x && nextY == y) return
         x = nextX
         y = nextY
         if (abs(x - wakeX) > WAKE_DISTANCE || abs(y - wakeY) > WAKE_DISTANCE) wake()
+        moved()
+    }
+
+    /**
+     * Relative movement next to a pointer that knows where it points: a mouse while the head is
+     * the pointer. The cursor moves from where it is seen and then keeps that distance from
+     * where [moveTo] says, until it is placed anew ([center], [placeAt]) or something moves it
+     * all by itself ([moveBy]).
+     */
+    fun nudgeBy(dx: Float, dy: Float) {
+        if (!pointed) {
+            moveBy(dx, dy)
+            return
+        }
+        if (dx == 0f && dy == 0f) return
+        val bounds = host.cursorBounds
+        if (bounds.isEmpty) return
+        x = (x + dx).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        y = (y + dy).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        nudgeX = x - pointX
+        nudgeY = y - pointY
+        wake()
         moved()
     }
 
@@ -361,6 +456,30 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         host.onThreeFingerHold()
     }
 
+    override fun onEdgeBack() {
+        if (blocked) return
+        host.haptic(false)
+        host.onBack()
+    }
+
+    override fun onSwipeHome() {
+        if (blocked) return
+        host.haptic(false)
+        host.onShowHome()
+    }
+
+    override fun onAppSwitcher() {
+        if (blocked) return
+        host.haptic(true)
+        host.onAppSwitcher()
+    }
+
+    override fun onThreeFingerSwipe(direction: Int) {
+        if (blocked) return
+        host.haptic(false)
+        host.onSwitchApp(direction)
+    }
+
     // ------------------------------------------------------------ internals
 
     /** The target for a new gesture; switching targets aborts what the old one was doing. */
@@ -403,7 +522,9 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         if (seconds <= 0 || !visible) return
         val idle = SystemClock.uptimeMillis() - lastActivity
         val timeout = seconds * 1000L
-        if (idle >= timeout && !pressed) hide() else handler.postDelayed(autoHide, maxOf(250L, timeout - idle))
+        // Not while a button is held, and not from under a click that is counting down.
+        val needed = pressed || host.cursorInUse
+        if (idle >= timeout && !needed) hide() else handler.postDelayed(autoHide, maxOf(250L, timeout - idle))
     }
 
     private companion object {

@@ -107,6 +107,45 @@ class Quat(var w: Double = 1.0, var x: Double = 0.0, var y: Double = 0.0, var z:
         return normalize()
     }
 
+    /** The rotation [t] of the way from [a] to [b] (0 gives a, 1 gives b), along the shorter arc. */
+    fun setSlerp(a: Quat, b: Quat, t: Double): Quat {
+        var bw = b.w
+        var bx = b.x
+        var by = b.y
+        var bz = b.z
+        var dot = a.w * bw + a.x * bx + a.y * by + a.z * bz
+        if (dot < 0.0) {
+            bw = -bw
+            bx = -bx
+            by = -by
+            bz = -bz
+            dot = -dot
+        }
+        val wa: Double
+        val wb: Double
+        if (dot > 0.9995) {
+            // Nearly the same: a straight line is exact enough and has no division by ~0.
+            wa = 1.0 - t
+            wb = t
+        } else {
+            val angle = kotlin.math.acos(dot)
+            val sin = kotlin.math.sin(angle)
+            wa = kotlin.math.sin((1.0 - t) * angle) / sin
+            wb = kotlin.math.sin(t * angle) / sin
+        }
+        w = wa * a.w + wb * bw
+        x = wa * a.x + wb * bx
+        y = wa * a.y + wb * by
+        z = wa * a.z + wb * bz
+        return normalize()
+    }
+
+    /** The angle in radians of the rotation that turns [a] into [b]. */
+    fun angleTo(b: Quat): Double {
+        val dot = abs(w * b.w + x * b.x + y * b.y + z * b.z).coerceAtMost(1.0)
+        return 2.0 * kotlin.math.acos(dot)
+    }
+
     /** Rotates the vector in [v] (three components) in place. */
     fun rotate(v: DoubleArray): DoubleArray {
         val vx = v[0]

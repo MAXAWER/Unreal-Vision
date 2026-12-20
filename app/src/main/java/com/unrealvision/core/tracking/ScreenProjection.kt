@@ -1,6 +1,8 @@
 package com.unrealvision.core.tracking
 
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
@@ -37,13 +39,30 @@ object ScreenProjection {
         displayHeight: Int,
         out: FloatArray,
     ): Double {
-        val sceneCx = sceneWidth / 2.0
-        val sceneCy = sceneHeight / 2.0
+        planeToDisplay(relative, focal, sceneWidth / 2.0, sceneHeight / 2.0, displayWidth, displayHeight, out)
+        return minDepth(out, 0.0, 0.0, sceneWidth.toDouble(), sceneHeight.toDouble())
+    }
+
+    /**
+     * Like [sceneToDisplay], for a flat screen whose centre is the scene pixel ([planeCx],
+     * [planeCy]) and which is rotated by [relative] against the head: one of several screens
+     * that share the scene's pixels but hang in space each on its own.
+     */
+    fun planeToDisplay(
+        relative: DoubleArray,
+        focal: Double,
+        planeCx: Double,
+        planeCy: Double,
+        displayWidth: Int,
+        displayHeight: Int,
+        out: FloatArray,
+    ) {
+        val sceneCx = planeCx
+        val sceneCy = planeCy
         val displayCx = displayWidth / 2.0
         val displayCy = displayHeight / 2.0
         // The scene pixel (u, v) is the point (u - cx, cy - v, -focal) of the screen's frame;
         // [relative] carries it into the head frame, and dividing by the depth projects it.
-        var minDepth = Double.MAX_VALUE
         val depthRow = DoubleArray(3)
         for (column in 0 until 3) {
             val hx: Double
@@ -71,13 +90,56 @@ object ScreenProjection {
             depthRow[column] = -hz / focal
             out[6 + column] = depthRow[column].toFloat()
         }
-        for (corner in 0 until 4) {
-            val u = if (corner and 1 == 0) 0.0 else sceneWidth.toDouble()
-            val v = if (corner and 2 == 0) 0.0 else sceneHeight.toDouble()
-            minDepth = min(minDepth, depthRow[0] * u + depthRow[1] * v + depthRow[2])
-        }
-        return minDepth
     }
+
+    /**
+     * The smallest depth, in focal lengths, of the corners of the scene rectangle ([left], [top])
+     * – ([right], [bottom]) under the matrix [m] made by [planeToDisplay].
+     */
+    fun minDepth(m: FloatArray, left: Double, top: Double, right: Double, bottom: Double): Double {
+        var depth = Double.MAX_VALUE
+        for (corner in 0 until 4) {
+            val u = if (corner and 1 == 0) left else right
+            val v = if (corner and 2 == 0) top else bottom
+            depth = min(depth, m[6] * u + m[7] * v + m[8])
+        }
+        return depth
+    }
+
+    /**
+     * The rotation that turns a screen straight ahead into one [yaw] radians to the right and
+     * [pitch] radians up, facing the viewer; row-major 3×3 into [out].
+     */
+    fun turned(yaw: Double, pitch: Double, out: DoubleArray): DoubleArray {
+        // Ry(-yaw) · Rx(pitch).
+        val cy = cos(-yaw)
+        val sy = sin(-yaw)
+        val cp = cos(pitch)
+        val sp = sin(pitch)
+        out[0] = cy
+        out[1] = sy * sp
+        out[2] = sy * cp
+        out[3] = 0.0
+        out[4] = cp
+        out[5] = -sp
+        out[6] = -sy
+        out[7] = cy * sp
+        out[8] = cy * cp
+        return out
+    }
+
+    /** [out] = [a] · [b] for row-major 3×3 matrices; [out] must be neither. */
+    fun multiply(a: DoubleArray, b: DoubleArray, out: DoubleArray): DoubleArray {
+        for (row in 0 until 3) {
+            for (column in 0 until 3) {
+                out[row * 3 + column] = a[row * 3] * b[column] + a[row * 3 + 1] * b[3 + column] + a[row * 3 + 2] * b[6 + column]
+            }
+        }
+        return out
+    }
+
+    /** How squarely the view faces a screen rotated by [relative]: 1 head-on, 0 side-on. */
+    fun facing(relative: DoubleArray): Double = relative[8]
 
     /**
      * Finds the scene pixel straight ahead of the viewer and writes it to [out]. With [gain]
@@ -91,14 +153,24 @@ object ScreenProjection {
         sceneHeight: Int,
         gain: Double,
         out: FloatArray,
+    ): Boolean = gazeOnPlane(relative, focal, sceneWidth / 2.0, sceneHeight / 2.0, gain, out)
+
+    /** [gazePoint] for a screen whose centre is the scene pixel ([planeCx], [planeCy]). */
+    fun gazeOnPlane(
+        relative: DoubleArray,
+        focal: Double,
+        planeCx: Double,
+        planeCy: Double,
+        gain: Double,
+        out: FloatArray,
     ): Boolean {
         // The view axis (0, 0, -1) expressed in the screen's frame is minus the matrix's last row.
         val depth = relative[8]
         if (depth < 0.1) return false
         val right = -relative[6] / depth * focal
         val up = -relative[7] / depth * focal
-        out[0] = (sceneWidth / 2.0 + gain * right).toFloat()
-        out[1] = (sceneHeight / 2.0 - gain * up).toFloat()
+        out[0] = (planeCx + gain * right).toFloat()
+        out[1] = (planeCy - gain * up).toFloat()
         return true
     }
 }

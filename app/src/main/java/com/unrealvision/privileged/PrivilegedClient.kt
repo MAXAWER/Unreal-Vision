@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.unrealvision.adb.AccessLog
 import com.unrealvision.adb.AdbLink
 import com.unrealvision.adb.AdbPorts
 import io.github.muntashirakon.adb.AdbPairingRequiredException
@@ -59,9 +60,21 @@ object PrivilegedClient {
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN = "token"
     private const val KEY_START_ON_BOOT = "startOnBoot"
+    private const val KEY_LOCAL_PORT = "localPort"
+    private const val KEY_STOPPED_BY_USER = "stoppedByUser"
+    private const val KEY_MANUAL_PORT = "manualPort"
+    private const val KEY_EXPIRY_OFF = "expiryOff"
+    private const val KEY_LOCAL_TRUSTED = "localTrusted"
     private const val WRITE_SECURE_SETTINGS = "android.permission.WRITE_SECURE_SETTINGS"
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
+    private const val ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"
     private const val AUTO_START_INTERVAL_MS = 30_000L
+
+    /** The port the daemon is asked to listen on with "adb tcpip"; the one a computer would use too. */
+    const val LOCAL_PORT = 5555
+
+    /** Name of the script a computer can start the helper with. */
+    const val SCRIPT_NAME = "start.sh"
 
     @Volatile
     var state: State = State.UNPAIRED
@@ -97,6 +110,7 @@ object PrivilegedClient {
     private var queuedAdb = false
     private var queuedByUser = false
     private var queuedPatient = false
+    private var queuedForce = false
     private val waiting = ArrayList<(Boolean) -> Unit>()
     private var lastAutoStart = 0L
 
@@ -110,7 +124,9 @@ object PrivilegedClient {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+        AccessLog.init(context)
         state = if (isPaired) State.STOPPED else State.UNPAIRED
+        writeStartScript()
         start(throughAdb = false, userInitiated = false, patient = false, done = null)
     }
 
@@ -142,6 +158,37 @@ object PrivilegedClient {
         get() = appContext != null && store.getBoolean(KEY_START_ON_BOOT, true)
         set(value) = store.edit().putBoolean(KEY_START_ON_BOOT, value).apply()
 
+    /**
+     * After a start over Wi‑Fi the daemon is also asked to listen on [LOCAL_PORT], so that until the
+     * next reboot the helper can be started again without any network.
+     */
+    var localPortWanted: Boolean
+        get() = appContext != null && store.getBoolean(KEY_LOCAL_PORT, true)
+        set(value) = store.edit().putBoolean(KEY_LOCAL_PORT, value).apply()
+
+    /** The daemon was last found listening on the local port (checked off the main thread). */
+    @Volatile
+    var localPortSeen = false
+        private set
+
+    /** The port of wireless debugging typed in by the user, for when it cannot be found by itself. */
+    var manualPort: Int
+        get() = if (appContext == null) 0 else store.getInt(KEY_MANUAL_PORT, 0)
+        set(value) = store.edit().putInt(KEY_MANUAL_PORT, value.coerceIn(0, 65535)).apply()
+
+    /** The user stopped the helper: nothing starts it again until they do. */
+    val stoppedByUser: Boolean get() = appContext != null && store.getBoolean(KEY_STOPPED_BY_USER, false)
+
+    /** The app switched off Android's seven-day expiry of debugging authorisations. */
+    val expiryDisabled: Boolean get() = appContext != null && store.getBoolean(KEY_EXPIRY_OFF, false)
+
+    /** Where the script for a computer lies, as the shell sees it; null before it was written. */
+    val startScriptPath: String?
+        get() = appContext?.getExternalFilesDir(null)?.let { java.io.File(it, SCRIPT_NAME).absolutePath }
+
+    /** The command to type on a computer with the phone attached by USB. */
+    val computerCommand: String get() = "adb shell sh ${startScriptPath ?: "/sdcard/Android/data/com.unrealvision/files/$SCRIPT_NAME"}"
+
     // ---------------------------------------------------------------- starting
 
     /** Cheap re-check, called whenever a screen is shown: re-attaches to a running helper. */
@@ -158,6 +205,7 @@ object PrivilegedClient {
         service = null
         if (state == State.READY) setState(idleState())
         start(throughAdb = false, userInitiated = false, patient = false, done = null)
+        writeStartScript()
     }
 
     /**
@@ -165,12 +213,17 @@ object PrivilegedClient {
      * are rate limited; one the user asked for ([userInitiated]) always runs. [patient] waits
      * for Wi-Fi to come up first (used right after boot).
      */
-    fun ensureStarted(userInitiated: Boolean = false, patient: Boolean = false, done: ((Boolean) -> Unit)? = null) {
+    fun ensureStarted(
+        userInitiated: Boolean = false,
+        patient: Boolean = false,
+        force: Boolean = false,
+        done: ((Boolean) -> Unit)? = null,
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { ensureStarted(userInitiated, patient, done) }
+            mainHandler.post { ensureStarted(userInitiated, patient, force, done) }
             return
         }
-        start(throughAdb = true, userInitiated = userInitiated, patient = patient, done = done)
+        start(throughAdb = true, userInitiated = userInitiated, patient = patient, done = done, force = force)
     }
 
     /** Called once the phone has accepted the app's key. */
@@ -182,9 +235,11 @@ object PrivilegedClient {
         }
     }
 
-    /** Stops the helper process; it can be started again at any time. */
+    /** Stops the helper process; it stays stopped until the user starts it again. */
     fun stopHelper() {
         val remote = service ?: return
+        store.edit().putBoolean(KEY_STOPPED_BY_USER, true).apply()
+        AccessLog.add("служебный процесс остановлен пользователем")
         worker.post {
             try {
                 remote.destroy()
@@ -194,7 +249,14 @@ object PrivilegedClient {
         }
     }
 
-    private fun start(throughAdb: Boolean, userInitiated: Boolean, patient: Boolean, done: ((Boolean) -> Unit)?) {
+    /** [force]: not rate limited, but unlike [userInitiated] it leaves a helper the user stopped alone. */
+    private fun start(
+        throughAdb: Boolean,
+        userInitiated: Boolean,
+        patient: Boolean,
+        done: ((Boolean) -> Unit)?,
+        force: Boolean = false,
+    ) {
         val context = appContext
         if (context == null) {
             done?.invoke(false)
@@ -211,30 +273,41 @@ object PrivilegedClient {
                 queuedAdb = true
                 queuedByUser = queuedByUser || userInitiated
                 queuedPatient = queuedPatient || patient
+                queuedForce = queuedForce || force
             }
             return
         }
 
-        var useAdb = throughAdb && isPaired
+        if (userInitiated && stoppedByUser) store.edit().putBoolean(KEY_STOPPED_BY_USER, false).apply()
+        // A helper the user stopped is only started again by the user. Without pairing only the
+        // local port (opened from a computer) can be tried, which is cheap.
+        var useAdb = throughAdb && !(stoppedByUser && !userInitiated)
         val now = SystemClock.elapsedRealtime()
-        if (useAdb && !userInitiated) {
+        if (useAdb && !userInitiated && !force) {
             if (lastAutoStart != 0L && now - lastAutoStart < AUTO_START_INTERVAL_MS) useAdb = false else lastAutoStart = now
         }
         starting = true
-        if (useAdb) setState(State.STARTING)
+        if (useAdb && (isPaired || userInitiated)) setState(State.STARTING)
 
         starter.execute {
             var error: String? = null
             var ok = reconnect()
             if (!ok && useAdb) {
+                AccessLog.add(
+                    "— запуск служебного процесса (${if (userInitiated) "по кнопке" else "автоматически"}" +
+                        "${if (patient) ", после включения телефона" else ""})",
+                )
                 error = try {
-                    launchThroughAdb(context, patient)
+                    launchThroughAdb(context, patient, userInitiated)
                 } catch (t: Throwable) {
                     Log.e(TAG, "helper start failed", t)
+                    AccessLog.fail("запуск", t)
                     "Не удалось запустить: ${t.message ?: t.javaClass.simpleName}"
                 }
                 ok = error == null
+                AccessLog.add(if (ok) "итог: служебный процесс работает" else "итог: не запущен — $error")
             }
+            localPortSeen = AdbLink.portOpen(LOCAL_PORT)
             mainHandler.post { onStartFinished(ok, useAdb, error) }
         }
     }
@@ -244,11 +317,13 @@ object PrivilegedClient {
         val again = queuedAdb && !usedAdb && !isReady
         val byUser = queuedByUser
         val patient = queuedPatient
+        val force = queuedForce
         queuedAdb = false
         queuedByUser = false
         queuedPatient = false
+        queuedForce = false
         if (again) {
-            start(throughAdb = true, userInitiated = byUser, patient = patient, done = null)
+            start(throughAdb = true, userInitiated = byUser, patient = patient, done = null, force = force)
             if (starting) return
         }
 
@@ -295,57 +370,82 @@ object PrivilegedClient {
 
     // ---------------------------------------------------------------- start through ADB
 
-    /** Returns null on success, otherwise the reason in words for the user. */
-    private fun launchThroughAdb(context: Context, patient: Boolean): String? {
-        val latch = CountDownLatch(1)
-        arrival = latch
-        val link = AdbLink(context)
+    /**
+     * Starts the helper through the phone's ADB daemon. Returns null on success, otherwise the
+     * reason in words for the user. Tries, in this order: the local port (no network needed),
+     * then wireless debugging (needs a Wi‑Fi network, though not the internet).
+     */
+    private fun launchThroughAdb(context: Context, patient: Boolean, userInitiated: Boolean): String? {
+        AccessLog.add(
+            "состояние: отладка по USB ${onOff(isUsbDebuggingOn)}, по Wi‑Fi ${onOff(isWirelessDebuggingOn)}, " +
+                "Wi‑Fi ${if (isOnWifi(context)) "подключён" else "нет"}, сопряжено ${yesNo(isPaired)}, " +
+                "право менять настройки ${yesNo(canStartAlone)}, Android ${android.os.Build.VERSION.SDK_INT}",
+        )
+        if (globalSetting(Settings.Global.ADB_ENABLED) == 0 && !isWirelessDebuggingOn && !canStartAlone) {
+            return "Отладка выключена. Включите «Отладка по USB» в настройках для разработчиков."
+        }
+
+        // 1. The local port: open after an earlier start (until reboot) or after "adb tcpip" from a computer.
+        var link: AdbLink? = connectLocal(context, allowPrompt = userInitiated && !isPaired)
         var switchedWirelessOn = false
         var started = false
         try {
-            var connected: Boolean
-            try {
-                connected = link.tryConnect(AdbPorts.tlsPortHint()) || link.tryConnect(AdbPorts.legacyPortHint())
-                if (!connected) {
-                    if (!isWirelessDebuggingOn) {
-                        if (!canStartAlone) {
-                            return "Включите «Отладка по Wi‑Fi» в настройках для разработчиков и нажмите «Запустить»."
-                        }
-                        if (!awaitWifi(context, if (patient) 25_000 else 0)) {
-                            return "Нет сети Wi‑Fi. Android разрешает отладку по Wi‑Fi только при подключении к любой " +
-                                "сети Wi‑Fi — подключитесь и нажмите «Запустить»."
-                        }
-                        Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 1)
-                        switchedWirelessOn = true
-                    }
-                    val port = AdbPorts.await(context, AdbPorts.CONNECT, 12_000)
-                    if (port <= 0) {
-                        return "Телефон не включил отладку по Wi‑Fi. Нужна сеть Wi‑Fi; в новой сети Android сначала " +
-                            "спрашивает разрешение — откройте «Отладка по Wi‑Fi» и разрешите её для этой сети."
-                    }
-                    connected = link.tryConnect(port)
+            if (link == null) {
+                if (!isPaired) {
+                    return "Приложение ещё не сопряжено с отладкой по Wi‑Fi. Выполните сопряжение (нужна любая сеть " +
+                        "Wi‑Fi) или запустите служебный процесс с компьютера — команда ниже."
                 }
-            } catch (e: AdbPairingRequiredException) {
-                store.edit().putBoolean(KEY_PAIRED, false).apply()
-                return "Телефон больше не доверяет ключу приложения. Выполните сопряжение ещё раз."
+                // 2. Wireless debugging.
+                val wireless = AdbLink(context)
+                link = wireless
+                var connected: Boolean
+                try {
+                    connected = wireless.tryConnect(AdbPorts.tlsPortHint()) || wireless.tryConnect(manualPort, "порт, введённый вручную")
+                    if (!connected) {
+                        if (!isWirelessDebuggingOn) {
+                            if (!canStartAlone) {
+                                return "Включите «Отладка по Wi‑Fi» в настройках для разработчиков и нажмите «Запустить»."
+                            }
+                            if (!awaitWifi(context, if (patient) 25_000 else 0)) {
+                                return "Нет сети Wi‑Fi, а локальный порт adb закрыт (так после перезагрузки). Нужна одна " +
+                                    "любая сеть Wi‑Fi — интернет не обязателен, подойдёт точка доступа другого телефона — " +
+                                    "или компьютер (команда ниже). Дальше до перезагрузки сеть не понадобится."
+                            }
+                            AccessLog.add("включаю отладку по Wi‑Fi")
+                            Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 1)
+                            switchedWirelessOn = true
+                        }
+                        val port = AdbPorts.await(context, AdbPorts.CONNECT, 12_000)
+                        if (port <= 0) {
+                            return "Телефон не открыл отладку по Wi‑Fi. В новой сети Android сначала спрашивает " +
+                                "разрешение: откройте «Отладка по Wi‑Fi» и разрешите её для этой сети. Если служба так и " +
+                                "не находится, впишите порт из того экрана (после двоеточия) в поле ниже."
+                        }
+                        connected = wireless.tryConnect(port)
+                    }
+                } catch (e: AdbPairingRequiredException) {
+                    store.edit().putBoolean(KEY_PAIRED, false).apply()
+                    return "Телефон больше не доверяет ключу приложения. Выполните сопряжение ещё раз."
+                }
+                if (!connected) return "Не удалось подключиться к отладке по Wi‑Fi. Подробности — в журнале ниже."
             }
-            if (!connected) return "Не удалось подключиться к отладке по Wi‑Fi. Попробуйте ещё раз."
 
-            val output = link.shell(startCommand(context, grantSettings = !canStartAlone), 15_000).trim()
-            if (!latch.await(10, TimeUnit.SECONDS)) {
-                val log = try {
-                    link.shell("tail -n 5 ${ServerMain.LOG_FILE}", 5_000).trim()
-                } catch (t: Throwable) {
-                    ""
-                }
-                Log.e(TAG, "helper did not report in. shell: $output; log: $log")
-                return "Сервер не запустился.\n" + listOf(output, log).filter { it.isNotEmpty() }.joinToString("\n").take(400)
-            }
+            if (!startHelperOver(link, context)) return helperFailure
             started = true
+            disableKeyExpiry(context)
+
+            // 3. Open the local port, so that the next start needs no network until reboot. The
+            // phone may ask to allow debugging for it once, so not while nobody is looking.
+            if (localPortWanted && !AdbLink.portOpen(LOCAL_PORT) && (userInitiated || localPortTrusted)) {
+                link = openLocalPort(context, link, allowPrompt = userInitiated)
+                if (service?.asBinder()?.isBinderAlive != true) {
+                    return helperFailure ?: "Служебный процесс остановился при переключении adb. Нажмите «Запустить» ещё раз."
+                }
+            }
             return null
         } finally {
             try {
-                link.close()
+                link?.close()
             } catch (ignored: Throwable) {
             }
             // Leave wireless debugging the way it was found. With USB debugging off this would
@@ -353,10 +453,123 @@ object PrivilegedClient {
             if (switchedWirelessOn && (!started || isUsbDebuggingOn)) {
                 try {
                     Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 0)
+                    AccessLog.add("отладка по Wi‑Fi снова выключена, как была")
                 } catch (t: Throwable) {
                     Log.w(TAG, "could not switch wireless debugging back off: $t")
                 }
             }
+        }
+    }
+
+    /** Why [startHelperOver] last failed. */
+    @Volatile private var helperFailure: String? = null
+
+    /** The daemon accepted the app's key on the local port before, so no question will come up. */
+    private val localPortTrusted: Boolean get() = appContext != null && store.getBoolean(KEY_LOCAL_TRUSTED, false)
+
+    /** Connects to the local port, or returns null when it is closed or refuses. */
+    private fun connectLocal(context: Context, allowPrompt: Boolean): AdbLink? {
+        val link = AdbLink(context)
+        if (link.tryConnectLocal(LOCAL_PORT, allowPrompt)) {
+            store.edit().putBoolean(KEY_LOCAL_TRUSTED, true).apply()
+            return link
+        }
+        try {
+            link.close()
+        } catch (ignored: Throwable) {
+        }
+        return null
+    }
+
+    /**
+     * Runs the start command over [link] and waits for the helper to report in. A command that
+     * prints nothing can end before the connection notices it was opened; that is no failure as
+     * long as the helper arrives.
+     */
+    private fun startHelperOver(link: AdbLink, context: Context): Boolean {
+        val latch = CountDownLatch(1)
+        arrival = latch
+        val output = try {
+            link.shell(startCommand(context, grantSettings = !canStartAlone), 15_000).trim()
+        } catch (t: Throwable) {
+            AccessLog.fail("команда запуска", t)
+            ""
+        }
+        AccessLog.add("команда запуска отправлена${if (output.isNotEmpty()) ", ответ: ${output.take(300)}" else ""}")
+        if (latch.await(10, TimeUnit.SECONDS)) return true
+        val log = try {
+            link.shell("tail -n 8 ${ServerMain.LOG_FILE}", 5_000).trim()
+        } catch (t: Throwable) {
+            ""
+        }
+        AccessLog.add("служебный процесс не ответил за 10 с. Его журнал: ${log.ifEmpty { "пуст или недоступен" }}")
+        Log.e(TAG, "helper did not report in. shell: $output; log: $log")
+        helperFailure = "Служебный процесс не запустился.\n" +
+            listOf(output, log).filter { it.isNotEmpty() }.joinToString("\n").take(400)
+        return false
+    }
+
+    /**
+     * Asks the daemon to also listen on [LOCAL_PORT]. It restarts for that, which may take the
+     * helper along; then it is started once more, over the new port. Returns the link in use
+     * afterwards, or null when the daemon could not be reached again.
+     */
+    private fun openLocalPort(context: Context, link: AdbLink, allowPrompt: Boolean): AdbLink? {
+        link.requestLocalPort(LOCAL_PORT)
+        try {
+            link.close()
+        } catch (ignored: Throwable) {
+        }
+        var local: AdbLink? = null
+        for (attempt in 0 until 20) {
+            Thread.sleep(500)
+            if (!AdbLink.portOpen(LOCAL_PORT)) continue
+            local = connectLocal(context, allowPrompt)
+            break
+        }
+        if (local == null) {
+            AccessLog.add("локальный порт не подключился")
+            Thread.sleep(1500)
+            if (service?.asBinder()?.isBinderAlive == true) return null
+            // The helper went down with the daemon: back over wireless debugging, once.
+            AccessLog.add("служебный процесс остановился вместе с adb — снова через отладку по Wi‑Fi")
+            val port = AdbPorts.await(context, AdbPorts.CONNECT, 12_000)
+            val wireless = AdbLink(context)
+            val connected = try {
+                wireless.tryConnect(port)
+            } catch (t: Throwable) {
+                false
+            }
+            if (connected && startHelperOver(wireless, context)) return wireless
+            try {
+                wireless.close()
+            } catch (ignored: Throwable) {
+            }
+            return null
+        }
+        // Give a helper that went down with the daemon time to be noticed.
+        Thread.sleep(1500)
+        if (service?.asBinder()?.isBinderAlive == true && service?.asBinder()?.pingBinder() == true) {
+            AccessLog.add("служебный процесс пережил перезапуск adb")
+            return local
+        }
+        AccessLog.add("служебный процесс остановился вместе с adb — запускаю снова через локальный порт")
+        return if (startHelperOver(local, context)) local else null
+    }
+
+    /**
+     * Android forgets a debugging authorisation that went unused for seven days; then pairing
+     * would be needed again. With the right to change settings the app switches that off, once,
+     * as the developer option "Disable adb authorization timeout" does.
+     */
+    private fun disableKeyExpiry(context: Context) {
+        if (expiryDisabled || !canStartAlone) return
+        try {
+            Settings.Global.putLong(context.contentResolver, ADB_ALLOWED_CONNECTION_TIME, 0L)
+            store.edit().putBoolean(KEY_EXPIRY_OFF, true).apply()
+            AccessLog.add("отключён автоматический отзыв разрешений отладки через 7 дней")
+        } catch (t: Throwable) {
+            AccessLog.fail("отключение отзыва разрешений", t)
         }
     }
 
@@ -365,6 +578,32 @@ object PrivilegedClient {
         val grant = if (grantSettings) "pm grant ${context.packageName} $WRITE_SECURE_SETTINGS 2>/dev/null; " else ""
         return grant + ServerMain.startCommand(info.sourceDir, info.uid, token(), context.packageName)
     }
+
+    /**
+     * Writes the script a computer can start the helper with ("adb shell sh …"). The shell can
+     * read the app's folder under Android/data; the APK path in it changes with every update, so
+     * it is written anew each time the app starts.
+     */
+    private fun writeStartScript() {
+        val context = appContext ?: return
+        starter.execute {
+            try {
+                val dir = context.getExternalFilesDir(null) ?: return@execute
+                val script = "#!/system/bin/sh\n" +
+                    "echo 'Unreal Vision: запускаю служебный процесс'\n" +
+                    startCommand(context, grantSettings = true) + "\n" +
+                    "sleep 1\necho 'Готово. Можно отключить кабель.'\n"
+                val file = java.io.File(dir, SCRIPT_NAME)
+                if (!file.isFile || file.readText() != script) file.writeText(script)
+            } catch (t: Throwable) {
+                Log.w(TAG, "start script not written: $t")
+            }
+        }
+    }
+
+    private fun onOff(on: Boolean) = if (on) "вкл" else "выкл"
+
+    private fun yesNo(yes: Boolean) = if (yes) "да" else "нет"
 
     /** The secret a knock must carry; other apps cannot read it. */
     private fun token(): String {
@@ -439,8 +678,10 @@ object PrivilegedClient {
             remote.attachClient(clientToken)
             binder.linkToDeath({ mainHandler.post { onHelperDied(binder) } }, 0)
             Log.i(TAG, "helper connected, uid=${remote.uid}, knock port $port")
+            AccessLog.add("служебный процесс на связи (uid ${remote.uid}, версия $version)")
         } catch (t: Throwable) {
             Log.e(TAG, "helper handshake failed", t)
+            AccessLog.fail("связь со служебным процессом", t)
             return
         }
         helperRestartTried = false
@@ -455,6 +696,7 @@ object PrivilegedClient {
     private fun onHelperDied(binder: IBinder) {
         if (service?.asBinder() !== binder) return
         Log.w(TAG, "helper died")
+        AccessLog.add("служебный процесс остановился")
         service = null
         setState(idleState())
         // A replacement (after an update) reports in by itself; anything else gets one automatic

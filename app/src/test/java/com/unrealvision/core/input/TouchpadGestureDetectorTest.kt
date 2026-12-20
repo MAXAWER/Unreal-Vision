@@ -44,6 +44,10 @@ class TouchpadGestureDetectorTest {
         override fun onTwoFingerTap() { events += "twoFingerTap" }
         override fun onThreeFingerTap() { events += "threeFingerTap" }
         override fun onThreeFingerHold() { events += "threeFingerHold" }
+        override fun onEdgeBack() { events += "edgeBack" }
+        override fun onSwipeHome() { events += "home" }
+        override fun onAppSwitcher() { events += "switcher" }
+        override fun onThreeFingerSwipe(direction: Int) { events += "swipe$direction" }
     }
 
     private val recorder = Recorder()
@@ -350,5 +354,88 @@ class TouchpadGestureDetectorTest {
 
         assertEquals(listOf("press", "move", "release"), recorder.events)
         assertEquals(10f, recorder.cursorX, 1e-3f)
+    }
+
+    // ------------------------------------------------------------ edge swipes
+
+    private fun pad() {
+        detector.config.padWidth = 400f
+        detector.config.padHeight = 600f
+        detector.config.edgeZone = 28f
+    }
+
+    @Test
+    fun swipeInFromTheLeftEdgeGoesBack() {
+        pad()
+        touch(0, Action.DOWN, 5f to 300f)
+        touch(20, Action.MOVE, 30f to 302f)
+        touch(40, Action.MOVE, 90f to 305f)
+        touch(60, Action.UP, 90f to 305f)
+        assertEquals(listOf("edgeBack"), recorder.events)
+        assertEquals(0f, recorder.cursorX)
+    }
+
+    @Test
+    fun swipeInFromTheRightEdgeGoesBack() {
+        pad()
+        touch(0, Action.DOWN, 396f to 300f)
+        touch(20, Action.MOVE, 350f to 300f)
+        touch(40, Action.MOVE, 300f to 300f)
+        touch(60, Action.UP, 300f to 300f)
+        assertEquals(listOf("edgeBack"), recorder.events)
+    }
+
+    @Test
+    fun tooShortAnEdgeSwipeDoesNothing() {
+        pad()
+        touch(0, Action.DOWN, 5f to 300f)
+        touch(20, Action.MOVE, 30f to 300f)
+        touch(40, Action.UP, 30f to 300f)
+        assertEquals(emptyList<String>(), recorder.events)
+    }
+
+    @Test
+    fun movingAlongTheEdgeStillMovesTheCursor() {
+        pad()
+        touch(0, Action.DOWN, 5f to 300f)
+        touch(20, Action.MOVE, 6f to 250f)
+        touch(40, Action.MOVE, 7f to 200f)
+        touch(60, Action.UP, 7f to 200f)
+        assertEquals(listOf("move"), recorder.events)
+    }
+
+    @Test
+    fun swipeUpFromTheBottomGoesHome() {
+        pad()
+        touch(0, Action.DOWN, 200f to 595f)
+        touch(20, Action.MOVE, 200f to 560f)
+        touch(40, Action.MOVE, 200f to 480f)
+        touch(60, Action.UP, 200f to 480f)
+        assertEquals(listOf("home"), recorder.events)
+    }
+
+    @Test
+    fun swipeUpAndHoldOpensTheSwitcher() {
+        pad()
+        touch(0, Action.DOWN, 200f to 595f)
+        touch(20, Action.MOVE, 200f to 560f)
+        touch(40, Action.MOVE, 200f to 480f)
+        detector.onTime(500)
+        touch(520, Action.UP, 200f to 480f)
+        assertEquals(listOf("switcher"), recorder.events)
+    }
+
+    @Test
+    fun threeFingersSwipedSidewaysSwitchApps() {
+        pad()
+        touch(0, Action.DOWN, 100f to 300f)
+        touch(5, Action.POINTER_DOWN, 100f to 300f, 150f to 300f, index = 1)
+        touch(10, Action.POINTER_DOWN, 100f to 300f, 150f to 300f, 200f to 300f, index = 2)
+        touch(30, Action.MOVE, 160f to 300f, 210f to 300f, 260f to 300f)
+        touch(50, Action.MOVE, 220f to 305f, 270f to 305f, 320f to 305f)
+        touch(60, Action.POINTER_UP, 220f to 305f, 270f to 305f, 320f to 305f, index = 2)
+        touch(62, Action.POINTER_UP, 220f to 305f, 270f to 305f, index = 1)
+        touch(64, Action.UP, 220f to 305f)
+        assertEquals(listOf("swipe1"), recorder.events)
     }
 }

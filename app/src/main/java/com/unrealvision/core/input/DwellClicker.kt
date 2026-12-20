@@ -23,6 +23,12 @@ class DwellClicker {
     var progress = 0f
         private set
 
+    /**
+     * True from the moment the cursor has arrived somewhere until it clicks there: a click is
+     * being waited for, and the cursor has to stay in sight for it.
+     */
+    val pending: Boolean get() = armed
+
     private var tracking = false
     private var armed = false
     private var restX = 0f
@@ -32,20 +38,36 @@ class DwellClicker {
     private var since = 0L
     private var lastClick = 0L
     private var clickedHere = false
+    private var clickedTarget: Any? = null
 
+    /**
+     * Forgets where the cursor has been: wherever it is seen next is where it starts from, and it
+     * has to arrive somewhere anew before it clicks. For when the click was made by other means,
+     * or the cursor was put somewhere instead of being pointed there.
+     */
     fun reset() {
         tracking = false
         armed = false
         clickedHere = false
+        clickedTarget = null
         progress = 0f
     }
 
     /**
      * Feeds the cursor position at [nowMs]. [active] is false while dwelling must not happen (the
      * cursor is hidden, a button is held); [repeatable] tells whether what is under the cursor may
-     * be clicked again and again without moving away. Returns true when a click is due.
+     * be clicked again and again without moving away, and [target] what that is, if it is a thing
+     * of its own (a button): only the very thing that was clicked is clicked again that way.
+     * Returns true when a click is due.
      */
-    fun update(x: Float, y: Float, nowMs: Long, active: Boolean, repeatable: Boolean = false): Boolean {
+    fun update(
+        x: Float,
+        y: Float,
+        nowMs: Long,
+        active: Boolean,
+        repeatable: Boolean = false,
+        target: Any? = null,
+    ): Boolean {
         if (!active) {
             reset()
             return false
@@ -65,7 +87,7 @@ class DwellClicker {
                 anchorX = x
                 anchorY = y
                 since = nowMs
-            } else if (clickedHere && repeatable && nowMs - lastClick >= repeatMs) {
+            } else if (clickedHere && repeatable && target == clickedTarget && nowMs - lastClick >= repeatMs) {
                 lastClick = nowMs
                 return true
             }
@@ -82,6 +104,7 @@ class DwellClicker {
         if (waited < dwellMs) return false
         armed = false
         clickedHere = true
+        clickedTarget = target
         restX = x
         restY = y
         lastClick = nowMs

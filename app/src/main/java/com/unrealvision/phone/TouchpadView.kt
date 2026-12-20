@@ -123,6 +123,10 @@ class TouchpadView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         hintLayout = null
+        // Edge swipes are measured against the pad, in the same units as the touches.
+        detector.config.padWidth = w / density
+        detector.config.padHeight = h / density
+        detector.config.edgeZone = EDGE_ZONE_DP
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -130,6 +134,12 @@ class TouchpadView(context: Context) : View(context) {
         val inset = 10f * density
         frame.set(inset, inset, width - inset, height - inset)
         canvas.drawRoundRect(frame, 22f * density, 22f * density, border)
+        // Where the edge swipes start: short marks on the sides and at the bottom.
+        val mark = 3f * density
+        val markLength = height * 0.18f
+        canvas.drawLine(inset + mark, height / 2f - markLength / 2f, inset + mark, height / 2f + markLength / 2f, border)
+        canvas.drawLine(width - inset - mark, height / 2f - markLength / 2f, width - inset - mark, height / 2f + markLength / 2f, border)
+        canvas.drawLine(width / 2f - width * 0.09f, height - inset - mark, width / 2f + width * 0.09f, height - inset - mark, border)
         if (hint.isEmpty()) return
         val textWidth = (width - 6 * inset).toInt()
         if (textWidth <= 0) return
@@ -146,5 +156,8 @@ class TouchpadView(context: Context) : View(context) {
 
     private companion object {
         const val MAX_POINTERS = 10
+
+        /** Distance from the pad's edge within which a swipe counts as coming from the edge. */
+        const val EDGE_ZONE_DP = 28f
     }
 }

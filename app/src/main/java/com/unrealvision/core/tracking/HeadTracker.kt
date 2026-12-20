@@ -33,6 +33,10 @@ class HeadTracker {
     private var aligned = false
     private var elapsed = 0.0
 
+    /** Samples stopped for a while; the tilt is taken from the accelerometer anew at the next one. */
+    private var realign = false
+    private val snap = Quat()
+
     // Stillness detection: short block averages, judged over a longer window.
     private var blockTime = 0.0
     private var blockCount = 0
@@ -65,6 +69,7 @@ class HeadTracker {
         rateZ = 0.0
         aligned = false
         elapsed = 0.0
+        realign = false
         lastSampleNanos = 0L
         resetBlock()
         resetWindow()
@@ -91,6 +96,12 @@ class HeadTracker {
      */
     @Synchronized
     fun update(gx: Float, gy: Float, gz: Float, ax: Float, ay: Float, az: Float, dt: Float, arrivalNanos: Long) {
+        // After a gap in the stream (a stall, the glasses reconnecting) the head may have moved
+        // without being followed: its tilt is set from gravity again, its heading is kept.
+        if (lastSampleNanos != 0L && arrivalNanos - lastSampleNanos > GAP_NANOS && aligned) {
+            realign = true
+            elapsed = 0.0
+        }
         if (dt <= 0f || dt > MAX_STEP) return
         val t = dt.toDouble()
         lastSampleNanos = arrivalNanos
@@ -113,6 +124,15 @@ class HeadTracker {
                 // Start upright: the measured "up" becomes the world's up, heading stays zero.
                 orientation.setArc(ux, uy, uz, 0.0, 1.0, 0.0)
                 aligned = true
+            } else if (realign) {
+                // The smallest turn that puts the expected "up" where gravity is: no heading change.
+                val q = orientation
+                val ex = 2.0 * (q.x * q.y + q.w * q.z)
+                val ey = 1.0 - 2.0 * (q.x * q.x + q.z * q.z)
+                val ez = 2.0 * (q.y * q.z - q.w * q.x)
+                snap.setArc(ux, uy, uz, ex, ey, ez)
+                orientation.setProduct(orientation, snap).normalize()
+                realign = false
             } else {
                 // Where the current estimate expects "up" to be, in the head frame.
                 val q = orientation
@@ -135,6 +155,14 @@ class HeadTracker {
         step.setRotationVector(wx * t, wy * t, wz * t)
         orientation.setProduct(orientation, step).normalize()
         elapsed += t
+    }
+
+    /** The smoothed rotation rates (rad/s, bias removed): pitch up, yaw left, roll. */
+    @Synchronized
+    fun rates(out: DoubleArray) {
+        out[0] = rateX
+        out[1] = rateY
+        out[2] = rateZ
     }
 
     /** True once an orientation is available. */
@@ -221,6 +249,9 @@ class HeadTracker {
 
     private companion object {
         const val MAX_STEP = 0.1f
+
+        /** A pause in the samples longer than this makes the tilt be taken from gravity anew. */
+        const val GAP_NANOS = 200_000_000L
         const val MAX_PREDICTION = 0.1
 
         /** rad/s per unit of tilt error: pitch and roll return to gravity within a few seconds. */

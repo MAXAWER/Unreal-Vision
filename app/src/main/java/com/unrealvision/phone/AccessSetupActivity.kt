@@ -2,6 +2,8 @@ package com.unrealvision.phone
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -13,6 +15,8 @@ import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
+import com.unrealvision.adb.AccessLog
 import com.unrealvision.adb.Pairing
 import com.unrealvision.adb.PairingService
 import com.unrealvision.privileged.PrivilegedClient
@@ -30,6 +34,8 @@ class AccessSetupActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var code = ""
     private var port = ""
+    private var wirelessPort = ""
+    private var notificationsDenied = false
 
     /** The debugging switches live in Settings and change without telling anyone. */
     private val poll = object : Runnable {
@@ -79,11 +85,15 @@ class AccessSetupActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS) beginPairing()
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            notificationsDenied = grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
+            beginPairing()
+        }
     }
 
     private fun switches(): String =
-        "${developerOptionsOn()}${PrivilegedClient.isUsbDebuggingOn}${PrivilegedClient.isWirelessDebuggingOn}${PrivilegedClient.canStartAlone}"
+        "${developerOptionsOn()}${PrivilegedClient.isUsbDebuggingOn}${PrivilegedClient.isWirelessDebuggingOn}" +
+            "${PrivilegedClient.canStartAlone}${PrivilegedClient.localPortSeen}${AccessLog.tail(1)}"
 
     private fun developerOptionsOn(): Boolean = try {
         Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
@@ -103,17 +113,100 @@ class AccessSetupActivity : Activity() {
 
         text(
             "Виртуальные экраны, окна, стабилизация и выключение панели телефона требуют прав, которых у обычных " +
-                "приложений нет. Unreal Vision получает их сам: один раз связывается с «Отладкой по Wi‑Fi» этого же " +
-                "телефона и запускает собственный служебный процесс. Ни компьютер, ни другие приложения не нужны.",
+                "приложений нет. Unreal Vision получает их сам, через отладку этого же телефона, и запускает " +
+                "собственный служебный процесс. Он работает до перезагрузки, без Wi‑Fi и без компьютера.\n" +
+                "После каждой перезагрузки Android требует для запуска одно из двух: любую сеть Wi‑Fi (интернет не " +
+                "нужен — подойдёт точка доступа другого телефона) или компьютер с кабелем. Обойти это без root " +
+                "нельзя: приложениям не разрешено оставлять порт отладки открытым после перезагрузки.",
         )
 
         when (PrivilegedClient.state) {
             PrivilegedClient.State.READY -> buildReady()
-            PrivilegedClient.State.STARTING -> card("Запуск…", "Подключаюсь к отладке и запускаю служебный процесс.")
+            PrivilegedClient.State.STARTING -> card("Запуск…", "Подключаюсь к отладке и запускаю служебный процесс. Шаги видны в журнале внизу.")
             PrivilegedClient.State.STOPPED -> buildStopped()
-            PrivilegedClient.State.UNPAIRED -> {}
+            PrivilegedClient.State.UNPAIRED -> if (PrivilegedClient.lastError != null) {
+                card("Не запущен", PrivilegedClient.lastError.orEmpty(), Palette.WARN, "Ещё раз") {
+                    PrivilegedClient.ensureStarted(userInitiated = true)
+                }
+            }
         }
         if (PrivilegedClient.state != PrivilegedClient.State.READY) buildPairing()
+        buildWithoutWifi()
+        buildJournal()
+    }
+
+    /** The local port and the computer: the two ways that need no Wi‑Fi. */
+    private fun buildWithoutWifi() {
+        column.addView(ui.label("Без Wi‑Fi", 17f, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 16, bottom = 8))
+        val wanted = PrivilegedClient.localPortWanted
+        val seen = PrivilegedClient.localPortSeen
+        card(
+            "Локальный порт adb ${PrivilegedClient.LOCAL_PORT}: " + (if (wanted) "используется" else "не используется"),
+            "При запуске по Wi‑Fi приложение просит отладку слушать ещё и порт ${PrivilegedClient.LOCAL_PORT} " +
+                "(как команда adb tcpip). Тогда до перезагрузки служебный процесс перезапускается без всякой сети. " +
+                "Подключиться к порту можно только ключом, которому телефон доверяет; в первый раз телефон может " +
+                "спросить «Разрешить отладку?» — отметьте «Всегда» и разрешите. Порт открыт во всех сетях телефона." +
+                if (seen) "\nСейчас порт открыт." else "\nСейчас порт закрыт.",
+            actionText = if (wanted) "Выключить" else "Включить",
+        ) {
+            PrivilegedClient.localPortWanted = !wanted
+            rebuild()
+        }
+        val command = PrivilegedClient.computerCommand
+        card(
+            "С компьютера (одна команда)",
+            "Подключите телефон кабелем к компьютеру с adb, разрешите отладку и выполните:\n$command\n" +
+                "Или: adb tcpip ${PrivilegedClient.LOCAL_PORT} — затем нажмите здесь «Запустить». Кабель после этого " +
+                "можно отключить и подключить очки.",
+            actionText = "Копировать",
+        ) { copy("Команда", command) }
+        if (PrivilegedClient.state != PrivilegedClient.State.READY) {
+            column.addView(
+                ui.button("Запустить (локальный порт или Wi‑Fi)", size = 14f) { PrivilegedClient.ensureStarted(userInitiated = true) },
+                ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8),
+            )
+        }
+    }
+
+    /** Every step of the last attempts, for sending along with a question. */
+    private fun buildJournal() {
+        column.addView(ui.label("Журнал", 17f, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 16, bottom = 6))
+        val lines = AccessLog.tail(JOURNAL_LINES)
+        val body = ui.label(if (lines.isEmpty()) "Пока пусто." else lines.joinToString("\n"), 11f, Palette.TEXT_DIM)
+        body.typeface = android.graphics.Typeface.MONOSPACE
+        body.background = ui.rounded(Palette.CARD, 10f)
+        body.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8))
+        body.setTextIsSelectable(true)
+        column.addView(body, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 8))
+        val row = ui.row()
+        row.addView(ui.button("Скопировать журнал", size = 13f) { copy("Журнал Unreal Vision", journalText()) }, ui.lp(0, Ui.WRAP, 1f))
+        row.addView(
+            ui.button("Поделиться", size = 13f) {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
+                try {
+                    startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
+                } catch (ignored: Throwable) {
+                }
+            },
+            ui.lp(0, Ui.WRAP, 1f, left = 8),
+        )
+        row.addView(ui.button("Очистить", size = 13f) { AccessLog.clear(); rebuild() }, ui.lp(left = 8))
+        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP))
+    }
+
+    private fun journalText(): String =
+        "Unreal Vision ${packageVersion()} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} " +
+            "(SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text()
+
+    private fun packageVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+    } catch (t: Throwable) {
+        ""
+    }
+
+    private fun copy(label: String, value: String) {
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
     }
 
     private fun buildReady() {
@@ -126,12 +219,18 @@ class AccessSetupActivity : Activity() {
                 Palette.WARN, "Открыть настройки",
             ) { openDeveloperSettings() }
         }
+        if (PrivilegedClient.expiryDisabled) {
+            text(
+                "Приложение отключило автоматический отзыв разрешений отладки через 7 дней (как переключатель «Отключить " +
+                    "тайм-аут авторизации ADB»): иначе после недели без подключения пришлось бы сопрягаться заново.",
+            )
+        }
         if (PrivilegedClient.canStartAlone) {
             val on = PrivilegedClient.startOnBoot
             card(
                 "После перезагрузки",
-                "Приложение само на несколько секунд включит отладку по Wi‑Fi и запустит процесс заново. Для этого " +
-                    "телефон должен быть подключён к любой сети Wi‑Fi; дальше сеть не нужна." +
+                "Приложение само на несколько секунд включит отладку по Wi‑Fi и запустит процесс заново, как только " +
+                    "телефон окажется в любой сети Wi‑Fi (интернет не нужен); дальше сеть не нужна." +
                     if (on) "\nАвтозапуск при включении телефона: да." else "\nАвтозапуск при включении телефона: нет.",
                 actionText = if (on) "Не запускать" else "Запускать",
             ) {
@@ -152,7 +251,11 @@ class AccessSetupActivity : Activity() {
 
     private fun buildStopped() {
         val reason = PrivilegedClient.lastError
-            ?: "Телефон уже знает приложение, но служебный процесс не запущен (так бывает после перезагрузки)."
+            ?: if (PrivilegedClient.stoppedByUser) {
+                "Остановлен вами. Сам он не запустится, пока вы не нажмёте «Запустить»."
+            } else {
+                "Телефон уже знает приложение, но служебный процесс не запущен (так бывает после перезагрузки)."
+            }
         card("Не запущен", reason, Palette.WARN, "Запустить") { PrivilegedClient.ensureStarted(userInitiated = true) }
     }
 
@@ -186,6 +289,9 @@ class AccessSetupActivity : Activity() {
                 "Не закрывая окно с кодом, опустите шторку: в уведомлении Unreal Vision нажмите «Ввести код» и " +
                 "наберите шесть цифр.",
         )
+        if (notificationsDenied) {
+            text("Уведомления запрещены, поэтому код нельзя ввести в шторке. Введите его в поле ниже: откройте настройки и это приложение в режиме разделённого экрана.")
+        }
         val status = when (Pairing.step) {
             Pairing.Step.IDLE -> ""
             Pairing.Step.SEARCHING -> "Жду окно с кодом сопряжения…"
@@ -235,6 +341,25 @@ class AccessSetupActivity : Activity() {
             ui.lp(left = 8),
         )
         column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = 8))
+
+        if (PrivilegedClient.isPaired) {
+            text(
+                "Если после сопряжения запуск пишет, что служба отладки не найдена: на экране «Отладка по Wi‑Fi» " +
+                    "указан «IP-адрес и порт» — впишите число после двоеточия.",
+                top = 10,
+            )
+            if (wirelessPort.isEmpty() && PrivilegedClient.manualPort > 0) wirelessPort = PrivilegedClient.manualPort.toString()
+            val portRow = ui.row()
+            portRow.addView(field("Порт отладки", wirelessPort, 5) { wirelessPort = it }, ui.lp(0, Ui.WRAP, 1f))
+            portRow.addView(
+                ui.button("Запустить", size = 14f) {
+                    PrivilegedClient.manualPort = wirelessPort.toIntOrNull() ?: 0
+                    PrivilegedClient.ensureStarted(userInitiated = true)
+                },
+                ui.lp(left = 8),
+            )
+            column.addView(portRow, ui.lp(Ui.MATCH, Ui.WRAP, top = 4))
+        }
     }
 
     private fun field(hint: String, value: String, maxLength: Int, onChange: (String) -> Unit): EditText {
@@ -311,5 +436,6 @@ class AccessSetupActivity : Activity() {
 
     private companion object {
         const val REQUEST_NOTIFICATIONS = 2
+        const val JOURNAL_LINES = 60
     }
 }

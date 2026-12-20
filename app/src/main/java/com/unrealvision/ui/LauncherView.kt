@@ -25,7 +25,7 @@ import com.unrealvision.session.VisionSession
 @SuppressLint("ViewConstructor")
 class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context) {
     private enum class Tab(val title: String) {
-        APPS("Приложения"), WINDOWS("Окна"), SETTINGS("Настройки")
+        APPS("Приложения"), RUNNING("Запущенные"), SETTINGS("Настройки")
     }
 
     private var tab = lastTab
@@ -116,7 +116,8 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         status.text = VisionSession.statusLine()
         hideButton.visibility = if (VisionSession.canHideLauncher) View.VISIBLE else View.INVISIBLE
         adapter.setItems(AppRepository.withRecentFirst(apps, VisionSession.prefs.recentApps))
-        if (tab == Tab.WINDOWS) buildWindowList()
+        pendingRunning?.let { pendingRunning = null; if (it) select(Tab.RUNNING) }
+        if (tab == Tab.RUNNING) buildWindowList()
     }
 
     private fun select(next: Tab) {
@@ -125,7 +126,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         for ((entry, chip) in tabChips) ui.setChipSelected(chip, entry == next)
         grid.visibility = if (next == Tab.APPS) View.VISIBLE else View.GONE
         loading.visibility = if (next == Tab.APPS && apps.isEmpty()) View.VISIBLE else View.GONE
-        windowsScroll.visibility = if (next == Tab.WINDOWS) View.VISIBLE else View.GONE
+        windowsScroll.visibility = if (next == Tab.RUNNING) View.VISIBLE else View.GONE
         if (next == Tab.SETTINGS && settings == null) {
             val panel = SettingsPanel(context, ui, VisionSession.prefs)
             body.addView(panel, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -133,26 +134,31 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
             settings = panel
         }
         settings?.visibility = if (next == Tab.SETTINGS) View.VISIBLE else View.GONE
-        if (next == Tab.WINDOWS) buildWindowList()
+        if (next == Tab.RUNNING) buildWindowList()
     }
 
+    /** The app switcher: windows (or desktops) that are open, then the apps used lately. */
     private fun buildWindowList() {
         windowsColumn.removeAllViews()
         val controller = VisionSession.windows
-        if (!VisionSession.prefs.windowMode.needsPrivileges) {
-            windowsColumn.addView(
-                ui.label(
-                    "В прямом режиме приложение занимает весь экран очков. Вернуться сюда — тап тремя пальцами по тачпаду или кнопка «Домой» на телефоне.",
-                    14f, Palette.TEXT_DIM,
-                ),
-                ui.lp(Ui.MATCH, Ui.WRAP, top = 12),
-            )
-            return
+        val virtual = VisionSession.windows.mode.needsPrivileges
+        if (virtual) {
+            sectionTitle(if (controller.mode == WindowMode.DESKTOPS) "Рабочие столы" else "Окна")
+            if (controller.mode == WindowMode.DESKTOPS) buildDesktopList() else buildOpenWindows()
         }
+        buildRecentApps(virtual)
+    }
+
+    private fun sectionTitle(text: String) {
+        windowsColumn.addView(ui.label(text, 15f, Palette.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = 10, bottom = 6))
+    }
+
+    private fun buildOpenWindows() {
+        val controller = VisionSession.windows
         if (controller.windows.isEmpty()) {
             windowsColumn.addView(
                 ui.label("Открытых окон нет. Выберите приложение на вкладке «Приложения».", 14f, Palette.TEXT_DIM),
-                ui.lp(Ui.MATCH, Ui.WRAP, top = 12),
+                ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6),
             )
             return
         }
@@ -176,7 +182,71 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
             row.addView(ui.button("Закрыть", size = 13f) { controller.close(window) })
             windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
         }
-        windowsColumn.addView(ui.button("Закрыть все окна") { controller.closeAll() }, ui.lp(top = 10))
+        windowsColumn.addView(ui.button("Закрыть все окна") { controller.closeAll() }, ui.lp(top = 4, bottom = 6))
+    }
+
+    /** Every desktop, with what runs on it; the one in front is marked. */
+    private fun buildDesktopList() {
+        val controller = VisionSession.windows
+        for (index in 0 until controller.desktopCount) {
+            val window = controller.windows.firstOrNull { it.slot == index }
+            val row = ui.row()
+            val current = index == controller.activeDesktop
+            row.background = ui.rounded(if (current) Palette.CARD_PRESSED else Palette.CARD, 12f)
+            row.setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(8))
+            val name = "Стол ${index + 1}" + if (current) " · перед вами" else ""
+            val text = ui.column()
+            text.addView(ui.singleLine(ui.label(name, 15f)))
+            text.addView(ui.label(window?.title?.ifEmpty { null } ?: "пусто", 12f, Palette.TEXT_DIM), ui.lp(top = 3))
+            row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(
+                ui.button("Показать", size = 13f) {
+                    VisionSession.showDesktop(index)
+                    if (window != null) VisionSession.setLauncherVisible(false)
+                },
+                ui.lp(right = 8),
+            )
+            if (window != null) row.addView(ui.button("Закрыть", size = 13f) { controller.close(window) })
+            windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
+        }
+    }
+
+    /** Apps launched lately, to go back to or to close. */
+    private fun buildRecentApps(virtual: Boolean) {
+        val open = VisionSession.windows.windows.mapNotNull { it.packageName }.toSet()
+        val recent = VisionSession.prefs.recentApps
+            .filter { it !in open }
+            .mapNotNull { AppRepository.find(it) }
+            .take(MAX_RECENT_SHOWN)
+        sectionTitle(if (virtual) "Недавние приложения" else "Запущенные и недавние")
+        if (recent.isEmpty()) {
+            windowsColumn.addView(
+                ui.label("Здесь появятся приложения, открытые через Unreal Vision.", 14f, Palette.TEXT_DIM),
+                ui.lp(Ui.MATCH, Ui.WRAP),
+            )
+            return
+        }
+        val canClose = VisionSession.canCloseApps
+        for (entry in recent) {
+            val row = ui.row()
+            row.background = ui.rounded(Palette.CARD, 12f)
+            row.setPadding(ui.dp(10), ui.dp(6), ui.dp(8), ui.dp(6))
+            val icon = ImageView(context)
+            icon.setImageBitmap(entry.icon)
+            row.addView(icon, LayoutParams(ui.dp(36), ui.dp(36)))
+            row.addView(ui.singleLine(ui.label(entry.label, 15f)), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).also {
+                it.leftMargin = ui.dp(12)
+            })
+            row.addView(ui.button("Открыть", size = 13f) { VisionSession.launchApp(entry) }, ui.lp(right = 8))
+            if (canClose) row.addView(ui.button("Закрыть", size = 13f) { VisionSession.closeApp(entry.packageName) })
+            windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
+        }
+        if (!canClose) {
+            windowsColumn.addView(
+                ui.label("Закрывать приложения можно со встроенным доступом.", 12f, Palette.TEXT_DIM),
+                ui.lp(Ui.MATCH, Ui.WRAP, top = 4),
+            )
+        }
     }
 
     private inner class AppAdapter : BaseAdapter() {
@@ -222,12 +292,23 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
     companion object {
         private var lastTab = Tab.APPS
         private var lastSettingsScroll = 0f
+        private const val MAX_RECENT_SHOWN = 10
+
+        /** Set to true to have the launcher open on the list of running apps at its next refresh. */
+        var pendingRunning: Boolean? = null
+
+        /** Opens the list of running apps the next time a launcher is refreshed or built. */
+        fun openRunningNext() {
+            pendingRunning = true
+            lastTab = Tab.RUNNING
+        }
 
         val MODE_TITLES: List<Pair<WindowMode, String>> = listOf(
             WindowMode.NATIVE to "Прямой",
             WindowMode.VIRTUAL to "Экран",
             WindowMode.FLOATING to "Окна",
             WindowMode.SPLIT to "Сплит",
+            WindowMode.DESKTOPS to "Столы",
             WindowMode.MONO to "Мини",
         )
     }

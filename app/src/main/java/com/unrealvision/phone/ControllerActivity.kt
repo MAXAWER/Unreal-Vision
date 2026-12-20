@@ -7,9 +7,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -56,6 +58,10 @@ class ControllerActivity : Activity() {
     private val sessionListener: () -> Unit = { refresh() }
     private var darkApplied: Boolean? = null
     private var softApplied = false
+
+    /** The pocket lock as this screen last saw it, and whether touches are still being dropped. */
+    private var pocketApplied = false
+    private var dropTouches = false
 
     /** Opening the controller starts the session; merely coming back to it does not. */
     private var startRequested = false
@@ -167,6 +173,7 @@ class ControllerActivity : Activity() {
         bottomBar.setPadding(ui.dp(6), 0, ui.dp(6), ui.dp(8))
         addBarButton("◀\nНазад") { VisionSession.goBack() }
         addBarButton("⌂\nДомой") { VisionSession.goHome() }
+        addBarButton("⧉\nЗапущенные") { VisionSession.showAppSwitcher() }
         addBarButton("▦\nПриложения") { showAppPicker() }
         addBarButton("⌨\nТекст") { showTextDialog() }
         addBarButton("☾\nЭкран") { askScreenOff() }
@@ -218,6 +225,7 @@ class ControllerActivity : Activity() {
 
         val airMouse = prefs.controlMode == ControlMode.AIR_MOUSE
         touchpad.applySettings()
+        applyPocketLock(VisionSession.pocketLocked)
         touchpad.locked = VisionSession.pocketLocked
         touchpad.hint = when {
             VisionSession.pocketLocked -> HINT_POCKET
@@ -231,6 +239,36 @@ class ControllerActivity : Activity() {
         centerButton.visibility =
             if (VisionSession.canRecenterView && !VisionSession.screenOff) View.VISIBLE else View.GONE
         keyRow.visibility = if (VisionSession.canSendKeys && !VisionSession.screenOff) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * In a pocket nothing on this screen is to react: not the touchpad, and not the buttons
+     * around it either, which would switch modes or stop the session there. A touch that is
+     * under way when the lock comes is taken back from whatever it was on.
+     */
+    private fun applyPocketLock(locked: Boolean) {
+        if (locked == pocketApplied) return
+        pocketApplied = locked
+        if (!locked) return
+        dropTouches = true
+        val now = SystemClock.uptimeMillis()
+        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        cancel.source = InputDevice.SOURCE_TOUCHSCREEN
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (VisionSession.pocketLocked) {
+            dropTouches = true
+            return true
+        }
+        if (dropTouches) {
+            // A touch that began in the pocket is not picked up halfway.
+            if (event.actionMasked != MotionEvent.ACTION_DOWN) return true
+            dropTouches = false
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     /**
@@ -433,26 +471,31 @@ class ControllerActivity : Activity() {
         const val UNFOCUSED_FLAGS =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 
+        /** The gestures that work in every control mode. */
+        const val GESTURES_HINT =
+            "От левого или правого края внутрь — назад\n" +
+                "Снизу вверх — домой · снизу вверх и задержать — запущенные\n" +
+                "Три пальца влево/вправо — другое приложение\n" +
+                "Тап двумя — назад · тап тремя — домой · три удерживать — экран"
+
         const val HINT_TOUCHPAD =
             "Один палец — курсор, тап — нажатие\n" +
                 "Задержите палец — зажать и тянуть\n" +
                 "Два пальца — прокрутка и масштаб\n" +
-                "Тап двумя — назад · тап тремя — домой\n" +
-                "Три пальца удерживать — экран телефона"
+                GESTURES_HINT
 
         const val HINT_AIR_MOUSE =
             "Наведите телефон на экран, как пульт\n" +
                 "Тап — нажатие · задержите палец — тянуть\n" +
                 "Ведите пальцем — прокрутка\n" +
-                "Тап двумя — назад · тап тремя — домой\n" +
-                "Три пальца удерживать — экран телефона"
+                GESTURES_HINT
 
         const val HINT_HEAD =
             "Курсор ведёт голова — телефон можно убрать в карман\n" +
-                "Задержите курсор на месте — нажатие (кольцо у курсора)\n" +
+                "Кивок — разбудить курсор, ещё кивок — нажать\n" +
+                "Покачать головой — назад · курсор отдыхает сам\n" +
                 "Левый край картинки — панель: назад, домой, прокрутка\n" +
-                "С телефоном в руке: тап — нажатие, палец — прокрутка\n" +
-                "Три пальца удерживать — экран телефона"
+                "Громкость+ — нажатие (если включено в настройках)"
 
         const val HINT_HEAD_WAITING =
             "Нет данных гироскопа очков: разрешите доступ к очкам по USB\n" +
