@@ -30,9 +30,11 @@ import com.unrealvision.ui.Ui
 @SuppressLint("ViewConstructor")
 class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private val controller = VisionSession.windows
-    private val placeholderLayer = FrameLayout(context)
-    private val placeholders = ArrayList<TextView>()
+    private val screenLayer = FrameLayout(context)
+    private val frames = ArrayList<ScreenFrameView>()
     private val windowLayer = FrameLayout(context)
+    private val taskbarLayer = FrameLayout(context)
+    private val taskbars = ArrayList<TaskbarView>()
     private val divider = View(context)
     private val launcherHost = FrameLayout(context)
     private val message = TextView(context)
@@ -60,12 +62,14 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private var cursorDesktop = 0
     private var childrenWarped = false
     private val planeMatrix = Matrix()
+    private val launcherClip = android.graphics.Rect()
     private val flatValues = FloatArray(9)
 
     init {
         setBackgroundColor(Palette.BLACK)
-        addView(placeholderLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(screenLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(windowLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(taskbarLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         divider.visibility = View.GONE
         divider.setOnTouchListener(DividerDrag())
@@ -108,8 +112,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     /** Rebuilds what depends on the mode, the display size or the interface scale. */
     fun rebuild() {
         applySceneSize()
-        // The launcher and messages stay in the part of the scene that is in view by default.
-        val viewport = controller.homeArea
+        // The launcher and messages stay in the part of the scene that is in view by default (with
+        // several screens: the launcher on the one it was opened on, messages where the cursor is).
+        val viewport = controller.launcherArea
+        val home = controller.homeArea
         val density = controller.uiDensity
         if (density != builtDensity || launcher == null) {
             builtDensity = density
@@ -127,8 +133,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
             message.background = ui.rounded(Palette.CARD, 14f, Palette.ACCENT)
             message.setPadding(ui.dp(18), ui.dp(10), ui.dp(18), ui.dp(10))
             divider.background = ui.rounded(Palette.STROKE, 4f)
-            placeholderLayer.removeAllViews()
-            placeholders.clear()
+            screenLayer.removeAllViews()
+            frames.clear()
+            taskbarLayer.removeAllViews()
+            taskbars.clear()
         }
 
         val margin = ui.dp(20)
@@ -140,12 +148,23 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
         val messageParams = message.layoutParams as LayoutParams
         messageParams.gravity = Gravity.TOP or Gravity.START
-        messageParams.leftMargin = viewport.left + ui.dp(40)
-        messageParams.topMargin = viewport.top + ui.dp(30)
+        messageParams.leftMargin = home.left + ui.dp(40)
+        messageParams.topMargin = home.top + ui.dp(30)
         message.layoutParams = messageParams
-        message.maxWidth = viewport.width - ui.dp(80)
+        message.maxWidth = home.width - ui.dp(80)
 
         onWindowsChanged()
+    }
+
+    /** Several screens: the cursor went to another one; messages follow it there. */
+    fun onActiveScreenChanged() {
+        val home = controller.homeArea
+        val params = message.layoutParams as LayoutParams
+        params.leftMargin = home.left + ui.dp(40)
+        params.topMargin = home.top + ui.dp(30)
+        message.layoutParams = params
+        message.maxWidth = home.width - ui.dp(80)
+        applyDesktopWarps()
     }
 
     /** Brings the window views in line with the controller: which exist, where, in what order. */
@@ -168,7 +187,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         }
         val ordered = current.indices.all { windowLayer.getChildAt(it) === views[current[it]] }
         if (!ordered) for (window in current) views[window]?.bringToFront()
-        syncPlaceholders()
+        syncScreens()
 
         val dividerBounds = controller.dividerBounds()
         if (dividerBounds == null) {
@@ -187,37 +206,49 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         applyDesktopWarps()
     }
 
-    /** Empty desktops show what they are and open the launcher when clicked. */
-    private fun syncPlaceholders() {
+    /**
+     * Multi-display: an outline behind every screen (with a hint while it is empty) and a taskbar
+     * at its bottom.
+     */
+    private fun syncScreens() {
         val desktops = controller.mode == WindowMode.DESKTOPS && !controller.isSideBySide
         val count = if (desktops) controller.desktopCount else 0
-        while (placeholders.size < count) {
-            val index = placeholders.size
-            val view = TextView(context)
-            view.gravity = Gravity.CENTER
-            view.setTextColor(Palette.TEXT_DIM)
-            view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 18f * builtDensity)
-            view.text = "Стол ${index + 1}\nпусто — нажмите, чтобы открыть приложение"
-            view.background = ui.rounded(0xFF101317.toInt(), 18f, Palette.STROKE)
-            view.setOnClickListener { VisionSession.onEmptyDesktopClicked(index) }
-            placeholderLayer.addView(view, LayoutParams(0, 0))
-            placeholders += view
+        val bar = controller.taskbarHeight
+        while (frames.size > count) screenLayer.removeView(frames.removeAt(frames.size - 1))
+        while (taskbars.size > count) taskbarLayer.removeView(taskbars.removeAt(taskbars.size - 1))
+        while (frames.size < count) {
+            val view = ScreenFrameView(context, ui, frames.size)
+            screenLayer.addView(view, LayoutParams(0, 0))
+            frames += view
         }
-        for ((index, view) in placeholders.withIndex()) {
-            val shown = index < count && controller.windowOnDesktop(index) == null
-            view.visibility = if (shown) View.VISIBLE else View.GONE
-            if (!shown) continue
+        while (taskbars.size < count) {
+            val view = TaskbarView(context, ui, taskbars.size)
+            taskbarLayer.addView(view, LayoutParams(0, 0))
+            taskbars += view
+        }
+        for ((index, view) in frames.withIndex()) {
+            view.sync(controller.windowsOn(index).isEmpty(), builtDensity)
+            place(view, controller.desktopRect(index))
+        }
+        for ((index, view) in taskbars.withIndex()) {
             val rect = controller.desktopRect(index)
-            val params = view.layoutParams as LayoutParams
-            if (params.leftMargin != rect.left || params.topMargin != rect.top || params.width != rect.width || params.height != rect.height) {
-                params.gravity = Gravity.TOP or Gravity.START
-                params.leftMargin = rect.left
-                params.topMargin = rect.top
-                params.width = rect.width
-                params.height = rect.height
-                view.layoutParams = params
+            view.visibility = if (bar > 0) View.VISIBLE else View.GONE
+            if (bar > 0) {
+                place(view, IRect(rect.left, rect.bottom - bar, rect.right, rect.bottom))
+                view.sync(controller.windows, controller.focused)
             }
         }
+    }
+
+    private fun place(view: View, rect: IRect) {
+        val params = view.layoutParams as LayoutParams
+        if (params.leftMargin == rect.left && params.topMargin == rect.top && params.width == rect.width && params.height == rect.height) return
+        params.gravity = Gravity.TOP or Gravity.START
+        params.leftMargin = rect.left
+        params.topMargin = rect.top
+        params.width = rect.width
+        params.height = rect.height
+        view.layoutParams = params
     }
 
     fun onWindowContentResized(window: VdWindow) {
@@ -315,9 +346,15 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         if (warped) setWarp(null, true)
         val active = controller.activeDesktop
         for (view in views.values) applyPlane(view, view.window.slot, active)
-        for ((index, view) in placeholders.withIndex()) if (view.visibility == View.VISIBLE) applyPlane(view, index, active)
-        applyPlane(launcherHost, active, active)
-        launcherHost.clipBounds = controller.desktopRect(active).let { android.graphics.Rect(it.left, it.top, it.right, it.bottom) }
+        for ((index, view) in frames.withIndex()) applyPlane(view, index, active)
+        for ((index, view) in taskbars.withIndex()) applyPlane(view, index, active)
+        val launcherScreen = controller.launcherScreen
+        applyPlane(launcherHost, launcherScreen, active)
+        val clip = controller.desktopRect(launcherScreen)
+        if (launcherClip.left != clip.left || launcherClip.top != clip.top || launcherClip.right != clip.right || launcherClip.bottom != clip.bottom) {
+            launcherClip.set(clip.left, clip.top, clip.right, clip.bottom)
+            launcherHost.clipBounds = launcherClip
+        }
         applyPlane(message, active, active)
         applyPlane(dockView, active, active)
         applyPlane(cursor, if (desktopWarps == null) active else cursorDesktop, active)
@@ -356,9 +393,11 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private fun clearChildWarps() {
         childrenWarped = false
         for (view in views.values) resetPlane(view)
-        for (view in placeholders) resetPlane(view)
+        for (view in frames) resetPlane(view)
+        for (view in taskbars) resetPlane(view)
         resetPlane(launcherHost)
         launcherHost.clipBounds = null
+        launcherClip.setEmpty()
         resetPlane(message)
         resetPlane(dockView)
         resetPlane(cursor)

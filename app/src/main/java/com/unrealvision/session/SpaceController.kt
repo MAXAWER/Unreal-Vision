@@ -6,7 +6,7 @@ import com.unrealvision.Stabilization
 import com.unrealvision.core.Size
 import com.unrealvision.core.glasses.ImuSample
 import com.unrealvision.core.input.OneEuroFilter
-import com.unrealvision.core.layout.DesktopLayout
+import com.unrealvision.core.layout.ScreenLayout
 import com.unrealvision.core.tracking.HeadTracker
 import com.unrealvision.core.tracking.Quat
 import com.unrealvision.core.tracking.ScreenAnchor
@@ -38,7 +38,6 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     private val walk = WalkDetector()
     private val rawHead = Quat()
     private val head = Quat()
-    private val previousRaw = Quat()
     private var hasPrevious = false
     private var speed = 0.0
     private val matrix = FloatArray(9)
@@ -62,14 +61,18 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     private var appliedDisplay = Size(0, 0)
 
     // Desktops.
-    private var desktops: DesktopLayout? = null
+    private var desktops: ScreenLayout? = null
+    private var gapAngle = Math.toRadians(3.0)
     private var frontDesktop = 0
     private var arcYaw = 0.0
     private var arcPitch = 0.0
+    private var arcPlaced = false
     private val turned = DoubleArray(9)
     private val combined = DoubleArray(9)
-    private val planeMatrices = Array(DesktopLayout.MAX_COUNT) { FloatArray(9) }
-    private val planeVisible = BooleanArray(DesktopLayout.MAX_COUNT)
+    private val planeMatrices = Array(ScreenLayout.MAX_SCREENS) { FloatArray(9) }
+    private val planeVisible = BooleanArray(ScreenLayout.MAX_SCREENS)
+    private val planeMiss = DoubleArray(ScreenLayout.MAX_SCREENS)
+    private val rates = DoubleArray(3)
     private var shownMatrices: Array<FloatArray> = emptyArray()
 
     /** True while the scene is being drawn through the head's pose. */
@@ -136,6 +139,8 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     /** Puts the screen straight ahead again (desktops: the one in front, [desktop] if given). */
     fun recenter(desktop: Int = frontDesktop) {
         frontDesktop = desktop.coerceAtLeast(0)
+        // The screen asked for stands straight ahead at once, not after a turn.
+        arcPlaced = false
         anchor.recenter()
         hasPrevious = false
         filterX.reset()
@@ -155,7 +160,17 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
      * through a [display] of that size, with the head used as a pointer or not, and laid out as
      * [desktopLayout] when that is given.
      */
-    fun configure(scene: Size, display: Size, headPointer: Boolean, desktopLayout: DesktopLayout? = null) {
+    /** Whether screen [index] of the multi-display mode is in sight right now. */
+    fun screenVisible(index: Int): Boolean = !stabilizing || desktops == null || planeVisible.getOrNull(index) == true
+
+    fun configure(
+        scene: Size,
+        display: Size,
+        headPointer: Boolean,
+        desktopLayout: ScreenLayout? = null,
+        screenGap: Double = gapAngle,
+    ) {
+        gapAngle = screenGap
         pointing = headPointer
         signPitch = if (prefs.stabInvertPitch) -1f else 1f
         signYaw = if (prefs.stabInvertYaw) -1f else 1f
@@ -184,9 +199,9 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         if (desktopLayout != null) {
             // The arrangement may be turned to bring one desktop to the front; the far side is
             // then further away.
-            val turnX = abs(desktopLayout.yaw(frontDesktop.coerceIn(0, desktopLayout.count - 1), focal, DESKTOP_GAP))
-            halfX = desktopLayout.halfSpanX(focal, DESKTOP_GAP) + turnX
-            halfY = desktopLayout.halfSpanY(focal, DESKTOP_GAP)
+            val front = frontDesktop.coerceIn(0, desktopLayout.count - 1)
+            halfX = desktopLayout.halfSpanX(focal, gapAngle) + abs(desktopLayout.yaw(front, focal, gapAngle))
+            halfY = desktopLayout.halfSpanY(focal, gapAngle) + abs(desktopLayout.pitch(front, focal, gapAngle))
         } else {
             halfX = atan(scene.width / 2.0 / focal)
             halfY = atan(scene.height / 2.0 / focal)
@@ -197,6 +212,16 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         val roamX = max(0.0, halfX - displayHalfX)
         val roamY = max(0.0, halfY - displayHalfY)
         val oversized = desktopLayout != null || scene.width > display.width || scene.height > display.height
+        if (desktopLayout != null) {
+            // Screens around the user stay where they are while the head looks over them, also
+            // up and down; only turning well past their ends brings them along. Nothing re-centres
+            // them by itself: they are meant to stay put.
+            anchor.recenterOnLeave = false
+            anchor.autoRecenterSeconds = 0.0
+            anchor.leashX = max(roamX + DESKTOP_ROAM_MARGIN, MIN_DESKTOP_LEASH)
+            anchor.leashY = max(roamY + DESKTOP_ROAM_MARGIN, MIN_DESKTOP_LEASH)
+            return
+        }
         when {
             headPointer -> {
                 // The screen must hold still while the head points at it; it only comes along
@@ -285,17 +310,18 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
      */
     private fun steady(dtSeconds: Double) {
         val dt = dtSeconds.coerceIn(0.001, 0.1)
-        if (hasPrevious) {
-            val turn = previousRaw.angleTo(rawHead) / dt
-            speed += (turn - speed) * (1.0 - exp(-dt / SPEED_SECONDS))
-        }
-        previousRaw.set(rawHead)
+        // How fast the head really turns, from the gyroscope: steadier than differences of poses.
+        tracker.rates(rates)
+        val turn = kotlin.math.sqrt(rates[0] * rates[0] + rates[1] * rates[1] + rates[2] * rates[2])
+        speed += (turn - speed) * (1.0 - exp(-dt / SPEED_SECONDS))
         val level = if (walk.walking) 3 else smoothing
         if (level <= 0 || !hasPrevious) {
             head.set(rawHead)
             hasPrevious = true
             return
         }
+        // Tremor and vibration are slow and small and are smoothed away; any real turn opens the
+        // filter almost at once, so the screens stay fixed in space while the head moves.
         val cutoff = SMOOTH_CUTOFF[level] + SMOOTH_BETA[level] * speed
         val alpha = 1.0 / (1.0 + 1.0 / (2.0 * PI * cutoff * dt))
         head.setSlerp(head, rawHead, alpha)
@@ -351,51 +377,68 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
 
     private fun frameDesktops(
         scene: GlassesScene,
-        layout: DesktopLayout,
+        layout: ScreenLayout,
         focal: Double,
         display: Size,
         dtSeconds: Double,
         cursorDesktop: Int,
     ) {
         val count = layout.count
-        // Bring the desktop asked for to the front, gradually.
+        // Bring the screen asked for to the front: at once after centring, gradually otherwise.
         val front = frontDesktop.coerceIn(0, count - 1)
-        val keep = exp(-dtSeconds.coerceIn(0.0, 0.1) / ARC_TURN_SECONDS)
-        arcYaw = layout.yaw(front, focal, DESKTOP_GAP) + (arcYaw - layout.yaw(front, focal, DESKTOP_GAP)) * keep
-        arcPitch = layout.pitch(front, focal, DESKTOP_GAP) + (arcPitch - layout.pitch(front, focal, DESKTOP_GAP)) * keep
+        val targetYaw = layout.yaw(front, focal, gapAngle)
+        val targetPitch = layout.pitch(front, focal, gapAngle)
+        if (!arcPlaced) {
+            arcYaw = targetYaw
+            arcPitch = targetPitch
+            arcPlaced = true
+        } else {
+            val keep = exp(-dtSeconds.coerceIn(0.0, 0.1) / ARC_TURN_SECONDS)
+            arcYaw = targetYaw + (arcYaw - targetYaw) * keep
+            arcPitch = targetPitch + (arcPitch - targetPitch) * keep
+        }
 
         val reach = atan(hypot(display.width / 2.0, display.height / 2.0) / focal)
         var best = -1
-        var bestFacing = -2.0
-        var currentFacing = -2.0
+        var bestMiss = Double.MAX_VALUE
         for (index in 0 until count) {
-            ScreenProjection.turned(layout.yaw(index, focal, DESKTOP_GAP) - arcYaw, layout.pitch(index, focal, DESKTOP_GAP) - arcPitch, turned)
-            ScreenProjection.multiply(anchor.relative, turned, combined)
+            planeRotation(layout, index, focal)
             val rect = layout.rect(index)
+            val originX = layout.planeOriginX(index)
+            val originY = layout.planeOriginY(index)
             val m = planeMatrices[index]
-            ScreenProjection.planeToDisplay(combined, focal, rect.centerX.toDouble(), rect.centerY.toDouble(), display.width, display.height, m)
+            ScreenProjection.planeToDisplay(combined, focal, originX, originY, display.width, display.height, m)
             val depth = ScreenProjection.minDepth(m, rect.left.toDouble(), rect.top.toDouble(), rect.right.toDouble(), rect.bottom.toDouble())
-            val facing = ScreenProjection.facing(combined)
-            val angle = acos(facing.coerceIn(-1.0, 1.0))
-            planeVisible[index] = depth > MIN_DEPTH && angle < 2 * reach + SIGHT_MARGIN
-            if (facing > bestFacing) {
-                bestFacing = facing
+            // How far the view's centre is from this screen, in focal lengths: 0 when on it.
+            var miss = Double.MAX_VALUE
+            if (ScreenProjection.gazeOnPlane(combined, focal, originX, originY, 1.0, point)) {
+                val dx = maxOf(rect.left - point[0], 0f, point[0] - rect.right)
+                val dy = maxOf(rect.top - point[1], 0f, point[1] - rect.bottom)
+                miss = hypot(dx.toDouble(), dy.toDouble()) / focal
+            }
+            planeMiss[index] = miss
+            val angleToCentre = viewAngleTo(layout, index, focal)
+            planeVisible[index] = depth > MIN_DEPTH && angleToCentre < reach + screenHalfDiagonal(layout, index, focal) + SIGHT_MARGIN
+            if (miss < bestMiss) {
+                bestMiss = miss
                 best = index
             }
-            if (index == facingDesktop) currentFacing = facing
         }
-        // A desktop is only let go of once another one is faced clearly more squarely.
-        if (facingDesktop !in 0 until count || bestFacing - currentFacing > FACING_HYSTERESIS) facingDesktop = best
+        // The screen looked at only changes once another one is clearly nearer to the view's
+        // centre, so that looking at the gap between two does not flip between them.
+        val current = facingDesktop
+        if (current !in 0 until count || planeMiss[best] + FACING_MARGIN < planeMiss[current]) facingDesktop = best
         if (shownMatrices.size != count) shownMatrices = Array(count) { planeMatrices[it] }
         scene.setDesktopWarps(shownMatrices, planeVisible, cursorDesktop.coerceIn(0, count - 1))
 
         gazeValid = false
-        val target = cursorDesktop.coerceIn(0, count - 1)
-        if (pointing && planeVisible[target]) {
-            ScreenProjection.turned(layout.yaw(target, focal, DESKTOP_GAP) - arcYaw, layout.pitch(target, focal, DESKTOP_GAP) - arcPitch, turned)
-            ScreenProjection.multiply(anchor.relative, turned, combined)
+        // The head points on the screen it faces.
+        val target = facingDesktop
+        if (pointing && target in 0 until count && planeVisible[target]) {
+            planeRotation(layout, target, focal)
             val rect = layout.rect(target)
-            if (ScreenProjection.gazeOnPlane(combined, focal, rect.centerX.toDouble(), rect.centerY.toDouble(), pointerGain(), point)) {
+            if (ScreenProjection.gazeOnPlane(combined, focal, layout.planeOriginX(target), layout.planeOriginY(target), pointerGain(), point)) {
+                gazeScreen = target
                 filterGaze(
                     point[0].coerceIn(rect.left.toFloat(), rect.right - 1f),
                     point[1].coerceIn(rect.top.toFloat(), rect.bottom - 1f),
@@ -407,6 +450,38 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         filterX.reset()
         filterY.reset()
     }
+
+    /** Fills [combined] with screen [index]'s plane as seen from the head. */
+    private fun planeRotation(layout: ScreenLayout, index: Int, focal: Double) {
+        ScreenProjection.turned(
+            layout.planeYaw(index, focal, gapAngle) - arcYaw,
+            layout.planePitch(index, focal, gapAngle) - arcPitch,
+            turned,
+        )
+        ScreenProjection.multiply(anchor.relative, turned, combined)
+    }
+
+    /** Angle between the view's centre and the centre of screen [index]. */
+    private fun viewAngleTo(layout: ScreenLayout, index: Int, focal: Double): Double {
+        // The screen's centre in the arrangement's frame, then in the head's.
+        val yaw = layout.yaw(index, focal, gapAngle) - arcYaw
+        val pitch = layout.pitch(index, focal, gapAngle) - arcPitch
+        val x = kotlin.math.sin(yaw) * kotlin.math.cos(pitch)
+        val y = kotlin.math.sin(pitch)
+        val z = -kotlin.math.cos(yaw) * kotlin.math.cos(pitch)
+        val r = anchor.relative
+        val hz = r[6] * x + r[7] * y + r[8] * z
+        return acos((-hz).coerceIn(-1.0, 1.0))
+    }
+
+    private fun screenHalfDiagonal(layout: ScreenLayout, index: Int, focal: Double): Double {
+        val size = layout.size(index)
+        return atan(hypot(size.width / 2.0, size.height / 2.0) / focal)
+    }
+
+    /** The screen the head points on while [gazeValid]. */
+    var gazeScreen = -1
+        private set
 
     private fun filterGaze(x: Float, y: Float, dtSeconds: Double) {
         val dt = dtSeconds.toFloat().coerceIn(0.001f, 0.1f)
@@ -461,10 +536,14 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         val MIN_LEASH = Math.toRadians(1.0)
         val SIGHT_MARGIN = Math.toRadians(4.0)
 
-        /** Angle between neighbouring desktops. */
-        val DESKTOP_GAP = Math.toRadians(3.0)
         const val ARC_TURN_SECONDS = 0.18
-        const val FACING_HYSTERESIS = 0.004
+
+        /** A screen counts as looked at once the view is this much nearer to it (focal lengths). */
+        const val FACING_MARGIN = 0.05
+
+        /** Screens around the user follow only when the head turns this far past their ends. */
+        val DESKTOP_ROAM_MARGIN = Math.toRadians(25.0)
+        val MIN_DESKTOP_LEASH = Math.toRadians(30.0)
 
         /**
          * Smallest depth of a scene corner, in focal lengths, at which the scene is still drawn.
@@ -474,9 +553,9 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
 
         // Steadying against tremor, per level: cut-off at rest (Hz), and how much it opens up per
         // radian per second of real head movement.
-        val SMOOTH_CUTOFF = doubleArrayOf(0.0, 8.0, 4.0, 2.0)
-        val SMOOTH_BETA = doubleArrayOf(0.0, 6.0, 4.0, 2.5)
-        const val SPEED_SECONDS = 0.05
+        val SMOOTH_CUTOFF = doubleArrayOf(0.0, 6.0, 3.0, 1.5)
+        val SMOOTH_BETA = doubleArrayOf(0.0, 90.0, 60.0, 30.0)
+        const val SPEED_SECONDS = 0.015
 
         // Steadies the head pointer: firm against tremor at rest, light while moving.
         const val GAZE_MIN_CUTOFF = 1.4f

@@ -17,6 +17,7 @@ import android.widget.TextView
 import com.unrealvision.WindowMode
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
 
@@ -39,6 +40,7 @@ class VdWindowView(
     private var grip: View? = null
     private var builtForMode: WindowMode? = null
     private var builtBarHeight = -1
+    private var builtFloating = false
     private var focusedLook: Boolean? = null
 
     init {
@@ -50,9 +52,17 @@ class VdWindowView(
     /** Brings the view in line with the window's state and the controller's mode. */
     fun sync() {
         val barHeight = controller.titleBarHeight
-        if (builtForMode != controller.mode || builtBarHeight != barHeight) buildChrome(barHeight)
+        val floatingNow = controller.mode == WindowMode.DESKTOPS && window.state == WindowState.FLOATING
+        if (builtForMode != controller.mode || builtBarHeight != barHeight || builtFloating != floatingNow) {
+            builtFloating = floatingNow
+            buildChrome(barHeight)
+        }
         titleLabel?.let { if (it.text.toString() != window.title) it.text = window.title }
-        maximizeButton?.text = if (window.restoreBounds != null) "❐" else "▢"
+        maximizeButton?.text = when {
+            controller.mode == WindowMode.DESKTOPS -> if (window.state == WindowState.MAXIMIZED) "❐" else "▢"
+            window.restoreBounds != null -> "❐"
+            else -> "▢"
+        }
 
         val params = layoutParams as? LayoutParams ?: LayoutParams(0, 0)
         val bounds = window.bounds
@@ -95,11 +105,26 @@ class VdWindowView(
         if (barHeight <= 0) return
 
         val floating = controller.mode == WindowMode.FLOATING
+        val desktops = controller.mode == WindowMode.DESKTOPS
         val bar = ui.row()
         bar.setBackgroundColor(Palette.CARD)
         bar.setPadding(ui.dp(10), 0, 0, 0)
         val title = ui.singleLine(ui.label(window.title, 12f, Palette.TEXT_DIM))
         bar.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        val buttonSize = LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight)
+        if (desktops) {
+            // As on a desktop: halves, whole screen, the next screen, close.
+            bar.addView(barButton("◧") { controller.setWindowState(window, WindowState.LEFT) }, buttonSize)
+            bar.addView(barButton("◨") { controller.setWindowState(window, WindowState.RIGHT) }, LinearLayout.LayoutParams(buttonSize))
+            val maximize = barButton("▢") {
+                controller.setWindowState(window, if (window.state == WindowState.MAXIMIZED) WindowState.FLOATING else WindowState.MAXIMIZED)
+            }
+            bar.addView(maximize, LinearLayout.LayoutParams(buttonSize))
+            maximizeButton = maximize
+            if (controller.desktopCount > 1) {
+                bar.addView(barButton("⇆") { VisionSession.moveWindowToNextScreen(window) }, LinearLayout.LayoutParams(buttonSize))
+            }
+        }
         if (floating) {
             val maximize = barButton("▢") { controller.toggleMaximize(window) }
             bar.addView(maximize, LinearLayout.LayoutParams(barHeight + ui.dp(8), barHeight))
@@ -111,7 +136,7 @@ class VdWindowView(
         titleBar = bar
         titleLabel = title
 
-        if (floating) {
+        if (floating || (desktops && window.state == WindowState.FLOATING)) {
             val handle = ResizeGrip(context)
             val size = ui.dp(22)
             val params = LayoutParams(size, size)
@@ -130,20 +155,44 @@ class VdWindowView(
         return view
     }
 
-    /** Dragging the title bar moves a floating window; touching it focuses the window. */
+    /**
+     * Dragging the title bar moves a floating window; touching it focuses the window. With several
+     * screens the window follows the pointer from screen to screen, comes loose when it filled
+     * its screen, and snaps to a half or the whole screen when let go at an edge; a double tap
+     * fills the screen or lets go of it.
+     */
     private inner class TitleDrag : OnTouchListener {
         private var lastX = 0f
         private var lastY = 0f
+        private var downX = 0f
+        private var downY = 0f
+        private var grabX = 0f
+        private var grabY = 0f
+        private var dragging = false
+        private var lastTapAt = 0L
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            val desktops = controller.mode == WindowMode.DESKTOPS
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     lastX = event.rawX
                     lastY = event.rawY
+                    downX = event.rawX
+                    downY = event.rawY
+                    grabX = event.x
+                    grabY = event.y
+                    dragging = false
                     controller.focus(window)
                 }
-                MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_MOVE -> if (desktops) {
+                    if (!dragging && kotlin.math.hypot(event.rawX - downX, event.rawY - downY) > ui.dp(14)) dragging = true
+                    if (dragging) {
+                        val width = window.bounds.width
+                        controller.dragWindow(window, event.rawX, event.rawY, grabX, grabY)
+                        grabX = controller.grabAfterDrag(window, grabX, width)
+                    }
+                } else {
                     val dx = (event.rawX - lastX).toInt()
                     val dy = (event.rawY - lastY).toInt()
                     if (dx != 0 || dy != 0) {
@@ -152,9 +201,34 @@ class VdWindowView(
                         controller.moveBy(window, dx, dy)
                     }
                 }
+                MotionEvent.ACTION_UP -> if (desktops) {
+                    if (dragging) {
+                        controller.finishWindowDrag(window, event.rawX, event.rawY)
+                    } else {
+                        val now = event.eventTime
+                        if (now - lastTapAt < DOUBLE_TAP_MS) {
+                            controller.setWindowState(
+                                window,
+                                if (window.state == WindowState.MAXIMIZED) WindowState.FLOATING else WindowState.MAXIMIZED,
+                            )
+                            lastTapAt = 0L
+                        } else {
+                            lastTapAt = now
+                        }
+                    }
+                    dragging = false
+                }
+                MotionEvent.ACTION_CANCEL -> if (desktops && dragging) {
+                    controller.finishWindowDrag(window, lastX, lastY)
+                    dragging = false
+                }
             }
             return true
         }
+    }
+
+    private companion object {
+        const val DOUBLE_TAP_MS = 350L
     }
 
     /** The corner handle of a floating window. */

@@ -133,7 +133,11 @@ class ControllerActivity : Activity() {
         val chips = ui.row()
         chips.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(4))
         for ((mode, title) in LauncherView.MODE_TITLES) {
-            val chip = ui.chip(title, false, 13f) { VisionSession.setMode(mode) }
+            val chip = ui.chip(title, false, 13f) {
+                // The multi-display mode is chosen in its own menu: how many screens, where, which shape.
+                if (mode == WindowMode.DESKTOPS) startActivity(Intent(this, MultiDisplayActivity::class.java))
+                else VisionSession.setMode(mode)
+            }
             modeChips[mode] = chip
             chips.addView(chip, ui.lp(right = 8))
         }

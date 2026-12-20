@@ -8,11 +8,15 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
 import com.unrealvision.core.clamp
-import com.unrealvision.core.layout.DesktopLayout
+import com.unrealvision.core.layout.ScreenLayout
+import com.unrealvision.core.tracking.ScreenProjection
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.privileged.PrivilegedService
 import com.unrealvision.ui.AppEntry
+
+/** How a window of the multi-display mode sits on its screen. */
+enum class WindowState { MAXIMIZED, LEFT, RIGHT, FLOATING }
 
 /** One app window on the glasses: a virtual display plus where its picture is drawn. */
 class VdWindow(val key: Int) {
@@ -31,8 +35,14 @@ class VdWindow(val key: Int) {
     var title = ""
     var packageName: String? = null
 
-    /** Split screen: 0 = left pane, 1 = right pane. */
+    /** Split screen: 0 = left pane, 1 = right pane. Multi-display: the screen the window is on. */
     var slot = 0
+
+    /** Multi-display: how the window sits on its screen. */
+    var state = WindowState.MAXIMIZED
+
+    /** Multi-display: the frame of the window while it floats, kept for when it floats again. */
+    var floatBounds: IRect? = null
 
     /** Floating: the frame to return to when un-maximising. */
     var restoreBounds: IRect? = null
@@ -113,27 +123,41 @@ class WindowController(private val prefs: Prefs) {
     /** Size of the scene the windows live in; the display shows all of it, or a part. */
     val sceneSize: Size
         get() {
-            if (mode == WindowMode.DESKTOPS && !isSideBySide) return desktops.canvas
+            if (mode == WindowMode.DESKTOPS && !isSideBySide) return screens.canvas
             val scale = sceneScale
             if (scale == 100) return displaySize
             return Size((displaySize.width * scale / 100).alignDown(2), (displaySize.height * scale / 100).alignDown(2))
         }
 
-    // ------------------------------------------------------------ desktops
+    // ------------------------------------------------------------ multi-display
 
-    val desktopCount: Int get() = prefs.desktopCount.coerceIn(DesktopLayout.MIN_COUNT, DesktopLayout.MAX_COUNT)
+    val desktopCount: Int get() = prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
 
-    /** Where the desktops lie on the scene, and where they stand in space. */
-    val desktops: DesktopLayout
-        get() = DesktopLayout(
-            desktopCount,
-            prefs.desktopRows.coerceIn(1, 2),
-            physicalViewport.let { Size(it.width, it.height) },
-            (DESKTOP_GAP_DP * uiDensity).toInt().alignDown(2),
-        )
+    /** Angle between neighbouring screens. */
+    val screenGapAngle: Double get() = Math.toRadians(prefs.desktopGap.coerceIn(0, 15).toDouble())
 
-    /** The desktop in front: the one looked at, or the one shown when the head is not tracked. */
-    var activeDesktop: Int = prefs.desktopCurrent.coerceIn(0, DesktopLayout.MAX_COUNT - 1)
+    /** Focal length of the glasses in pixels, for laying screens out by angle. */
+    val focal: Double
+        get() = ScreenProjection.focalLength(displaySize.width, displaySize.height, prefs.glassesFov.toFloat())
+
+    /** Where the screens lie on the scene, and where they stand in space. */
+    val screens: ScreenLayout
+        get() {
+            val view = physicalViewport.let { Size(it.width, it.height) }
+            // On a flat wall the gap is the same in pixels as it is in angle on an arc.
+            val gap = (focal * kotlin.math.tan(screenGapAngle)).toInt().coerceAtLeast(MIN_SCREEN_GAP).alignDown(2)
+            val key = "${prefs.desktopCount}|${prefs.desktopScreensText}|${prefs.desktopArrangement}|$view|$gap"
+            cachedScreens?.let { if (key == cachedScreensKey) return it }
+            val layout = ScreenLayout(prefs.desktopScreens, prefs.desktopArrangement, view, gap)
+            cachedScreens = layout
+            cachedScreensKey = key
+            return layout
+        }
+    private var cachedScreens: ScreenLayout? = null
+    private var cachedScreensKey = ""
+
+    /** The screen in front: the one the cursor is on. */
+    var activeDesktop: Int = prefs.desktopCurrent.coerceIn(0, ScreenLayout.MAX_SCREENS - 1)
         set(value) {
             val next = value.coerceIn(0, desktopCount - 1)
             if (field == next) return
@@ -141,17 +165,125 @@ class WindowController(private val prefs: Prefs) {
             prefs.desktopCurrent = next
         }
 
-    fun desktopRect(index: Int): IRect = desktops.rect(index.coerceIn(0, desktopCount - 1))
+    /** The screen the launcher is shown on. */
+    var launcherScreen: Int = 0
+        set(value) {
+            field = value.coerceIn(0, desktopCount - 1)
+        }
 
-    fun windowOnDesktop(index: Int): VdWindow? = windows.firstOrNull { it.slot == index }
+    /** The screen that stands straight ahead after centring. */
+    val primaryScreen: Int
+        get() = prefs.desktopPrimary.takeIf { it in 0 until desktopCount } ?: ((desktopCount - 1) / 2)
 
-    /** The frame of desktop [index]'s window: the content keeps its aspect, a title bar on top. */
-    private fun desktopWindowBounds(index: Int): IRect {
-        val rect = desktopRect(index)
-        val bar = titleBarHeight
-        val content = IRect(rect.left, rect.top + bar, rect.right, rect.bottom)
-        val fitted = SceneLayout.fitAspect(content, prefs.virtualWidth, prefs.virtualHeight)
-        return IRect(fitted.left, fitted.top - bar, fitted.right, fitted.bottom)
+    /** Height of the taskbar at the bottom of every screen; 0 without one. */
+    val taskbarHeight: Int
+        get() = if (mode == WindowMode.DESKTOPS && prefs.desktopTaskbar) (TASKBAR_DP * uiDensity).toInt() else 0
+
+    fun desktopRect(index: Int): IRect = screens.rect(index.coerceIn(0, desktopCount - 1))
+
+    /** Screen [index] without its taskbar: where its windows go. */
+    fun usableRect(index: Int): IRect = screens.usable(index.coerceIn(0, desktopCount - 1), taskbarHeight)
+
+    fun windowsOn(index: Int): List<VdWindow> = windows.filter { it.slot == index }
+
+    /** The frame a window of [state] gets on screen [index]. */
+    private fun frameFor(window: VdWindow, index: Int): IRect {
+        val area = usableRect(index)
+        val half = area.width / 2
+        val gap = splitGap / 2
+        return when (window.state) {
+            WindowState.MAXIMIZED -> area
+            WindowState.LEFT -> IRect(area.left, area.top, area.left + half - gap, area.bottom)
+            WindowState.RIGHT -> IRect(area.left + half + gap, area.top, area.right, area.bottom)
+            WindowState.FLOATING -> {
+                val start = window.floatBounds ?: SceneLayout.cascade(
+                    area, windowsOn(index).indexOf(window).coerceAtLeast(0),
+                    minOf(area.width * 2 / 3, prefs.floatWidth.coerceAtLeast(SceneLayout.MIN_WINDOW_EDGE)),
+                    minOf(area.height * 2 / 3, prefs.floatHeight + titleBarHeight),
+                )
+                fitInside(start, area)
+            }
+        }
+    }
+
+    /** [rect] moved (and if need be shrunk) so that it lies wholly inside [area]. */
+    private fun fitInside(rect: IRect, area: IRect): IRect {
+        val width = rect.width.coerceIn(SceneLayout.MIN_WINDOW_EDGE.coerceAtMost(area.width), area.width)
+        val height = rect.height.coerceIn(SceneLayout.MIN_WINDOW_EDGE.coerceAtMost(area.height), area.height)
+        val left = rect.left.coerceIn(area.left, area.right - width)
+        val top = rect.top.coerceIn(area.top, area.bottom - height)
+        return IRect.ofSize(left, top, width, height)
+    }
+
+    /** Multi-display: puts [window] in [state] on its screen. */
+    fun setWindowState(window: VdWindow, state: WindowState) {
+        if (window !in windows || mode != WindowMode.DESKTOPS) return
+        if (window.state == WindowState.FLOATING) window.floatBounds = window.bounds
+        window.state = state
+        focus(window)
+        relayout()
+    }
+
+    /** Multi-display: moves [window] to screen [index], keeping how it sits there. */
+    fun moveToScreen(window: VdWindow, index: Int) {
+        if (window !in windows || mode != WindowMode.DESKTOPS) return
+        val target = index.mod(desktopCount)
+        if (window.state == WindowState.FLOATING) {
+            val from = desktopRect(window.slot)
+            val to = desktopRect(target)
+            window.floatBounds = window.bounds.offset(to.left - from.left, to.top - from.top)
+        }
+        window.slot = target
+        focus(window)
+        relayout()
+    }
+
+    /**
+     * Multi-display: drags [window] by its title bar so that the bar stays under the pointer at
+     * ([x], [y]), [grabX] / [grabY] from the window's corner. A window that fills its screen or a
+     * half comes loose first, as on a desktop; it goes to whichever screen the pointer is on.
+     */
+    fun dragWindow(window: VdWindow, x: Float, y: Float, grabX: Float, grabY: Float) {
+        if (window !in windows || mode != WindowMode.DESKTOPS) return
+        val layout = screens
+        val screen = layout.screenAt(x, y).takeIf { it >= 0 } ?: window.slot
+        var grabLeft = grabX
+        if (window.state != WindowState.FLOATING) {
+            // Torn off: a smaller window, held at the same share of its width.
+            val area = usableRect(screen)
+            val width = minOf(area.width * 2 / 3, window.bounds.width)
+            val height = minOf(area.height * 2 / 3, window.bounds.height)
+            grabLeft = if (window.bounds.width > 0) grabX * width / window.bounds.width else grabX
+            window.state = WindowState.FLOATING
+            window.bounds = IRect.ofSize(window.bounds.left, window.bounds.top, width, height)
+        }
+        window.slot = screen
+        val moved = IRect.ofSize((x - grabLeft).toInt(), (y - grabY).toInt(), window.bounds.width, window.bounds.height)
+        window.bounds = fitInside(moved, usableRect(screen))
+        window.floatBounds = window.bounds
+        listener?.onWindowsChanged()
+    }
+
+    /** Where the [dragWindow] grab point lies after tearing off, for the next move. */
+    fun grabAfterDrag(window: VdWindow, grabX: Float, oldWidth: Int): Float =
+        if (oldWidth > 0 && window.bounds.width != oldWidth) grabX * window.bounds.width / oldWidth else grabX
+
+    /**
+     * Multi-display: a drag of [window] ended with the pointer at ([x], [y]). Let go at the left
+     * or right edge of a screen it fills that half, at the top edge the whole screen; anywhere
+     * else it stays where it is. The picture is then made sharp at its new size.
+     */
+    fun finishWindowDrag(window: VdWindow, x: Float, y: Float) {
+        if (window !in windows || mode != WindowMode.DESKTOPS) return
+        val rect = desktopRect(window.slot)
+        val edge = (SNAP_EDGE_DP * uiDensity)
+        window.state = when {
+            y < rect.top + edge -> WindowState.MAXIMIZED
+            x < rect.left + edge -> WindowState.LEFT
+            x >= rect.right - edge -> WindowState.RIGHT
+            else -> WindowState.FLOATING
+        }
+        relayout()
     }
 
     /** The part of the display's frame one eye's picture lives in. */
@@ -172,7 +304,7 @@ class WindowController(private val prefs: Prefs) {
     /** The display-sized middle of the viewport: what is in view while the head faces the scene. */
     val homeArea: IRect
         get() {
-            if (mode == WindowMode.DESKTOPS && !isSideBySide) return desktopRect(activeDesktop)
+            if (mode == WindowMode.DESKTOPS && !isSideBySide) return usableRect(activeDesktop)
             val area = viewport
             val physical = physicalViewport
             if (area.width <= physical.width && area.height <= physical.height) return area
@@ -183,6 +315,10 @@ class WindowController(private val prefs: Prefs) {
                 physical.height,
             )
         }
+
+    /** Where the launcher goes: in view by default, or on its screen. */
+    val launcherArea: IRect
+        get() = if (mode == WindowMode.DESKTOPS && !isSideBySide) usableRect(launcherScreen) else homeArea
 
     /** The viewport after the user's "screen size" and "screen position" settings. */
     val workspace: IRect
@@ -216,14 +352,20 @@ class WindowController(private val prefs: Prefs) {
             WindowMode.VIRTUAL, WindowMode.MONO -> 1
             WindowMode.SPLIT -> 2
             WindowMode.FLOATING -> MAX_FLOATING
-            WindowMode.DESKTOPS -> desktopCount
+            WindowMode.DESKTOPS -> MAX_DESKTOP_WINDOWS
         }
         val ordered = listOfNotNull(focused) + windows.filter { it !== focused }
         for (extra in ordered.drop(capacity)) release(extra)
         if (newMode == WindowMode.DESKTOPS) {
-            // The focused app goes on the desktop in front, the others next to it.
-            val front = activeDesktop.coerceIn(0, desktopCount - 1)
-            ordered.take(capacity).forEachIndexed { index, window -> window.slot = (front + index) % desktopCount }
+            // The focused app goes on the screen in front, the others on the next ones, each filling it.
+            val front = primaryScreen
+            ordered.take(capacity).forEachIndexed { index, window ->
+                window.slot = (front + index) % desktopCount
+                window.state = WindowState.MAXIMIZED
+                window.floatBounds = null
+            }
+            activeDesktop = front
+            launcherScreen = front
         }
         windows.forEachIndexed { index, window ->
             if (newMode != WindowMode.DESKTOPS) window.slot = index.coerceAtMost(1)
@@ -291,16 +433,14 @@ class WindowController(private val prefs: Prefs) {
             }
             WindowMode.DESKTOPS -> {
                 val count = desktopCount
-                // Fewer desktops than before: their apps move to free ones, or close.
-                for (window in ArrayList(windows)) {
-                    if (window.slot < count) continue
-                    val free = (0 until count).firstOrNull { slot -> windows.none { it.slot == slot } }
-                    if (free != null) window.slot = free else release(window)
-                }
                 if (activeDesktop >= count) activeDesktop = count - 1
+                if (launcherScreen >= count) launcherScreen = count - 1
                 for (window in windows) {
-                    window.bounds = desktopWindowBounds(window.slot)
-                    if (commit) setContent(window, prefs.virtualWidth, prefs.virtualHeight, prefs.virtualDpi)
+                    // Fewer screens than before: their windows go to the last one.
+                    if (window.slot >= count) window.slot = count - 1
+                    window.bounds = frameFor(window, window.slot)
+                    if (window.state == WindowState.FLOATING) window.floatBounds = window.bounds
+                    if (commit) setContent(window, window.bounds.width, window.bounds.height - chrome, prefs.virtualDpi)
                 }
             }
             WindowMode.MONO -> windows.firstOrNull()?.let { window ->
@@ -354,8 +494,8 @@ class WindowController(private val prefs: Prefs) {
                 else -> focused ?: windows.first()
             }
             WindowMode.FLOATING -> if (windows.size < MAX_FLOATING) createWindow(0) else focused ?: windows.last()
-            // An app opens on the desktop in front, over whatever runs there already.
-            WindowMode.DESKTOPS -> windowOnDesktop(activeDesktop) ?: createWindow(activeDesktop)
+            // An app opens in a window of its own on the screen the launcher is on, filling it.
+            WindowMode.DESKTOPS -> if (windows.size < MAX_DESKTOP_WINDOWS) createWindow(launcherScreen) else focused ?: windows.last()
         }
     }
 
@@ -419,7 +559,7 @@ class WindowController(private val prefs: Prefs) {
 
     fun focus(window: VdWindow) {
         if (window !in windows) return
-        val raise = mode == WindowMode.FLOATING && windows.last() !== window
+        val raise = (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) && windows.last() !== window
         if (focused === window && !raise) return
         focused = window
         if (raise) {
@@ -434,7 +574,7 @@ class WindowController(private val prefs: Prefs) {
         if (windows.size < 2) return
         // Floating windows are kept in stacking order, and focusing moves a window to the top:
         // taking the bottom one each time goes through all of them.
-        val next = if (mode == WindowMode.FLOATING) {
+        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) {
             windows.first()
         } else {
             windows[(windows.indexOf(focused) + 1).mod(windows.size)]
@@ -446,7 +586,11 @@ class WindowController(private val prefs: Prefs) {
     fun focusPrevious() {
         if (windows.size < 2) return
         // The window under the focused one in stacking order, which focusing raises.
-        val next = if (mode == WindowMode.FLOATING) windows[windows.size - 2] else windows[(windows.indexOf(focused) - 1).mod(windows.size)]
+        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) {
+            windows[windows.size - 2]
+        } else {
+            windows[(windows.indexOf(focused) - 1).mod(windows.size)]
+        }
         focus(next)
     }
 
@@ -492,6 +636,13 @@ class WindowController(private val prefs: Prefs) {
 
     /** Stretches the frame while the resize grip is dragged; [finishResize] makes it sharp. */
     fun resizeBy(window: VdWindow, dx: Int, dy: Int) {
+        if (mode == WindowMode.DESKTOPS) {
+            if (window.state != WindowState.FLOATING) return
+            window.bounds = SceneLayout.resize(window.bounds, dx, dy, usableRect(window.slot))
+            window.floatBounds = window.bounds
+            listener?.onWindowsChanged()
+            return
+        }
         if (mode != WindowMode.FLOATING) return
         window.restoreBounds = null
         window.spaceBounds = null
@@ -582,10 +733,15 @@ class WindowController(private val prefs: Prefs) {
         const val DISPLAY_NAME_PREFIX = "UnrealVision#"
         const val MAX_FLOATING = 6
 
+        /** Virtual displays the multi-display mode may have at once, over all screens. */
+        const val MAX_DESKTOP_WINDOWS = 8
+
         /** Largest scene, in percent of the display, that may be hung in space. */
         const val MAX_SCENE_SCALE = 250
         private const val TITLE_BAR_DP = 30f
-        private const val DESKTOP_GAP_DP = 24f
+        private const val TASKBAR_DP = 38f
+        private const val SNAP_EDGE_DP = 18f
+        private const val MIN_SCREEN_GAP = 16
         private const val SPLIT_GAP_DP = 8f
         private const val MONO_MARGIN_DP = 12f
         private const val MIN_CONTENT_EDGE = 200

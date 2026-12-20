@@ -3,7 +3,10 @@ package com.unrealvision
 import android.content.Context
 import android.content.SharedPreferences
 import com.unrealvision.core.layout.Anchor
+import com.unrealvision.core.layout.Arrangement
 import com.unrealvision.core.layout.Eye
+import com.unrealvision.core.layout.ScreenLayout
+import com.unrealvision.core.layout.ScreenSpec
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -24,7 +27,7 @@ enum class WindowMode(val needsPrivileges: Boolean) {
     /** One small window shown to a single eye. */
     MONO(true),
 
-    /** Several full virtual screens, one app each, standing around the user. */
+    /** Several virtual screens standing around the user, with windows and a taskbar on each. */
     DESKTOPS(true),
 }
 
@@ -109,11 +112,34 @@ class Prefs(context: Context) {
     var stabInvertPitch: Boolean by boolPref("stab_invert_pitch", false)
     var stabInvertRoll: Boolean by boolPref("stab_invert_roll", false)
 
-    // Desktops (several virtual screens around the user)
+    // Multi-display: several virtual screens around the user, with windows on them.
     var desktopCount: Int by intPref("desktop_count", 3)
-    var desktopRows: Int by intPref("desktop_rows", 1)
+    var desktopArrangement: Arrangement by enumPref("desktop_arrangement", Arrangement.ARC)
 
-    /** Not a setting: the desktop that was in front last. */
+    /** Shape and size of each screen, as ScreenSpec.formatList writes it. */
+    var desktopScreensText: String by stringPref("desktop_screens", "WIDE@100,WIDE@100,WIDE@100")
+
+    /** Angle between neighbouring screens, degrees. */
+    var desktopGap: Int by intPref("desktop_gap", 3)
+
+    /** The screen that stands straight ahead after centring (-1: the middle one). */
+    var desktopPrimary: Int by intPref("desktop_primary", -1)
+    var desktopTaskbar: Boolean by boolPref("desktop_taskbar", true)
+
+    /** Choosing an app on a screen out of view turns the screens until it is in front. */
+    var desktopBringToFront: Boolean by boolPref("desktop_bring_to_front", true)
+
+    /** The mode to go back to when the multi-display mode is switched off. */
+    var desktopPreviousMode: WindowMode by enumPref("desktop_previous_mode", WindowMode.VIRTUAL)
+
+    /** The screens' shapes, exactly [desktopCount] of them. */
+    var desktopScreens: List<ScreenSpec>
+        get() = ScreenSpec.fit(ScreenSpec.parseList(desktopScreensText), desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS))
+        set(value) {
+            desktopScreensText = ScreenSpec.formatList(value)
+        }
+
+    /** Not a setting: the screen that was in front last. */
     var desktopCurrent: Int
         get() = store.getInt("desktop_current", 0)
         set(value) {
@@ -255,6 +281,16 @@ class Prefs(context: Context) {
         override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Int) {
             if (store.getInt(key, default) == value) return
             store.edit().putInt(key, value).apply()
+            changed()
+        }
+    }
+
+    private fun stringPref(key: String, default: String) = object : ReadWriteProperty<Prefs, String> {
+        override fun getValue(thisRef: Prefs, property: KProperty<*>): String = store.getString(key, default) ?: default
+
+        override fun setValue(thisRef: Prefs, property: KProperty<*>, value: String) {
+            if (getValue(thisRef, property) == value) return
+            store.edit().putString(key, value).apply()
             changed()
         }
     }

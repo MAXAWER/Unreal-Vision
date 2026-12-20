@@ -25,7 +25,7 @@ import com.unrealvision.session.VisionSession
 @SuppressLint("ViewConstructor")
 class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context) {
     private enum class Tab(val title: String) {
-        APPS("Приложения"), RUNNING("Запущенные"), SETTINGS("Настройки")
+        APPS("Приложения"), RUNNING("Запущенные"), SCREENS("Экраны"), SETTINGS("Настройки")
     }
 
     private var tab = lastTab
@@ -42,6 +42,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
     private val windowsColumn = ui.column()
     private val windowsScroll = ScrollView(context)
     private var settings: SettingsPanel? = null
+    private var screensPanel: MultiDisplayPanel? = null
     private var apps: List<AppEntry> = emptyList()
 
     init {
@@ -64,7 +65,10 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         val modes = ui.row()
         modes.addView(ui.label("Режим:", 13f, Palette.TEXT_DIM), ui.lp(right = 10))
         for ((mode, title) in MODE_TITLES) {
-            val chip = ui.chip(title, false, 13f) { VisionSession.setMode(mode) }
+            // The multi-display mode is set up before it is switched on: its own panel.
+            val chip = ui.chip(title, false, 13f) {
+                if (mode == WindowMode.DESKTOPS) select(Tab.SCREENS) else VisionSession.setMode(mode)
+            }
             modeChips[mode] = chip
             modes.addView(chip, ui.lp(right = 6))
         }
@@ -117,6 +121,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         hideButton.visibility = if (VisionSession.canHideLauncher) View.VISIBLE else View.INVISIBLE
         adapter.setItems(AppRepository.withRecentFirst(apps, VisionSession.prefs.recentApps))
         pendingRunning?.let { pendingRunning = null; if (it) select(Tab.RUNNING) }
+        pendingScreens?.let { pendingScreens = null; if (it) select(Tab.SCREENS) }
         if (tab == Tab.RUNNING) buildWindowList()
     }
 
@@ -134,6 +139,12 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
             settings = panel
         }
         settings?.visibility = if (next == Tab.SETTINGS) View.VISIBLE else View.GONE
+        if (next == Tab.SCREENS && screensPanel == null) {
+            val panel = MultiDisplayPanel(context, ui, VisionSession.prefs)
+            body.addView(panel, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+            screensPanel = panel
+        }
+        screensPanel?.visibility = if (next == Tab.SCREENS) View.VISIBLE else View.GONE
         if (next == Tab.RUNNING) buildWindowList()
     }
 
@@ -185,29 +196,40 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         windowsColumn.addView(ui.button("Закрыть все окна") { controller.closeAll() }, ui.lp(top = 4, bottom = 6))
     }
 
-    /** Every desktop, with what runs on it; the one in front is marked. */
+    /** Every screen, with the windows on it; the one with the cursor is marked. */
     private fun buildDesktopList() {
         val controller = VisionSession.windows
         for (index in 0 until controller.desktopCount) {
-            val window = controller.windows.firstOrNull { it.slot == index }
+            val onScreen = controller.windowsOn(index)
             val row = ui.row()
             val current = index == controller.activeDesktop
             row.background = ui.rounded(if (current) Palette.CARD_PRESSED else Palette.CARD, 12f)
             row.setPadding(ui.dp(14), ui.dp(8), ui.dp(8), ui.dp(8))
-            val name = "Стол ${index + 1}" + if (current) " · перед вами" else ""
+            val name = "Экран ${index + 1}" + if (current) " · курсор здесь" else ""
             val text = ui.column()
             text.addView(ui.singleLine(ui.label(name, 15f)))
-            text.addView(ui.label(window?.title?.ifEmpty { null } ?: "пусто", 12f, Palette.TEXT_DIM), ui.lp(top = 3))
+            text.addView(
+                ui.label(onScreen.joinToString(" · ") { it.title.ifEmpty { "Окно" } }.ifEmpty { "пусто" }, 12f, Palette.TEXT_DIM),
+                ui.lp(top = 3),
+            )
             row.addView(text, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             row.addView(
                 ui.button("Показать", size = 13f) {
                     VisionSession.showDesktop(index)
-                    if (window != null) VisionSession.setLauncherVisible(false)
+                    if (onScreen.isNotEmpty()) VisionSession.setLauncherVisible(false)
                 },
                 ui.lp(right = 8),
             )
-            if (window != null) row.addView(ui.button("Закрыть", size = 13f) { controller.close(window) })
+            row.addView(ui.button("Открыть здесь", size = 13f) { VisionSession.openLauncherOn(index); select(Tab.APPS) })
             windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 6))
+            for (window in onScreen) {
+                val item = ui.row()
+                item.setPadding(ui.dp(28), ui.dp(2), ui.dp(8), ui.dp(2))
+                item.addView(ui.singleLine(ui.label(window.title.ifEmpty { "Окно" }, 14f)), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                item.addView(ui.button("Перейти", size = 12f) { VisionSession.activateWindow(window) }, ui.lp(right = 6))
+                item.addView(ui.button("Закрыть", size = 12f) { controller.close(window) })
+                windowsColumn.addView(item, ui.lp(Ui.MATCH, Ui.WRAP, bottom = 4))
+            }
         }
     }
 
@@ -297,6 +319,15 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
         /** Set to true to have the launcher open on the list of running apps at its next refresh. */
         var pendingRunning: Boolean? = null
 
+        /** Set to true to have the launcher open on the multi-display settings at its next refresh. */
+        var pendingScreens: Boolean? = null
+
+        /** Opens the multi-display settings the next time a launcher is refreshed or built. */
+        fun openMultiDisplayNext() {
+            pendingScreens = true
+            lastTab = Tab.SCREENS
+        }
+
         /** Opens the list of running apps the next time a launcher is refreshed or built. */
         fun openRunningNext() {
             pendingRunning = true
@@ -308,7 +339,7 @@ class LauncherView(context: Context, private val ui: Ui) : LinearLayout(context)
             WindowMode.VIRTUAL to "Экран",
             WindowMode.FLOATING to "Окна",
             WindowMode.SPLIT to "Сплит",
-            WindowMode.DESKTOPS to "Столы",
+            WindowMode.DESKTOPS to "Мультидисплей",
             WindowMode.MONO to "Мини",
         )
     }

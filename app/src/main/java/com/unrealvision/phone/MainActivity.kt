@@ -95,6 +95,7 @@ class MainActivity : Activity() {
         addGlassesItem()
         addUsbItem()
         addAccessItem()
+        addMultiDisplayItem()
         addAccessibilityItem()
         addOverlayItem()
         addNotificationItem()
@@ -188,6 +189,17 @@ class MainActivity : Activity() {
                 "Настроить", open,
             )
         }
+    }
+
+    private fun addMultiDisplayItem() {
+        val prefs = VisionSession.prefs
+        val on = prefs.windowMode == com.unrealvision.WindowMode.DESKTOPS
+        item(
+            if (on) Level.OK else Level.OPTIONAL, "Мультидисплей",
+            if (on) "Включён: ${prefs.desktopCount} экр., ${prefs.desktopArrangement.label.lowercase()}. Окна, панель задач, курсор между экранами."
+            else "Несколько виртуальных экранов вокруг вас, как мониторы у компьютера. Выберите их число, расположение и форму.",
+            "Экраны",
+        ) { startActivity(Intent(this, MultiDisplayActivity::class.java)) }
     }
 
     private fun addAccessibilityItem() {

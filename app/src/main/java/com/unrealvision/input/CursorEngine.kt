@@ -58,6 +58,12 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
 
         fun onThreeFingerHold()
 
+        /**
+         * Where the cursor goes when moved from ([fromX], [fromY]) towards ([toX], [toY]); written
+         * to [out]. False leaves it to the plain bounds.
+         */
+        fun constrainCursor(fromX: Float, fromY: Float, toX: Float, toY: Float, out: FloatArray): Boolean = false
+
         /** Leave whatever is shown for the launcher (a swipe up from the bottom edge). */
         fun onShowHome() = onHome()
 
@@ -119,6 +125,9 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     private var wakeX = 0f
     private var wakeY = 0f
 
+    /** Scratch for [Host.constrainCursor]. */
+    private val constrained = FloatArray(2)
+
     // A pointer that knows where it points ([moveTo]), and what [nudgeBy] added to it.
     private var pointed = false
     private var pointX = 0f
@@ -161,6 +170,11 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         val bounds = host.cursorBounds
         x = if (bounds.isEmpty) newX else newX.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
         y = if (bounds.isEmpty) newY else newY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        // Several screens: not in the gap between two.
+        if (host.constrainCursor(x, y, x, y, constrained)) {
+            x = constrained[0]
+            y = constrained[1]
+        }
         pointed = false
         nudgeX = 0f
         nudgeY = 0f
@@ -172,8 +186,13 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     fun clampToBounds() {
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        val nextX = x.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        val nextY = y.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        var nextX = x.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        var nextY = y.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        // Several screens: a cursor left in a gap between them goes onto the nearest.
+        if (host.constrainCursor(nextX, nextY, nextX, nextY, constrained)) {
+            nextX = constrained[0]
+            nextY = constrained[1]
+        }
         val pulled = nextX != x || nextY != y
         x = nextX
         y = nextY
@@ -206,11 +225,22 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         pointed = false
         nudgeX = 0f
         nudgeY = 0f
-        x = (x + dx).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        y = (y + dy).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        stepTo(x + dx, y + dy, bounds)
         wake()
         moved()
     }
+
+    /** Moves the cursor towards ([toX], [toY]), within [bounds] and as the host's screens allow. */
+    private fun stepTo(toX: Float, toY: Float, bounds: IRect) {
+        if (host.constrainCursor(x, y, toX, toY, constrained)) {
+            x = constrained[0]
+            y = constrained[1]
+        } else {
+            x = toX.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+            y = toY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        }
+    }
+
 
     /**
      * Says where a pointer that knows where it points (the head) points right now, to be called
@@ -247,8 +277,7 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         if (dx == 0f && dy == 0f) return
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        x = (x + dx).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        y = (y + dy).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        stepTo(x + dx, y + dy, bounds)
         nudgeX = x - pointX
         nudgeY = y - pointY
         wake()

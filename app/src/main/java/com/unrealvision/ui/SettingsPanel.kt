@@ -90,11 +90,11 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
                 "Виртуальный экран" to WindowMode.VIRTUAL,
                 "Плавающие окна" to WindowMode.FLOATING,
                 "Разделённый экран" to WindowMode.SPLIT,
-                "Рабочие столы" to WindowMode.DESKTOPS,
+                "Мультидисплей" to WindowMode.DESKTOPS,
                 "Мини-окно" to WindowMode.MONO,
             ),
             { prefs.windowMode },
-            { VisionSession.setMode(it) },
+            { if (it == WindowMode.DESKTOPS) VisionSession.openMultiDisplaySetup(context) else VisionSession.setMode(it) },
         )
         note("Прямой вывод — приложения идут сразу на экран очков: родные 120 Гц и защищённое видео. Остальные режимы используют виртуальные дисплеи и требуют встроенный доступ (настраивается на главном экране приложения).")
         choice(
@@ -175,11 +175,9 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         toggle("Инверсия оси: наклон к плечу", { prefs.stabInvertRoll }, { prefs.stabInvertRoll = it })
         note("Инверсии нужны, только если по какой-то оси картинка не стоит на месте, а уезжает вдвое быстрее головы.")
 
-        section("Рабочие столы")
-        intStepper("Количество столов", 2..6, 1, { "$it" }, { prefs.desktopCount }, { prefs.desktopCount = it })
-        choice("Расположение", listOf("Один ряд" to 1, "Два ряда" to 2), { prefs.desktopRows }, { prefs.desktopRows = it })
-        action("Следующий стол", "Показать") { VisionSession.switchApp(1) }
-        note("Несколько полноразмерных виртуальных экранов, на каждом своё приложение. Со стабилизацией они стоят дугой вокруг вас: поверните голову — и курсор, клавиши и лаунчер перейдут на стол, на который вы смотрите. «Центрировать» ставит этот стол прямо перед вами. Без стабилизации виден один стол, а переключают их три пальца влево/вправо по тачпаду, кнопка «Окна» на панели без рук или список «Запущенные». Разрешение и плотность столов — как у виртуального экрана.")
+        section("Мультидисплей")
+        action("Экраны вокруг вас: сколько, где, какой формы", "Настроить") { VisionSession.openMultiDisplaySetup(context) }
+        note("Несколько виртуальных экранов, как мониторы у компьютера: на каждом окна и панель задач с «Пуском», курсор переходит между экранами, окна перетаскиваются с экрана на экран.")
 
         section("Плавающие окна")
         intStepper("Ширина нового окна", 320..1920, 40, { "$it px" }, { prefs.floatWidth }, { prefs.floatWidth = it })

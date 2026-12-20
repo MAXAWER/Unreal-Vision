@@ -490,6 +490,10 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     override fun startActivityOnDisplay(intent: Intent?, displayId: Int): Boolean {
         intent ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // An app that already runs elsewhere (on the phone, on another window) would only be
+        // brought forward there, leaving this display black: its task is moved here first.
+        val packageName = intent.component?.packageName ?: intent.`package`
+        if (packageName != null) moveTasksToDisplay(packageName, displayId)
         val options: Bundle = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         try {
             val activityManager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
@@ -513,6 +517,53 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         if (component.contains('\'')) return false
         val output = exec("am start --display $displayId -n '$component'")
         return !output.contains("Error", ignoreCase = true) && !output.contains("Exception")
+    }
+
+    /** Moves the running tasks of [packageName] that are on other displays to [displayId]. */
+    private fun moveTasksToDisplay(packageName: String, displayId: Int) {
+        try {
+            val atm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null) ?: return
+            val getTasks = atm.javaClass.methods.filter { it.name == "getTasks" }.maxByOrNull { it.parameterTypes.size } ?: return
+            val args = getTasks.parameterTypes.mapIndexed { index, type ->
+                when {
+                    index == 0 -> 64
+                    type == java.lang.Boolean.TYPE -> false
+                    type == Integer.TYPE -> -1
+                    else -> null
+                }
+            }.toTypedArray()
+            val tasks = getTasks.invoke(atm, *args) as? List<*> ?: return
+            for (task in tasks) {
+                if (task !is android.app.ActivityManager.RunningTaskInfo) continue
+                val base = task.baseActivity ?: task.topActivity
+                if (base?.packageName != packageName) continue
+                val taskDisplay = try {
+                    task.javaClass.getField("displayId").getInt(task)
+                } catch (t: Throwable) {
+                    -1
+                }
+                if (taskDisplay == displayId) continue
+                val taskId = task.taskId
+                val moved = invokeFirst(atm, "moveRootTaskToDisplay", taskId, displayId) ||
+                    invokeFirst(atm, "moveStackToDisplay", taskId, displayId)
+                Log.i(TAG, "task $taskId of $packageName on display $taskDisplay -> $displayId: ${if (moved) "moved" else "not moved"}")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not move the tasks of $packageName: $t")
+        }
+    }
+
+    private fun invokeFirst(target: Any, name: String, first: Int, second: Int): Boolean {
+        val method = target.javaClass.methods.firstOrNull {
+            it.name == name && it.parameterTypes.size == 2 && it.parameterTypes.all { type -> type == Integer.TYPE }
+        } ?: return false
+        return try {
+            method.invoke(target, first, second)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "$name($first, $second) failed: ${t.cause ?: t}")
+            false
+        }
     }
 
     override fun forceStopPackage(packageName: String?) {
@@ -553,7 +604,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     companion object {
-        const val VERSION = 3
+        const val VERSION = 4
         private const val TAG = "UnrealVisionPriv"
 
         const val IME_POLICY_LOCAL = 0
