@@ -1,0 +1,50 @@
+name: Ошибка / Bug report
+description: Что-то работает не так / Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо! Если проблема со встроенным доступом — приложите журнал: экран «Встроенный доступ» → «Скопировать журнал».
+        Thanks! For built-in access problems, attach the log: “Built-in access” screen → “Copy log”.
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения / App version
+      placeholder: "0.5.0"
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Телефон и версия Android / Phone and Android version
+      placeholder: "ASUS ROG Phone 8, Android 16"
+    validations:
+      required: true
+  - type: dropdown
+    id: glasses
+    attributes:
+      label: Очки / Glasses
+      options: [Nreal Air, XREAL Air 2, XREAL Air 2 Pro, XREAL Air 2 Ultra, Другие / Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Режим / Mode
+      options: [Прямой / Direct, Экран / Virtual screen, Окна / Floating windows, Сплит / Split, Мультидисплей / Multi-display, Мини / Mini window, Не важно / Any]
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло и что ожидалось / What happened and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить / Steps to reproduce
+  - type: textarea
+    id: log
+    attributes:
+      label: Журнал доступа или logcat / Access log or logcat
+      render: text

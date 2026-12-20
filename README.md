@@ -9,15 +9,15 @@
 **Лаунчер, мультидисплей и пульт для AR-очков Nreal Air / XREAL Air на Android**
 
 [![Build](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml/badge.svg?branch=claude/cool-knuth-f6zdde)](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/maxawer/unreal-vision?label=APK&color=4c8dff)](https://github.com/maxawer/unreal-vision/releases/latest)
+[![APK 0.5.0](https://img.shields.io/badge/APK-0.5.0-4c8dff?logo=android&logoColor=white)](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk)
 ![Android 11+](https://img.shields.io/badge/Android-11%2B-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?logo=kotlin&logoColor=white)
 ![No root](https://img.shields.io/badge/root-not%20needed-success)
 ![No Shizuku](https://img.shields.io/badge/Shizuku-not%20needed-success)
 
-[**⬇ Скачать APK / Download APK**](https://github.com/maxawer/unreal-vision/releases/latest) ·
+[**⬇ Скачать APK 0.5.0 / Download APK**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk) ·
 [Возможности](#возможности) · [Установка](#установка) · [Мультидисплей](#режимы-окон) ·
-[English](#english) · [Изменения 0.5](CHANGES-RU.md)
+[English](#english) · [История версий](CHANGELOG.md)
 
 </div>
 
@@ -109,8 +109,10 @@ Illustrations are rendered from the UI code, not device screenshots.</sub>
 
 ## Установка
 
-1. Возьмите `app-debug.apk` из артефактов сборки GitHub Actions (вкладка **Actions** → последний
-   запуск → **unreal-vision-debug-apk**) или соберите сами (см. ниже) и установите.
+1. Скачайте [**UnrealVision-0.5.0.apk**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk) (папка [`dist/`](dist/), Android 11+) или
+   соберите сами (см. ниже) и установите. Новые версии ставятся поверх прежних. Свежая сборка
+   каждого изменения есть и в артефактах GitHub Actions (вкладка **Actions** → последний запуск
+   → **unreal-vision-debug-apk**).
 2. Подключите очки. Если Android предложит открыть Unreal Vision для этого USB-устройства —
    согласитесь: так приложение получит доступ к управлению очками.
 3. Откройте приложение. На главном экране — список того, что подключено и чего не хватает,
@@ -366,7 +368,7 @@ Illustrations are rendered from the UI code, not device screenshots.</sub>
   starts a shell-level helper; after that a local ADB port keeps it working without Wi‑Fi
   until reboot. A computer with `adb` works too.
 
-Download the APK from [Releases](https://github.com/maxawer/unreal-vision/releases/latest).
+Download the APK: [dist/UnrealVision-0.5.0.apk](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk).
 Requires Android 11+ and a phone whose USB-C port outputs video. Developed and tested on an
 ASUS ROG Phone 8 (Android 16).
 
@@ -454,3 +456,11 @@ com.unrealvision
 Протокол очков реализован по открытым драйверам сообщества (nrealAirLinuxDriver,
 ar-drivers-rs); приёмы работы от имени shell — по образцу scrcpy; клиент отладки —
 библиотека libadb-android.
+
+## Поддержка и участие / Support
+
+- Ошибки и идеи — в [Issues](https://github.com/maxawer/unreal-vision/issues/new/choose) (есть
+  шаблоны; для проблем с доступом приложите журнал с экрана «Встроенный доступ»).
+- [История версий](CHANGELOG.md) · [Как собрать и предложить изменения](CONTRIBUTING.md) ·
+  [Безопасность](SECURITY.md).
+- Понравилось? Поставьте ⭐ — так проект проще найти другим владельцам XREAL / Nreal Air.

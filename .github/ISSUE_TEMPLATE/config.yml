@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Документация / Documentation
+    url: https://github.com/maxawer/unreal-vision#readme
+    about: Установка, встроенный доступ, режимы, управление / Setup, built-in access, modes, control

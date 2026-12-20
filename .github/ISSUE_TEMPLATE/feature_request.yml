@@ -1,0 +1,14 @@
+name: Идея / Feature request
+description: Предложить возможность / Suggest a feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что хотелось бы / What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Зачем, в какой ситуации / Why, in which situation

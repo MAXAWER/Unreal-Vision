@@ -26,7 +26,7 @@ Mode). It gives the glasses their own launcher and desktop:
 - **Switch the phone screen off** while the glasses keep playing.
 - **No root, no Shizuku, no PC** — built-in ADB access through the phone's own wireless debugging.
 
-**[⬇ Download the APK](https://github.com/maxawer/unreal-vision/releases/latest)** ·
+**[⬇ Download the APK 0.5.0](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.5.0.apk)** ·
 **[Source code and documentation on GitHub](https://github.com/maxawer/unreal-vision)**
 
 ## Unreal Vision — очки Nreal Air / XREAL Air как настоящий второй экран
