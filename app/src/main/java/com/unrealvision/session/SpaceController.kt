@@ -141,7 +141,28 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
             ax, ay, az, dtSeconds, arrivalNanos,
         )
         walk.update(ax.toDouble(), ay.toDouble(), az.toDouble(), dtSeconds.toDouble())
+        val sink = headSink ?: return
+        if (arrivalNanos - lastSinkNanos < SINK_INTERVAL_NANOS) return
+        lastSinkNanos = arrivalNanos
+        tracker.predict(0.0, sinkPose)
+        tracker.rates(sinkRates)
+        sink.onHeadSample(sinkPose, sinkRates, ax, ay, az, arrivalNanos)
     }
+
+    /** Receives the head's state on the sensor's thread, a few hundred times a second. */
+    fun interface HeadSink {
+        /**
+         * [pose] head to world (y up), [rates] rad/s about the head's x, y, z axes, the
+         * acceleration in g along them (gravity reads +1 on y while upright).
+         */
+        fun onHeadSample(pose: Quat, rates: DoubleArray, ax: Float, ay: Float, az: Float, nanos: Long)
+    }
+
+    /** Set while something outside wants every head sample (apps' sensors, a PC headset). */
+    @Volatile var headSink: HeadSink? = null
+    private var lastSinkNanos = 0L
+    private val sinkPose = Quat()
+    private val sinkRates = DoubleArray(3)
 
     /** Puts the screen straight ahead again (desktops: the one in front, [desktop] if given). */
     fun recenter(desktop: Int = frontDesktop) {
@@ -631,6 +652,9 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
 
     private companion object {
         const val STALE_NANOS = 250_000_000L
+
+        /** Head samples handed on at most every 4 ms (250 per second). */
+        const val SINK_INTERVAL_NANOS = 4_000_000L
         const val SIZE_EPSILON = 0.005
         val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         const val SAVE_INTERVAL_NANOS = 20_000_000_000L

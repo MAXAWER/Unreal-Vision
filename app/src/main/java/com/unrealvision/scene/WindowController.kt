@@ -58,6 +58,9 @@ class VdWindow(val key: Int) {
 
     var surface: Surface? = null
     var pendingIntent: Intent? = null
+
+    /** The window's display belongs to the virtual device that carries the glasses' sensors. */
+    @Volatile var headSensors = false
 }
 
 /**
@@ -159,6 +162,12 @@ class WindowController(private val prefs: Prefs) {
             cachedScreensKey = key
             return layout
         }
+    /** Why the last sensor display could not be made, to be told once. */
+    @Volatile private var sensorFailure: String? = null
+
+    /** Some window carries the glasses' sensors, which then have to be fed. */
+    val anyHeadSensors: Boolean get() = windows.any { it.headSensors }
+
     private var cachedScreens: ScreenLayout? = null
     private var cachedScreensKey = ""
 
@@ -528,10 +537,28 @@ class WindowController(private val prefs: Prefs) {
         val surface = window.surface
         val refreshRate = prefs.refreshRate.toFloat()
         val destroyContent = prefs.closeAppsWithWindow
+        val sensors = prefs.headSensorsForApps
         PrivilegedClient.async(
             -1,
-            { it.createVirtualDisplay(name, width, height, dpi, surface, refreshRate, destroyContent) },
+            { service ->
+                if (!sensors) return@async service.createVirtualDisplay(name, width, height, dpi, surface, refreshRate, destroyContent)
+                // The glasses' sensors for the app, if the system lets us; a plain window otherwise.
+                val id = try {
+                    service.createSensorDisplay(name, width, height, dpi, surface, refreshRate, destroyContent)
+                } catch (t: Throwable) {
+                    -1
+                }
+                window.headSensors = id >= 0
+                if (id >= 0) id else {
+                    sensorFailure = try { service.sensorStatus() } catch (t: Throwable) { t.toString() }
+                    service.createVirtualDisplay(name, width, height, dpi, surface, refreshRate, destroyContent)
+                }
+            },
         ) { id ->
+            sensorFailure?.let { reason ->
+                sensorFailure = null
+                listener?.onWindowError("Датчики очков для приложений не заработали ($reason). Окно открыто без них.")
+            }
             when {
                 window.released -> if (id >= 0) PrivilegedClient.async(Unit, { it.releaseVirtualDisplay(id) })
                 id < 0 -> {

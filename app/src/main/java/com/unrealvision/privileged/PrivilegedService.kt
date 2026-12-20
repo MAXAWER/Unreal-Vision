@@ -185,6 +185,51 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         return displayManager.createVirtualDisplay(name, width, height, dpi, surface, flags)
     }
 
+    // ---------------------------------------------------------------- head sensors for apps
+
+    private val headSensors by lazy { HeadSensors(context) { command -> exec(command) } }
+    private val sensorDisplays = HashSet<Int>()
+
+    override fun createSensorDisplay(
+        name: String,
+        width: Int,
+        height: Int,
+        dpi: Int,
+        surface: Surface?,
+        refreshRate: Float,
+        destroyContentOnRemoval: Boolean,
+    ): Int {
+        var base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
+        if (destroyContentOnRemoval) base = base or FLAG_DESTROY_CONTENT_ON_REMOVAL
+        val candidates = ArrayList<Int>()
+        if (Build.VERSION.SDK_INT >= 34) candidates += base or FLAGS_ANDROID_13 or FLAG_OWN_FOCUS
+        if (Build.VERSION.SDK_INT >= 33) candidates += base or FLAGS_ANDROID_13
+        candidates += base
+        val display = headSensors.createDisplay(name, width, height, dpi, surface, refreshRate, candidates.toIntArray()) ?: return -1
+        val id = display.display.displayId
+        synchronized(displays) {
+            displays[id] = display
+            sensorDisplays += id
+        }
+        Log.i(TAG, "sensor display $id: ${width}x$height/$dpi")
+        return id
+    }
+
+    override fun sendHeadSample(
+        qx: Float, qy: Float, qz: Float, qw: Float, gx: Float, gy: Float, gz: Float,
+        ax: Float, ay: Float, az: Float, timestampNanos: Long,
+    ) {
+        if (headSensors.ready) headSensors.send(qx, qy, qz, qw, gx, gy, gz, ax, ay, az, timestampNanos)
+    }
+
+    override fun sensorStatus(): String = headSensors.status
+
+    /** The last display of the sensor device went away: close the device too. */
+    private fun forgetSensorDisplay(displayId: Int) {
+        val last = synchronized(displays) { sensorDisplays.remove(displayId) && sensorDisplays.isEmpty() }
+        if (last) headSensors.close()
+    }
+
     override fun setVirtualDisplaySurface(displayId: Int, surface: Surface?) {
         val display = synchronized(displays) { displays[displayId] } ?: return
         try {
@@ -211,6 +256,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         } catch (t: Throwable) {
             Log.w(TAG, "release($displayId) failed", t)
         }
+        forgetSensorDisplay(displayId)
     }
 
     override fun releaseAllVirtualDisplays() {
@@ -226,6 +272,8 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
                 Log.w(TAG, "release failed", t)
             }
         }
+        synchronized(displays) { sensorDisplays.clear() }
+        headSensors.close()
     }
 
     override fun setDisplayImePolicy(displayId: Int, policy: Int) {
@@ -604,7 +652,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     companion object {
-        const val VERSION = 4
+        const val VERSION = 5
         private const val TAG = "UnrealVisionPriv"
 
         const val IME_POLICY_LOCAL = 0

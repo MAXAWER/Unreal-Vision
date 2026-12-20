@@ -56,4 +56,16 @@ interface IPrivilegedService {
 
     /** Runs a shell command and returns its combined output. */
     String exec(String command) = 50;
+
+    /**
+     * Like createVirtualDisplay, on a virtual device whose gyroscope, accelerometer and rotation
+     * vectors are fed by sendHeadSample (experimental). Returns the display's id, or -1.
+     */
+    int createSensorDisplay(String name, int width, int height, int dpi, in Surface surface,
+            float refreshRate, boolean destroyContentOnRemoval) = 60;
+    /** Orientation in Android's world frame, rates (rad/s) and acceleration (m/s²) of the head. */
+    oneway void sendHeadSample(float qx, float qy, float qz, float qw, float gx, float gy, float gz,
+            float ax, float ay, float az, long timestampNanos) = 61;
+    /** How the last attempt at a sensor display went, for the user. */
+    String sensorStatus() = 62;
 }

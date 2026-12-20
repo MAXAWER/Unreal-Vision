@@ -881,7 +881,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun syncSpace(): Boolean {
         val live = active && glassesDisplay != null
         val stabilize = prefs.stabilization != Stabilization.OFF
-        val listen = live && (stabilize || headPointing || vrActive)
+        syncHeadSink(live)
+        val listen = live && (stabilize || headPointing || vrActive || space.headSink != null)
         space.setListening(listen)
         if (!listen) {
             headTracked = false
@@ -899,6 +900,45 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         syncCursorSpace()
         syncTicker()
         return resized
+    }
+
+    // ------------------------------------------------------------ the head for others
+
+    private val androidPose = DoubleArray(4)
+
+    /** Feeds the glasses' motion to apps on windows of the sensor-carrying virtual device. */
+    private val appSensorSink = SpaceController.HeadSink { pose, rates, ax, ay, az, _ ->
+        val service = PrivilegedClient.service ?: return@HeadSink
+        val q = com.unrealvision.core.tracking.AndroidFrames.toAndroidWorld(pose, androidPose)
+        try {
+            service.sendHeadSample(
+                q[0].toFloat(), q[1].toFloat(), q[2].toFloat(), q[3].toFloat(),
+                rates[0].toFloat(), rates[1].toFloat(), rates[2].toFloat(),
+                ax * GRAVITY, ay * GRAVITY, az * GRAVITY,
+                SystemClock.elapsedRealtimeNanos(),
+            )
+        } catch (ignored: Exception) {
+        }
+    }
+
+    /** Extra receivers of every head sample; the PC link adds itself here. */
+    var extraHeadSink: SpaceController.HeadSink? = null
+        set(value) {
+            field = value
+            if (::app.isInitialized) syncSpace()
+        }
+
+    private fun syncHeadSink(live: Boolean) {
+        val apps = live && prefs.headSensorsForApps && PrivilegedClient.isReady && windows.anyHeadSensors
+        val extra = extraHeadSink.takeIf { live }
+        space.headSink = when {
+            apps && extra != null -> SpaceController.HeadSink { pose, rates, ax, ay, az, nanos ->
+                appSensorSink.onHeadSample(pose, rates, ax, ay, az, nanos)
+                extra.onHeadSample(pose, rates, ax, ay, az, nanos)
+            }
+            apps -> appSensorSink
+            else -> extra
+        }
     }
 
     /** Several desktops stand around the user (the multi-desktop mode, on a 2D frame). */
@@ -2130,6 +2170,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (windows.windows.isEmpty() && !desktopsShown) launcherVisible = true
         scene?.onWindowsChanged()
         syncStereo()
+        if (prefs.headSensorsForApps) syncSpace()
         for (listener in ArrayList(listeners)) listener()
     }
 
@@ -2186,6 +2227,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private const val CURSOR_DP = 22f
+    private const val GRAVITY = 9.80665f
 
     /** When an app started in a window is checked for a picture it forbids capturing. */
     private val SECURE_CHECK_DELAYS_MS = longArrayOf(1500L, 4000L, 9000L)

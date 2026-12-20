@@ -135,6 +135,12 @@ class Prefs(context: Context) {
     /** Where the glasses' optics make both eyes' pictures meet, centimetres (calibration). */
     var stereoZeroCm: Int by intPref("stereo_zero_cm", DEFAULT_DISTANCE_CM)
 
+    /**
+     * Experimental: apps in windows get the glasses' gyroscope, accelerometer and rotation as
+     * if they were the phone's, through an Android virtual device.
+     */
+    var headSensorsForApps: Boolean by boolPref("head_sensors_for_apps", false)
+
     /** The focused window shows a 3D video: each eye gets its half of the picture. */
     var video3d: Video3d by enumPref("video_3d", Video3d.OFF)
     var video3dSwap: Boolean by boolPref("video_3d_swap", false)
