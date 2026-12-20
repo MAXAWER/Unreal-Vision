@@ -254,3 +254,11 @@ class UvProtocolTest {
         assertEquals(12, stats.encode().size)
     }
 }
+
+class CursorPixelsTest {
+    @Test
+    fun bgraBecomesArgb() {
+        val shape = UvProtocol.CursorShape(2, 1, 0, 0, hexBytes("102030807f7f7fff"))
+        assertArrayEquals(intArrayOf(0x80302010.toInt(), 0xFF7F7F7F.toInt()), shape.argb())
+    }
+}

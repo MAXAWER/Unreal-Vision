@@ -346,6 +346,15 @@ object UvProtocol {
         fun encode(): ByteArray = LeWriter(8 + pixels.size).u16(width).u16(height).u16(hotX).u16(hotY).bytes(pixels)
             .toByteArray()
 
+        /** The pixels as Android colour ints (`0xAARRGGBB`, not premultiplied), row by row. */
+        fun argb(): IntArray = IntArray(width * height) { i ->
+            val o = i * 4
+            (pixels[o].toInt() and 0xFF) or
+                ((pixels[o + 1].toInt() and 0xFF) shl 8) or
+                ((pixels[o + 2].toInt() and 0xFF) shl 16) or
+                ((pixels[o + 3].toInt() and 0xFF) shl 24)
+        }
+
         companion object {
             const val MAX_SIZE = 256
 

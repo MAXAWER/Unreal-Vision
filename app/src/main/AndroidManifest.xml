@@ -14,6 +14,9 @@
     <!-- Loopback connections to the phone's own ADB daemon and to the helper process. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Finding the PC program on the local network (UVLink discovery broadcasts). -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Restarting the helper after a reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Granted by the app to itself over ADB; lets it switch wireless debugging on for a moment. -->

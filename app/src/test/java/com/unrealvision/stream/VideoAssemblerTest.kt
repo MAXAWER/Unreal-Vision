@@ -242,3 +242,56 @@ fun packetize(frame: ByteArray, number: Int, session: Int, timeUs: Int, keyframe
     }
     return out
 }
+
+/** A long stream over a link that loses 2 % of its datagrams at random. */
+class VideoLossSimulationTest {
+    @Test
+    fun aLossyLinkNeverHandsOutABrokenReferenceChain() {
+        val session = 0x0BADF00D
+        val random = java.util.Random(20261220)
+        val assembler = VideoAssembler(session)
+        val sent = HashMap<Int, ByteArray>()
+        val keyframes = HashSet<Int>()
+        var delivered = 0
+        var lastDelivered = -1
+        var expectKeyframe = true
+        val ms = 1_000_000L
+        var now = 0L
+        val requester = KeyframeRequester(startNanos = 0)
+        var requests = 0
+        var requestedSince = -1L
+
+        for (number in 0 until 3000) {
+            // The host answers a keyframe request with the next frame.
+            val keyframe = number % 300 == 0 || (requestedSince >= 0 && now - requestedSince >= 10 * ms)
+            if (keyframe) requestedSince = -1
+            val data = ByteArray(if (keyframe) 30_000 + random.nextInt(30_000) else 500 + random.nextInt(12_000)) { random.nextInt().toByte() }
+            sent[number] = data
+            if (keyframe) keyframes.add(number)
+            for (packet in packetize(data, number, session, timeUs = number, keyframe = keyframe, hevc = true)) {
+                if (random.nextDouble() < 0.02) continue
+                val frame = assembler.onPacket(packet, packet.size)
+                if (frame != null) {
+                    assertArrayEquals(sent[frame.number], frame.data)
+                    assertTrue(frame.number > lastDelivered)
+                    if (frame.number != lastDelivered + 1) expectKeyframe = true
+                    if (expectKeyframe) assertTrue("frame ${frame.number} after a loss must be a keyframe", frame.keyframe)
+                    expectKeyframe = false
+                    lastDelivered = frame.number
+                    delivered++
+                }
+                if (requester.shouldRequest(assembler.needsKeyframe, now)) {
+                    requests++
+                    if (requestedSince < 0) requestedSince = now
+                }
+            }
+            now += 8 * ms // 120 fps
+        }
+        val stats = assembler.stats
+        assertTrue("recovered ${stats.packetsRecovered}", stats.packetsRecovered > 100)
+        assertTrue("lost ${stats.framesLost}", stats.framesLost > 0)
+        assertTrue("delivered $delivered", delivered > 2000)
+        // At most one request per 250 ms over the 24 s stream.
+        assertTrue("requests $requests", requests in 1..(3000 * 8 / 250 + 1))
+    }
+}
