@@ -7,6 +7,13 @@
 
     function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
 
+    # Just installed with winget: this window does not see the new PATH yet, so look where it goes.
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+        foreach ($dir in @("$env:ProgramFiles\GitHub CLI", "${env:ProgramFiles(x86)}\GitHub CLI", "$env:LOCALAPPDATA\Programs\GitHub CLI")) {
+            if (Test-Path (Join-Path $dir 'gh.exe')) { $env:Path = "$dir;$env:Path" }
+        }
+    }
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
         Write-Host 'GitHub CLI не найден. Установка: winget install --id GitHub.cli' -ForegroundColor Yellow
         Write-Host 'Затем закройте и снова откройте PowerShell и запустите скрипт ещё раз.'
