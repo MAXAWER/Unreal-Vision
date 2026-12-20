@@ -45,6 +45,7 @@ object Pairing {
         private set
 
     /** The pairing port found on this phone, or 0. */
+    @Volatile
     var port: Int = 0
         private set
 
@@ -58,11 +59,12 @@ object Pairing {
     private var discovery: AdbMdns? = null
 
     /** Pairing ports announced for this phone during the current search. */
-    private val seenPorts = LinkedHashSet<Int>()
+    private val seenPorts = java.util.Collections.synchronizedSet(LinkedHashSet<Int>())
 
     /** Counts attempts, so that the result of one that was cancelled is ignored. */
     @Volatile private var attempts = 0
     private const val PAIR_TIMEOUT_MS = 20_000L
+    private const val WAIT_FOR_DIALOG_MS = 15_000L
 
     fun addListener(listener: () -> Unit) {
         listeners += listener
@@ -99,34 +101,29 @@ object Pairing {
     fun submit(context: Context, code: String, manualPort: Int = 0) {
         val appContext = context.applicationContext
         val digits = code.filter { it.isDigit() }
-        val target = if (manualPort > 0) manualPort else port
         when {
             step == Step.WORKING -> return
             digits.length != 6 -> {
                 set(step, "В коде сопряжения шесть цифр.")
                 return
             }
-            manualPort <= 0 && seenPorts.size > 1 -> {
-                // Something else announces itself as a pairing dialog of this phone: only the
-                // port shown in the real dialog can be trusted then.
-                AccessLog.add("найдено несколько служб сопряжения: ${seenPorts.joinToString()}")
-                set(
-                    step,
-                    "На телефоне найдено несколько служб сопряжения. Впишите в поле «Порт» число после двоеточия " +
-                        "из окна с кодом и нажмите «Сопрячь».",
-                )
-                return
-            }
-            target <= 0 -> {
-                set(step, "Окно с кодом не найдено. Оно должно оставаться открытым, пока вы вводите код.")
-                return
-            }
         }
+        // Every time the dialog is opened it gets a port of its own; the ones of dialogs that were
+        // closed are dead. Newest first, the first one that is open is the dialog on screen.
+        val candidates = if (manualPort > 0) listOf(manualPort) else (listOf(port) + seenPorts.reversed()).filter { it > 0 }.distinct()
         set(Step.WORKING, "Сопряжение…")
         val attempt = ++attempts
-        AccessLog.add("— сопряжение: порт $target${if (manualPort > 0) " (введён вручную)" else ""}")
+        AccessLog.add("— сопряжение: ${if (manualPort > 0) "порт $manualPort (введён вручную)" else "порты окна ${candidates.joinToString().ifEmpty { "ещё не найдены" }}"}")
+        if (discovery == null) startDiscovery(appContext)
         worker.execute {
-            val error = pair(appContext, target, digits)
+            val target = pickPort(candidates, manualPort, attempt)
+            if (attempt != attempts) return@execute
+            val error = if (target > 0) {
+                AccessLog.add("сопряжение через порт $target")
+                pair(appContext, target, digits)
+            } else {
+                noPortMessage(manualPort)
+            }
             if (attempt != attempts) return@execute
             if (error != null) {
                 AccessLog.add("сопряжение не удалось: $error")
@@ -154,6 +151,35 @@ object Pairing {
                 if (ok) set(Step.DONE, "") else set(Step.FAILED, failure ?: "Сервер не запустился.")
             }
         }
+    }
+
+    /**
+     * The port to pair through: the typed one, or the newest dialog's that is open. A code typed
+     * before the dialog was found waits for it a little.
+     */
+    private fun pickPort(candidates: List<Int>, manualPort: Int, attempt: Int): Int {
+        if (manualPort > 0) return if (AdbLink.portOpen(manualPort)) manualPort else 0
+        val deadline = System.currentTimeMillis() + WAIT_FOR_DIALOG_MS
+        var known = candidates
+        while (attempt == attempts) {
+            known.firstOrNull { AdbLink.portOpen(it) }?.let { return it }
+            if (System.currentTimeMillis() > deadline) return 0
+            Thread.sleep(300)
+            val newest = port
+            if (newest > 0 && newest !in known) known = listOf(newest) + known
+        }
+        return 0
+    }
+
+    private fun noPortMessage(manualPort: Int): String = when {
+        manualPort == PrivilegedClient.LOCAL_PORT ->
+            "${PrivilegedClient.LOCAL_PORT} — порт для запуска без Wi‑Fi, для сопряжения он не подходит. Нужен порт из " +
+                "окна с кодом: число после двоеточия под кодом${if (port > 0) " (сейчас найден $port)" else ""}. " +
+                "Поле можно оставить пустым — порт найдётся сам."
+        manualPort > 0 ->
+            "На порту $manualPort окна сопряжения нет. Впишите число после двоеточия под кодом или оставьте поле пустым."
+        else ->
+            "Окно с кодом не найдено. Откройте «Подключить устройство с помощью кода» и не закрывайте его, пока вводите код."
     }
 
     /** Abandons the flow, also a pairing that hangs. Main thread. */
@@ -213,9 +239,22 @@ object Pairing {
             port = found
             set(Step.CODE_NEEDED, "")
         } else {
-            port = 0
-            set(Step.SEARCHING, "")
+            // Some dialog went away, but the report does not say which: often it is an earlier
+            // one, after the new one was already found. Only a dialog whose port closed is gone.
+            val current = port
+            checker.execute {
+                val stillOpen = current > 0 && AdbLink.portOpen(current)
+                mainHandler.post {
+                    if (stillOpen || port != current || (step != Step.SEARCHING && step != Step.CODE_NEEDED)) return@post
+                    port = 0
+                    set(Step.SEARCHING, "")
+                }
+            }
         }
+    }
+
+    private val checker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "adb-pairing-check").apply { isDaemon = true }
     }
 
     private fun stopDiscovery() {

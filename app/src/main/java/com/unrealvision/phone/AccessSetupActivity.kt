@@ -326,12 +326,13 @@ class AccessSetupActivity : Activity() {
     private fun buildManualEntry() {
         text(
             "Другой способ: откройте настройки и это приложение в режиме разделённого экрана и введите код здесь. " +
-                "Порт нужен, только если окно с кодом не нашлось само (он написан под кодом после двоеточия).",
+                "Поле «Порт» обычно оставляют пустым — порт окна находится сам. Если вписывать, то число после " +
+                "двоеточия под кодом в окне сопряжения (не ${PrivilegedClient.LOCAL_PORT} и не порт с экрана «Отладка по Wi‑Fi»).",
             top = 10,
         )
         val row = ui.row()
         val codeField = field("Код", code, 6) { code = it }
-        val portField = field("Порт", port, 5) { port = it }
+        val portField = field(if (Pairing.port > 0) "авто: ${Pairing.port}" else "Порт", port, 5) { port = it }
         row.addView(codeField, ui.lp(0, Ui.WRAP, 1.3f))
         row.addView(portField, ui.lp(0, Ui.WRAP, 1f, left = 8))
         row.addView(
@@ -350,7 +351,7 @@ class AccessSetupActivity : Activity() {
             )
             if (wirelessPort.isEmpty() && PrivilegedClient.manualPort > 0) wirelessPort = PrivilegedClient.manualPort.toString()
             val portRow = ui.row()
-            portRow.addView(field("Порт отладки", wirelessPort, 5) { wirelessPort = it }, ui.lp(0, Ui.WRAP, 1f))
+            portRow.addView(field("Порт подключения", wirelessPort, 5) { wirelessPort = it }, ui.lp(0, Ui.WRAP, 1f))
             portRow.addView(
                 ui.button("Запустить", size = 14f) {
                     PrivilegedClient.manualPort = wirelessPort.toIntOrNull() ?: 0

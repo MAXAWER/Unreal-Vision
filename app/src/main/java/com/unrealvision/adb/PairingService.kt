@@ -102,9 +102,11 @@ class PairingService : Service() {
         when (step) {
             Pairing.Step.SEARCHING, Pairing.Step.IDLE -> {
                 title = "Жду окно с кодом сопряжения"
-                val hint = "Для разработчиков → Отладка по Wi‑Fi → «Подключить устройство с помощью кода»"
+                val hint = "Для разработчиков → Отладка по Wi‑Fi → «Подключить устройство с помощью кода». " +
+                    "Код уже на экране — нажмите «Ввести код»."
                 text = if (text.isEmpty()) hint else "$text\n$hint"
-                builder.setOngoing(true).addAction(cancelAction())
+                // The code can be typed before the dialog was found; it waits for it.
+                builder.setOngoing(true).addAction(codeAction()).addAction(cancelAction())
             }
             Pairing.Step.CODE_NEEDED -> {
                 title = "Введите код сопряжения"

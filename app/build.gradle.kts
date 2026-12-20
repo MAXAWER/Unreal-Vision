@@ -11,8 +11,8 @@ android {
         applicationId = "com.unrealvision"
         minSdk = 30
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
 
         // Phones with a DisplayPort output are all 64-bit ARM; this keeps the bundled TLS
         // library (needed to pair with wireless debugging) from quadrupling the APK.
