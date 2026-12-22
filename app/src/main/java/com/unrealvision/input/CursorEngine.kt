@@ -3,18 +3,22 @@ package com.unrealvision.input
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.unrealvision.PointerStyle
 import com.unrealvision.Prefs
 import com.unrealvision.core.IRect
+import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.input.PointerBallistics
+import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.input.TouchpadGestureDetector
 import kotlin.math.abs
 
 /**
  * Owns the cursor: where it is, what is pressed, and which gestures are in flight.
  *
- * Input arrives from the phone's touchpad (as recognised gestures), from the air mouse (as
- * relative movement), from the head (as a position) and from buttons; output goes to whichever
- * [PointerTarget] the host says is in front right now.
+ * Input arrives from the phone's touchpad (as recognised gestures), from a mouse, a gamepad or the
+ * air mouse (as relative movement), from the head (as a position) and from buttons; output goes to
+ * whichever [PointerTarget] the host says is in front right now. For apps a mouse is a mouse and
+ * everything else is a finger, see [pointedBy].
  *
  * The cursor changes place in two ways, and they are kept apart. It is *pointed* somewhere by
  * the user ([moveBy], [moveTo], [nudgeBy]), or it is *placed* somewhere by the app ([center],
@@ -29,6 +33,9 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
 
         /** What the cursor acts on right now; null when nothing can be controlled. */
         fun pointerTarget(): PointerTarget?
+
+        /** What is under the cursor knows mice only (a computer's window), whatever moves it. */
+        val mouseOnly: Boolean get() = false
 
         /** Position, visibility or pressed state changed; redraw the cursor. */
         fun onCursorChanged()
@@ -52,11 +59,17 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
          */
         fun interceptPress(x: Float, y: Float): Boolean = false
 
+        /** The same for the second or the middle button: a menu of the host's own opens there. */
+        fun interceptOther(x: Float, y: Float, button: PointerButton): Boolean = false
+
         fun onBack()
 
         fun onHome()
 
         fun onThreeFingerHold()
+
+        /** A finger on the touchpad moves the cursor. */
+        fun onTouchpadPointing() {}
 
         /**
          * Where the cursor goes when moved from ([fromX], [fromY]) towards ([toX], [toY]); written
@@ -82,8 +95,13 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         private set
     var visible = false
         private set
-    var pressed = false
-        private set
+
+    /** The button that is held down. */
+    private var held: PointerButton? = null
+    val pressed: Boolean get() = held != null
+
+    /** What moves the cursor is the user's mouse, or something else, which acts as a finger. */
+    private var style = PointerStyle.TOUCH
 
     /**
      * While true the touchpad is ignored except for the three finger hold (the phone is dark and
@@ -108,9 +126,12 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     private var lastActivity = 0L
 
     private var tapReleasePending = false
+
+    /** The tap in flight is a finger held still: what a finger has instead of a second button. */
+    private var tapHolds = false
     private var tapX = 0f
     private var tapY = 0f
-    private val tapRelease = Runnable { finishTap() }
+    private val tapRelease = Runnable { endTap(done = true) }
     private val autoHide = Runnable { checkAutoHide() }
 
     private var scrolling = false
@@ -214,8 +235,16 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     // ------------------------------------------------------------ pointing
 
     /**
+     * Says what is about to move the cursor. Gestures that are under way go on as they began;
+     * the next one is a mouse's or a finger's accordingly.
+     */
+    fun pointedBy(source: PointerArbiter.Source) {
+        style = if (source == PointerArbiter.Source.MOUSE) PointerStyle.MOUSE else PointerStyle.TOUCH
+    }
+
+    /**
      * Relative movement in display pixels, from the touchpad, the air mouse or a real mouse that
-     * moves the cursor all by itself. With a pointer that knows where it points in charge, use
+     * moves the cursor all by itself. Taken as it is: acceleration is up to the device. With a pointer that knows where it points in charge, use
      * [nudgeBy] instead.
      */
     fun moveBy(dx: Float, dy: Float) {
@@ -285,29 +314,48 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     }
 
     private fun moved() {
-        if (pressed) target()?.drag(x, y) else if (!tapReleasePending) target()?.hover(x, y)
+        // What was pressed keeps the pointer until it is let go, whatever is in front by then.
+        if (pressed) activeTarget?.drag(x, y) else if (!tapReleasePending) target()?.hover(x, y)
         host.onCursorChanged()
     }
 
-    /** Presses the primary button and keeps it down until [primaryUp]. */
-    fun primaryDown() {
+    /**
+     * Presses [button] and keeps it down until [release]. One button at a time: another one
+     * pressed meanwhile is left out. A finger has no second button and holds still for a moment
+     * instead, which opens the same menus nearly everywhere.
+     */
+    fun press(button: PointerButton) {
         if (pressed) return
         finishTap()
         endMultiTouch()
         wake()
-        if (host.interceptPress(x, y)) return
-        pressed = true
-        target()?.press(x, y)
+        if (button == PointerButton.PRIMARY) {
+            if (host.interceptPress(x, y)) return
+            held = button
+            target()?.press(x, y)
+        } else {
+            if (host.interceptOther(x, y, button)) return
+            val target = target() ?: return
+            if (!target.pressOther(x, y, button)) {
+                tap(target, holds = true)
+                return
+            }
+            held = button
+        }
         host.onCursorChanged()
     }
 
-    fun primaryUp() {
-        if (!pressed) return
-        pressed = false
+    fun release(button: PointerButton) {
+        if (held != button) return
+        held = null
         wake()
         activeTarget?.release(x, y)
         host.onCursorChanged()
     }
+
+    fun primaryDown() = press(PointerButton.PRIMARY)
+
+    fun primaryUp() = release(PointerButton.PRIMARY)
 
     fun click() {
         if (pressed) return
@@ -315,12 +363,27 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         endMultiTouch()
         wake()
         if (host.interceptPress(x, y)) return
-        val target = target() ?: return
+        tap(target() ?: return, holds = false)
+    }
+
+    private fun tap(target: PointerTarget, holds: Boolean) {
         tapX = x
         tapY = y
         tapReleasePending = true
+        tapHolds = holds
         target.press(tapX, tapY)
-        handler.postDelayed(tapRelease, TAP_DURATION_MS)
+        handler.postDelayed(tapRelease, if (holds) LONG_PRESS_MS else TAP_DURATION_MS)
+    }
+
+    /**
+     * Turns the wheel where the cursor is, in notches: positive scrolls towards the left and the
+     * top. A mouse has one; a finger swipes [step] pixels for each notch.
+     */
+    fun wheelNotches(horizontal: Float, vertical: Float, step: Float) {
+        if (scrolling || pinching) return
+        finishTap()
+        val target = if (pressed || wheeling) activeTarget else target()
+        if (!wheeling && target?.wheel(x, y, horizontal, vertical) == true) wake() else wheel(horizontal * step, vertical * step)
     }
 
     /**
@@ -369,7 +432,7 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         glide?.let { handler.removeCallbacks(it) }
         glide = null
         tapReleasePending = false
-        pressed = false
+        held = null
         scrolling = false
         pinching = false
         wheeling = false
@@ -400,6 +463,8 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
 
     override fun onCursorMove(dx: Float, dy: Float, dtMs: Float) {
         if (blocked) return
+        host.onTouchpadPointing()
+        pointedBy(PointerArbiter.Source.TOUCHPAD)
         ballistics.apply(dx, dy, dtMs)
         moveBy(ballistics.outDx, ballistics.outDy)
     }
@@ -407,12 +472,14 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     override fun onTap() {
         if (blocked) return
         host.haptic(false)
+        pointedBy(PointerArbiter.Source.TOUCHPAD)
         click()
     }
 
     override fun onPressStart() {
         if (blocked) return
         host.haptic(true)
+        pointedBy(PointerArbiter.Source.TOUCHPAD)
         primaryDown()
     }
 
@@ -425,6 +492,7 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         if (pressed || blocked) return
         stopWheel()
         wake()
+        pointedBy(PointerArbiter.Source.TOUCHPAD)
         scrolling = true
         target()?.scrollStart(x, y)
     }
@@ -448,6 +516,7 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         if (pressed || blocked) return
         stopWheel()
         wake()
+        pointedBy(PointerArbiter.Source.TOUCHPAD)
         pinching = true
         lastSpan = span
         target()?.pinchStart(x, y, PINCH_START_SPAN)
@@ -518,14 +587,19 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
             activeTarget?.cancel()
             activeTarget = current
         }
+        current?.style = if (host.mouseOnly) PointerStyle.MOUSE else style
         return current
     }
 
-    private fun finishTap() {
+    /** Something new begins: the tap in flight is over now. */
+    private fun finishTap() = endTap(done = false)
+
+    private fun endTap(done: Boolean) {
         if (!tapReleasePending) return
         handler.removeCallbacks(tapRelease)
         tapReleasePending = false
-        activeTarget?.release(tapX, tapY)
+        // A finger that was to hold still and is lifted too early would be a click.
+        if (tapHolds && !done) activeTarget?.cancel() else activeTarget?.release(tapX, tapY)
     }
 
     private fun endMultiTouch() {
@@ -561,6 +635,9 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
         const val BASE_SENSITIVITY = 3f
         const val SCROLL_GAIN = 2.5f
         const val TAP_DURATION_MS = 40L
+
+        /** Android's own threshold is 400 to 500 ms. */
+        const val LONG_PRESS_MS = 600L
         const val PINCH_GAIN = 2f
         const val PINCH_START_SPAN = 320f
         const val PINCH_MIN_SPAN = 60f

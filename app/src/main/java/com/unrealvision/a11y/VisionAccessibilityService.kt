@@ -1,7 +1,9 @@
 package com.unrealvision.a11y
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.accessibilityservice.InputMethod
 import android.graphics.Path
 import android.os.Build
 import android.util.Log
@@ -9,40 +11,100 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.EditorInfo
+import androidx.annotation.RequiresApi
+import com.unrealvision.adb.AccessLog
 import com.unrealvision.core.IRect
 import com.unrealvision.input.PointerTarget
-import com.unrealvision.session.VisionSession
 import kotlin.math.roundToInt
 
 /**
- * What only an accessibility service may do: draw the cursor above other apps, turn the volume
- * keys into buttons, hand a Bluetooth or USB mouse to the cursor on the glasses and, while the
- * privileged helper is not running, tap, drag and swipe in other apps through gestures.
+ * What only an accessibility service may do: draw the cursor above other apps, see the keys of a
+ * keyboard before Android and the apps do, hand a mouse or a touchpad that the helper did not take
+ * over to the cursor on the glasses, put text into the field that has the focus and, while the
+ * helper is not running, tap, drag and swipe in other apps through gestures.
+ *
+ * Nothing of that is asked of Android before it is needed: outside a session the service sees no
+ * key and no movement.
  */
 class VisionAccessibilityService : AccessibilityService() {
 
+    /** Whoever makes use of what the service sees; called on the main thread. */
+    interface Listener {
+        /** The service came or went; see [instance]. */
+        fun onAccessibilityChanged()
+
+        /** Returns true when the key was used up: neither Android nor an app gets it then. */
+        fun onKey(event: KeyEvent): Boolean
+
+        fun onMouse(event: MotionEvent)
+    }
+
     override fun onServiceConnected() {
         instance = this
-        VisionSession.onAccessibilityChanged()
+        listener?.onAccessibilityChanged()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        if (instance === this) instance = null
-        VisionSession.onAccessibilityChanged()
+        leave()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
-        VisionSession.onAccessibilityChanged()
+        leave()
         super.onDestroy()
+    }
+
+    private fun leave() {
+        if (instance !== this) return
+        instance = null
+        listener?.onAccessibilityChanged()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {}
 
-    override fun onKeyEvent(event: KeyEvent): Boolean = VisionSession.onHardwareKey(event)
+    override fun onKeyEvent(event: KeyEvent): Boolean = listener?.onKey(event) ?: false
+
+    /**
+     * Keys arrive in [onKeyEvent] only while asked for: each one makes a round through this
+     * process first, which a phone without glasses has no reason to pay for.
+     */
+    fun setKeyFilter(enabled: Boolean) = setFlag(AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS, enabled)
+
+    /** Asks for a line to the focused text field, for [commit] (Android 13 and later). */
+    fun setTextInput(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) setFlag(AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR, enabled)
+    }
+
+    private fun setFlag(flag: Int, enabled: Boolean) {
+        try {
+            val info = serviceInfo ?: return
+            val flags = if (enabled) info.flags or flag else info.flags and flag.inv()
+            if (info.flags == flags) return
+            info.flags = flags
+            serviceInfo = info
+        } catch (t: Throwable) {
+            Log.w(TAG, "flag $flag not set: $t")
+        }
+    }
+
+    @RequiresApi(33)
+    override fun onCreateInputMethod(): InputMethod = FieldWatcher(this)
+
+    /** Text fields have been seen from here, so what [commit] returns can be relied on. */
+    val canType: Boolean
+        get() = Build.VERSION.SDK_INT >= 33 && (inputMethod as? FieldWatcher)?.sawField == true
+
+    /** Puts [text] where the user is typing. False when no field has the focus. */
+    fun commit(text: String): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return false
+        val method = inputMethod?.takeIf { it.currentInputStarted } ?: return false
+        val connection = method.currentInputConnection ?: return false
+        connection.commitText(text, 1, null)
+        return true
+    }
 
     /**
      * Asks the system for the events of mice, or gives them back (Android 14 and later). While
@@ -64,7 +126,7 @@ class VisionAccessibilityService : AccessibilityService() {
     }
 
     override fun onMotionEvent(event: MotionEvent) {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) VisionSession.onExternalMouse(event)
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) listener?.onMouse(event)
     }
 
     fun back(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
@@ -78,6 +140,23 @@ class VisionAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: VisionAccessibilityService? = null
             private set
+
+        /** Set once, for the life of the process. */
+        var listener: Listener? = null
+    }
+}
+
+/** Whether fields on virtual displays are seen as well can only be learnt on the phone. */
+@RequiresApi(33)
+private class FieldWatcher(service: AccessibilityService) : InputMethod(service) {
+    var sawField = false
+        private set
+
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        if (sawField || attribute.inputType == 0) return
+        sawField = true
+        AccessLog.add("текст: поле ввода видно (${attribute.packageName})")
     }
 }
 

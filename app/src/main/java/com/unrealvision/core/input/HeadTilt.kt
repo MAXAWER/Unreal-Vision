@@ -1,6 +1,8 @@
 package com.unrealvision.core.input
 
+import com.unrealvision.core.tracking.Quat
 import kotlin.math.abs
+import kotlin.math.asin
 
 /**
  * An ear towards the shoulder, held: push to talk without hands. Roll is the one direction the
@@ -35,5 +37,14 @@ class HeadTilt(var enterDegrees: Float = 22f, var leaveDegrees: Float = 12f, var
         tilted = false
         since = 0L
         return was
+    }
+
+    companion object {
+        /**
+         * How far a head in this [pose] (head to world, y up) is tilted to a shoulder, in
+         * degrees: how much of "up" lies along the line between its ears.
+         */
+        fun of(pose: Quat): Float =
+            Math.toDegrees(asin((2.0 * (pose.x * pose.y + pose.w * pose.z)).coerceIn(-1.0, 1.0))).toFloat()
     }
 }

@@ -58,7 +58,13 @@ enum class DockMode { AUTO, ALWAYS, OFF }
 enum class DwellScope { OFF, DOCK, EVERYWHERE }
 
 /** What the brightness buttons on the glasses do. */
-enum class GlassesButtons { BRIGHTNESS, CONTROL }
+enum class GlassesButtons {
+    BRIGHTNESS,
+    CONTROL,
+
+    /** They control while there is nothing else to control with, and are for brightness otherwise. */
+    AUTO,
+}
 
 /** All user settings, persisted in SharedPreferences. Read and written on the main thread. */
 class Prefs(context: Context) {
@@ -223,7 +229,7 @@ class Prefs(context: Context) {
 
     /** Seconds without deliberate pointing after which the head pointer rests (hidden, still); 0 = never. */
     var headRestSeconds: Int by intPref("head_rest_seconds", 4)
-    var glassesButtons: GlassesButtons by enumPref("glasses_buttons", GlassesButtons.BRIGHTNESS)
+    var glassesButtons: GlassesButtons by enumPref("glasses_buttons", GlassesButtons.AUTO)
 
     // Behaviour
     var keyboardOnPhone: Boolean by boolPref("keyboard_on_phone", true)
@@ -438,6 +444,22 @@ class Prefs(context: Context) {
                 changed()
             }
         }
+
+    // Mouse, keyboard, gamepad, head and voice: control without the phone
+    /** The head points while there is nothing for a hand; otherwise it only looks around. */
+    var headWhenAway: Boolean by boolPref("head_when_away", true)
+
+    /** Of a mouse and a gamepad; the touchpad has a speed of its own. */
+    var pointerSpeed: Float by floatPref("pointer_speed", 1f)
+
+    /** The wheel moves the content the way it turns, as a finger would. */
+    var mouseNaturalScroll: Boolean by boolPref("mouse_natural_scroll", false)
+
+    /** The second button goes back instead of opening a menu. */
+    var mouseRightIsBack: Boolean by boolPref("mouse_right_is_back", false)
+
+    /** Listens when asked to: head held to a shoulder, right stick held, Meta+H. */
+    var voice: Boolean by boolPref("voice", false)
 
     companion object {
         private const val MAX_RECENT = 12

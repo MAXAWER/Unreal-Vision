@@ -5,6 +5,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import com.unrealvision.PointerStyle
 import com.unrealvision.core.IRect
+import com.unrealvision.core.input.PointerButton
 import kotlin.math.abs
 
 /**
@@ -14,10 +15,30 @@ import kotlin.math.abs
  * pinchStart / pinchTo* / pinchEnd. [cancel] aborts whatever is in progress.
  */
 interface PointerTarget {
+    /**
+     * What the pointer is right now: the user's mouse, or something else that acts as a finger.
+     * Taken over between gestures only. A target that knows but one kind stays what it is.
+     */
+    var style: PointerStyle
+        get() = PointerStyle.TOUCH
+        set(@Suppress("UNUSED_PARAMETER") value) {}
+
     /** The cursor moved with nothing pressed. */
     fun hover(x: Float, y: Float) {}
 
     fun press(x: Float, y: Float)
+
+    /**
+     * Presses another button than the main one; [drag] and [release] follow as after [press].
+     * False where the pointer is a finger, which has no other button.
+     */
+    fun pressOther(x: Float, y: Float, button: PointerButton): Boolean = false
+
+    /**
+     * Turns the wheel over ([x], [y]), in notches: positive scrolls towards the left and the top.
+     * False where the pointer is a finger, which has to swipe instead.
+     */
+    fun wheel(x: Float, y: Float, horizontal: Float, vertical: Float): Boolean = false
 
     fun drag(x: Float, y: Float)
 
@@ -58,7 +79,12 @@ interface EventDispatcher {
  * real mouse: hover, buttons and a wheel.
  */
 class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget {
-    var style: PointerStyle = PointerStyle.TOUCH
+    override var style: PointerStyle = PointerStyle.TOUCH
+        set(value) {
+            if (field == value || gesture != Gesture.NONE) return
+            endHover()
+            field = value
+        }
 
     private enum class Gesture { NONE, PRESS, MOUSE_PRESS, SWIPE, WHEEL, PINCH }
 
@@ -83,11 +109,15 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
     private var wheelY = 0f
     private var hovering = false
 
+    /** The button of the mouse that is down during [Gesture.MOUSE_PRESS]. */
+    private var button = MotionEvent.BUTTON_PRIMARY
+
     private val properties = Array(2) { MotionEvent.PointerProperties() }
     private val coords = Array(2) { MotionEvent.PointerCoords() }
 
     override fun hover(x: Float, y: Float) {
         if (gesture != Gesture.NONE || style != PointerStyle.MOUSE) return
+        if (!hovering) sendMouse(MotionEvent.ACTION_HOVER_ENTER, x, y, 0, SystemClock.uptimeMillis())
         hovering = true
         sendMouse(MotionEvent.ACTION_HOVER_MOVE, x, y, 0, SystemClock.uptimeMillis())
     }
@@ -101,22 +131,42 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
 
     override fun press(x: Float, y: Float) {
         cancel()
-        downTime = SystemClock.uptimeMillis()
         if (style == PointerStyle.MOUSE) {
-            gesture = Gesture.MOUSE_PRESS
-            sendMouse(MotionEvent.ACTION_DOWN, x, y, MotionEvent.BUTTON_PRIMARY, downTime)
-            sendMouse(MotionEvent.ACTION_BUTTON_PRESS, x, y, MotionEvent.BUTTON_PRIMARY, downTime)
+            pressMouse(x, y, MotionEvent.BUTTON_PRIMARY)
         } else {
+            downTime = SystemClock.uptimeMillis()
             gesture = Gesture.PRESS
             sendFinger(MotionEvent.ACTION_DOWN, x, y)
         }
+    }
+
+    override fun pressOther(x: Float, y: Float, button: PointerButton): Boolean {
+        if (style != PointerStyle.MOUSE) return false
+        cancel()
+        pressMouse(
+            x, y,
+            when (button) {
+                PointerButton.PRIMARY -> MotionEvent.BUTTON_PRIMARY
+                PointerButton.SECONDARY -> MotionEvent.BUTTON_SECONDARY
+                PointerButton.MIDDLE -> MotionEvent.BUTTON_TERTIARY
+            },
+        )
+        return true
+    }
+
+    private fun pressMouse(x: Float, y: Float, which: Int) {
+        downTime = SystemClock.uptimeMillis()
+        gesture = Gesture.MOUSE_PRESS
+        button = which
+        sendMouse(MotionEvent.ACTION_DOWN, x, y, button, downTime)
+        sendMouse(MotionEvent.ACTION_BUTTON_PRESS, x, y, button, downTime)
     }
 
     override fun drag(x: Float, y: Float) {
         when (gesture) {
             Gesture.PRESS -> sendFinger(MotionEvent.ACTION_MOVE, x, y)
             Gesture.MOUSE_PRESS ->
-                sendMouse(MotionEvent.ACTION_MOVE, x, y, MotionEvent.BUTTON_PRIMARY, SystemClock.uptimeMillis())
+                sendMouse(MotionEvent.ACTION_MOVE, x, y, button, SystemClock.uptimeMillis())
             else -> {}
         }
     }
@@ -218,14 +268,25 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
         wheelX += dx
         wheelY += dy
         if (abs(wheelX) < WHEEL_MIN_PX && abs(wheelY) < WHEEL_MIN_PX) return
-        val now = SystemClock.uptimeMillis()
-        fillPointer(0, anchorX, anchorY, MotionEvent.TOOL_TYPE_MOUSE, 0f)
-        // Wheel up (positive) moves the content down; wheel right (positive) moves it left.
-        coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, wheelY / WHEEL_STEP_PX)
-        coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, -wheelX / WHEEL_STEP_PX)
+        turnWheel(anchorX, anchorY, wheelX / WHEEL_STEP_PX, wheelY / WHEEL_STEP_PX)
         wheelX = 0f
         wheelY = 0f
-        deliver(now, now, MotionEvent.ACTION_SCROLL, 1, 0, InputDevice.SOURCE_MOUSE)
+    }
+
+    override fun wheel(x: Float, y: Float, horizontal: Float, vertical: Float): Boolean {
+        if (style != PointerStyle.MOUSE) return false
+        turnWheel(x, y, horizontal, vertical)
+        return true
+    }
+
+    /** Leaves the hover and a held button as they are: on a mouse the wheel turns next to both. */
+    private fun turnWheel(x: Float, y: Float, horizontal: Float, vertical: Float) {
+        val now = SystemClock.uptimeMillis()
+        fillPointer(0, x, y, MotionEvent.TOOL_TYPE_MOUSE, 0f)
+        // Android's wheel is positive to the top as well, but to the right.
+        coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vertical)
+        coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, -horizontal)
+        deliver(now, now, MotionEvent.ACTION_SCROLL, 1, if (gesture == Gesture.MOUSE_PRESS) button else 0, InputDevice.SOURCE_MOUSE)
     }
 
     override fun pinchStart(x: Float, y: Float, span: Float) {
@@ -283,7 +344,8 @@ class MotionEventTarget(private val dispatcher: EventDispatcher) : PointerTarget
         fingerX = x
         fingerY = y
         fillPointer(0, x, y, MotionEvent.TOOL_TYPE_MOUSE, if (buttons != 0) 1f else 0f)
-        val hover = action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT
+        val hover = action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE ||
+            action == MotionEvent.ACTION_HOVER_EXIT
         deliver(if (hover) time else downTime, time, action, 1, buttons, InputDevice.SOURCE_MOUSE)
     }
 
