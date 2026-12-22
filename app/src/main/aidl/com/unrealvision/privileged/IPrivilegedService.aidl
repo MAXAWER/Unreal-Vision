@@ -5,6 +5,7 @@ import android.hardware.usb.UsbDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import com.unrealvision.privileged.IInputSink;
 import com.unrealvision.privileged.IPowerKeyListener;
 
 /**
@@ -51,8 +52,8 @@ interface IPrivilegedService {
     oneway void injectMotion(in MotionEvent event, int displayId) = 20;
     oneway void injectKey(in KeyEvent event, int displayId) = 21;
     /**
-     * Moves key focus to the top task of [displayId]. Returns false when this Android version
-     * offers no way to do that from here.
+     * Moves key focus to the top task of [displayId]. Returns false when nothing could be asked
+     * of Android; true does not say that it obeyed.
      */
     boolean focusDisplay(int displayId) = 22;
 
@@ -105,4 +106,14 @@ interface IPrivilegedService {
             float ax, float ay, float az, long timestampNanos) = 61;
     /** How the last attempt at a sensor display went, for the user. */
     String sensorStatus() = 62;
+
+    /**
+     * Reads external mice (1) and gamepads (2) instead of Android and reports them to [sink].
+     * 0 or a null sink hands all of them back.
+     */
+    oneway void readInput(IInputSink sink, int kinds) = 70;
+    /** Hands one device to Android and only listens (a game has the gamepad), or takes it back. */
+    oneway void setNodeGrabbed(int node, boolean grabbed) = 71;
+    /** Android's list of devices changed: look again, in case the folder cannot be watched. */
+    oneway void rescanInput() = 72;
 }

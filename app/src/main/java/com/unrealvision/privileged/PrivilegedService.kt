@@ -20,6 +20,7 @@ import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import com.unrealvision.core.input.NodeKind
 import com.unrealvision.core.power.PanelReport
 import com.unrealvision.core.workspace.TaskLine
 import java.io.File
@@ -173,6 +174,8 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         Log.w(TAG, "client died; keeping $held displays for $keepSeconds s, revive=$revive")
         clientToken = null
         clientDeath = null
+        // Mice and gamepads are Android's again.
+        readInput(null, 0)
         takePhoneBack("the app is gone")
         // The surfaces lived in the app and died with it.
         parkVirtualDisplays()
@@ -521,21 +524,24 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     /**
      * Android gives key focus to a single display at a time (unless a display was created with a
      * focus of its own). Keys sent to any other display wait for a focused window that never
-     * comes, so the target display is focused first.
+     * comes, so the target display is focused first. What is typed on a keyboard goes there, too.
      */
-    override fun focusDisplay(displayId: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return false
-        return try {
-            val taskManager = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+    override fun focusDisplay(displayId: Int): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 34) {
             taskManager.javaClass.getMethod("focusTopTask", INT).invoke(taskManager, displayId)
             true
-        } catch (t: Throwable) {
-            if (!loggedFocusFailure) {
-                loggedFocusFailure = true
-                Log.w(TAG, "focusTopTask is not available: $t")
-            }
-            false
+        } else {
+            // Older versions know this for tasks only: the one in front there.
+            val task = runningTasks().firstOrNull { displayOf(it) == displayId }
+            if (task != null) taskManager.javaClass.getMethod("setFocusedTask", INT).invoke(taskManager, task.taskId)
+            task != null
         }
+    } catch (t: Throwable) {
+        if (!loggedFocusFailure) {
+            loggedFocusFailure = true
+            Log.w(TAG, "a display cannot be given the focus: ${t.cause ?: t}")
+        }
+        false
     }
 
     /** Returns false when Android turned the event down. */
@@ -548,6 +554,48 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
             Log.e(TAG, "input injection failed", t)
         }
         false
+    }
+
+    // ---------------------------------------------------------------- mice and gamepads
+
+    private var inputHub: EvdevHub? = null
+
+    @Synchronized
+    override fun readInput(sink: IInputSink?, kinds: Int) {
+        // A new listener gets a hub of its own: the old one's numbers mean nothing to it.
+        inputHub?.let {
+            it.stop()
+            it.awaitEnd()
+        }
+        inputHub = null
+        val wanted = buildSet {
+            if (kinds and INPUT_MICE != 0) add(NodeKind.MOUSE)
+            if (kinds and INPUT_GAMEPADS != 0) add(NodeKind.GAMEPAD)
+        }
+        if (sink == null || wanted.isEmpty()) return
+        val hub = EvdevHub({ command -> exec(command) }, object : EvdevHub.Out {
+            override fun attached(node: Int, getevent: String, grabbed: Boolean) = sink.attached(node, getevent, grabbed)
+
+            override fun detached(node: Int) = sink.detached(node)
+
+            override fun frame(node: Int, timeNanos: Long, idsAndValues: IntArray) = sink.frame(node, timeNanos, idsAndValues)
+
+            override fun dropped(node: Int) = sink.dropped(node)
+
+            override fun journal(line: String) = sink.journal(line)
+        })
+        inputHub = hub
+        hub.start(wanted)
+    }
+
+    @Synchronized
+    override fun setNodeGrabbed(node: Int, grabbed: Boolean) {
+        inputHub?.setGrabbed(node, grabbed)
+    }
+
+    @Synchronized
+    override fun rescanInput() {
+        inputHub?.rescan()
     }
 
     // ---------------------------------------------------------------- phone panel power
@@ -884,6 +932,17 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
     }
 
+    /** The one used last comes first. */
+    private fun runningTasks(): List<android.app.TaskInfo> {
+        val method = taskManager.javaClass.methods.filter { it.name == "getTasks" }.maxBy { it.parameterTypes.size }
+        val args = method.parameterTypes.mapIndexed { index, type ->
+            if (index == 0) MAX_TASKS else if (type == java.lang.Boolean.TYPE) false else -1
+        }.toTypedArray<Any>()
+        return (method.invoke(taskManager, *args) as List<*>).filterIsInstance<android.app.TaskInfo>()
+    }
+
+    private fun displayOf(task: android.app.TaskInfo): Int = task.javaClass.getField("displayId").getInt(task)
+
     override fun listTasks(): List<String> {
         val lines = LinkedHashMap<Int, TaskLine>()
         fun add(task: Any?, live: Boolean) {
@@ -891,16 +950,12 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
             val type = info.javaClass
             val pkg = (info.baseIntent.component ?: info.baseActivity ?: info.topActivity)?.packageName ?: return
             if (info.taskId in lines) return
-            val display = if (live) type.getField("displayId").getInt(info) else -1
+            val display = if (live) displayOf(info) else -1
             val visible = live && Build.VERSION.SDK_INT >= 30 && type.getField("isVisible").getBoolean(info)
             lines[info.taskId] = TaskLine(info.taskId, display, pkg, visible, live)
         }
         try {
-            val method = taskManager.javaClass.methods.filter { it.name == "getTasks" }.maxBy { it.parameterTypes.size }
-            val args = method.parameterTypes.mapIndexed { index, type ->
-                if (index == 0) MAX_TASKS else if (type == java.lang.Boolean.TYPE) false else -1
-            }.toTypedArray<Any>()
-            for (task in method.invoke(taskManager, *args) as List<*>) add(task, live = true)
+            for (task in runningTasks()) add(task, live = true)
         } catch (t: Throwable) {
             Log.w(TAG, "getTasks failed: ${t.cause ?: t}")
         }
@@ -994,6 +1049,10 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     companion object {
         const val VERSION = 6
         private const val TAG = "UnrealVisionPriv"
+
+        /** What [readInput] can be asked for. */
+        const val INPUT_MICE = 1
+        const val INPUT_GAMEPADS = 2
 
         const val IME_POLICY_LOCAL = 0
         const val IME_POLICY_FALLBACK_DISPLAY = 1
