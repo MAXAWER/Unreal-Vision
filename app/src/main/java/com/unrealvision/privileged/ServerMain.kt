@@ -111,7 +111,7 @@ object ServerMain {
         leaveParentCgroup()
 
         val lock = acquireInstanceLock("${PROCESS_NAME}_$appUid")
-        val service = PrivilegedService(appUid)
+        val service = PrivilegedService(appUid, packageName)
         val knock = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
         val delivery = Delivery(packageName, appUid, service, knock.localPort, apkPath)
 

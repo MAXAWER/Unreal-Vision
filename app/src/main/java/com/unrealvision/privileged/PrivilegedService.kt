@@ -20,7 +20,9 @@ import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import com.unrealvision.core.power.PanelReport
 import com.unrealvision.core.workspace.TaskLine
+import java.io.File
 import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -34,12 +36,12 @@ import kotlin.system.exitProcess
  * The process is not a regular app process: there are no hidden-API restrictions, but also no
  * usable application context of its own. Framework managers are created from [ShellContext].
  *
- * Only the app that started the helper ([appUid]) may call it. The helper outlives the app: when
+ * Only the app that started the helper ([appUid], [appPackage]) may call it. The helper outlives the app: when
  * the app's process dies, everything done on its behalf is undone and the helper waits for it to
  * come back.
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "SoonBlockedPrivateApi", "BlockedPrivateApi")
-class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
+class PrivilegedService(private val appUid: Int, private val appPackage: String) : IPrivilegedService.Stub() {
 
     private val context: Context = ShellContext(
         ShellContext.systemContext() ?: throw IllegalStateException("No context available in the privileged process"),
@@ -70,8 +72,32 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     /** Called once the app's process is gone although a session was running. */
     var onSessionLost: (() -> Unit)? = null
     private val mouseButtons = HashMap<Int, Int>()
+
+    // The phone's screen. Dark is what the user sees, off is a panel without power.
+    private val panelLock = Any()
+    @Volatile private var panelDark = false
     @Volatile private var panelOff = false
+    @Volatile private var keepPowered = false
     private var poweredDownByDisplayManager = false
+
+    /** Lights the panel should this process be killed while it is off. */
+    private var rescue: java.lang.Process? = null
+
+    private var powerKey: PowerKey? = null
+    @Volatile private var keyListener: IPowerKeyListener? = null
+    private val keyHost = ShellPowerHost(
+        shell = { exec(it) },
+        panel = { switchPanel(it) },
+        forget = { forgetPhonePanelOff() },
+        inject = { inject(it, -1) },
+        listener = { event, dark, text ->
+            try {
+                keyListener?.onPowerKey(event, dark, text)
+            } catch (ignored: Throwable) {
+                // The app is gone; its death is dealt with in onClientDied.
+            }
+        },
+    )
     private var loggedInjectFailure = false
     private var loggedFocusFailure = false
 
@@ -81,6 +107,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
 
     init {
         Log.i(TAG, "started, uid=${Process.myUid()}, sdk=${Build.VERSION.SDK_INT}, serving uid $appUid")
+        if (File(PowerKey.RESTORE_FILE).exists()) powerKey().undoLeftover()
     }
 
     /** True while an app process is attached; the helper idles otherwise. */
@@ -106,6 +133,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
      */
     fun shutdown(closeApps: Boolean = false) {
         restorePanel()
+        powerKey?.stopNow()
         releaseAll(closeApps)
         exitProcess(0)
     }
@@ -143,6 +171,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         Log.w(TAG, "client died; keeping $held displays for $keepSeconds s, revive=$revive")
         clientToken = null
         clientDeath = null
+        powerKey?.stop("the app is gone")
         restorePanel()
         // The surfaces lived in the app and died with it.
         parkVirtualDisplays()
@@ -157,8 +186,13 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     private fun restorePanel() {
+        keepPowered = false
+        keyHost.lockTouch(false)
         try {
-            if (panelOff) setPhonePanelPower(true)
+            // A sleeping phone gets its panel back from Android when it wakes up; lit now, it
+            // would shine in a pocket.
+            if (panelOff && !keyHost.defaultDisplayInteractive()) forgetPhonePanelOff()
+            if (panelDark) setPhonePanelPower(true)
         } catch (t: Throwable) {
             Log.e(TAG, "could not restore panel power", t)
         }
@@ -498,24 +532,52 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         }
     }
 
-    private fun inject(event: InputEvent, displayId: Int) {
-        try {
-            if (displayId >= 0) setDisplayId.invoke(event, displayId)
-            injectInputEvent.invoke(inputManager, event, INJECT_MODE_ASYNC)
-        } catch (t: Throwable) {
-            if (!loggedInjectFailure) {
-                loggedInjectFailure = true
-                Log.e(TAG, "input injection failed", t)
-            }
+    /** Returns false when Android turned the event down. */
+    private fun inject(event: InputEvent, displayId: Int): Boolean = try {
+        if (displayId >= 0) setDisplayId.invoke(event, displayId)
+        injectInputEvent.invoke(inputManager, event, INJECT_MODE_ASYNC) as Boolean
+    } catch (t: Throwable) {
+        if (!loggedInjectFailure) {
+            loggedInjectFailure = true
+            Log.e(TAG, "input injection failed", t)
         }
+        false
     }
 
     // ---------------------------------------------------------------- phone panel power
 
     override fun isPhonePanelOff(): Boolean = panelOff
 
-    override fun forgetPhonePanelOff() {
+    override fun forgetPhonePanelOff() = synchronized(panelLock) {
         panelOff = false
+        panelDark = false
+        poweredDownByDisplayManager = false
+        endRescue()
+    }
+
+    override fun setPhonePanelPower(on: Boolean): Boolean {
+        val ok = switchPanel(on)
+        // Told to the button only from here: an echo of its own switching could arrive after the
+        // next press and turn its state around.
+        if (ok) powerKey?.panelSwitched(!on)
+        if (on) keyHost.lockTouch(false)
+        // Asleep and awake again lights it for certain, so Android needs its button back.
+        if (on && !ok) powerKey?.stop("the app could not light the panel")
+        return ok
+    }
+
+    override fun keepPanelPowered(on: Boolean) {
+        synchronized(panelLock) {
+            keepPowered = on
+            if (on && panelOff) powerPanel(true)
+        }
+    }
+
+    private fun switchPanel(on: Boolean): Boolean = synchronized(panelLock) {
+        // Lit without asking whether it is dark: it may have been darkened by a helper before this one.
+        val ok = if (!on && keepPowered) true else powerPanel(on)
+        if (ok) panelDark = !on
+        ok
     }
 
     /**
@@ -524,14 +586,17 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
      * playing. Only built-in panels are touched: switching every physical display off, as screen
      * mirroring tools do, would blank the glasses too.
      */
-    override fun setPhonePanelPower(on: Boolean): Boolean {
+    private fun powerPanel(on: Boolean): Boolean {
         if (on && poweredDownByDisplayManager && requestDisplayPower(true)) {
             poweredDownByDisplayManager = false
             panelOff = false
+            endRescue()
             return true
         }
+        if (!on) startRescue()
         if (setPanelPowerMode(on)) {
             panelOff = !on
+            if (on) endRescue()
             return true
         }
         // Where the display tokens cannot be had any more, Android 15 has a request of its own.
@@ -540,8 +605,42 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
             panelOff = true
             return true
         }
+        if (on && requestDisplayPower(false) && requestDisplayPower(true)) {
+            panelOff = false
+            endRescue()
+            return true
+        }
+        if (!on) endRescue()
         return false
     }
+
+    /**
+     * A helper that is killed leaves the panel off, and Android, which believes that it is lit,
+     * would do nothing about it. So a small shell waits for that, and has Android switch the panel
+     * off and on again (off first: only a change reaches the driver). It cannot help where the
+     * control group is killed as a whole; the app then lights the panel through the next helper.
+     */
+    private fun startRescue() {
+        if (Build.VERSION.SDK_INT < 35 || rescue != null) return
+        rescue = try {
+            ProcessBuilder(
+                "sh", "-c",
+                "trap '' HUP; while kill -0 ${Process.myPid()} 2>/dev/null; do sleep 2; done; " +
+                    "cmd display power-off 0; cmd display power-reset 0; cmd display power-on 0",
+            ).redirectErrorStream(true).redirectOutput(File("/dev/null")).start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "no rescue for the panel: $t")
+            null
+        }
+    }
+
+    private fun endRescue() {
+        rescue?.destroy()
+        rescue = null
+    }
+
+    override fun panelReport(): String = PanelReport.AWAKE + keyHost.defaultDisplayInteractive() + "\n" +
+        exec("dumpsys SurfaceFlinger --displays | grep -E '${PanelReport.LINES}'")
 
     private fun setPanelPowerMode(on: Boolean): Boolean {
         val mode = if (on) POWER_MODE_NORMAL else POWER_MODE_OFF
@@ -574,7 +673,8 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
             // The second argument was a boolean at first and became a display state later.
             val wanted: Any = when {
                 method.parameterTypes[1] == Boolean::class.javaPrimitiveType -> on
-                on -> DISPLAY_STATE_ON
+                // Since Android 16 "unknown" stands for "as Android itself would have it".
+                on -> if (Build.VERSION.SDK_INT >= 36) DISPLAY_STATE_UNKNOWN else DISPLAY_STATE_ON
                 else -> DISPLAY_STATE_OFF
             }
             method.invoke(manager, DEFAULT_DISPLAY, wanted) != false
@@ -666,16 +766,33 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         }
     }
 
+    // ---------------------------------------------------------------- the phone's power button
+
+    @Synchronized
+    private fun powerKey(): PowerKey = powerKey ?: PowerKey(keyHost).also { powerKey = it }
+
+    override fun startPowerKey(listener: IPowerKeyListener?, settingAllowed: Boolean) {
+        powerKey().start(settingAllowed, panelDark, listen = { keyListener = listener })
+    }
+
+    override fun stopPowerKey(reason: String?) {
+        powerKey?.stop(reason ?: "the app")
+    }
+
+    override fun lockTouch(on: Boolean) = keyHost.lockTouch(on && panelDark)
+
     // ---------------------------------------------------------------- activities
 
     override fun startActivityOnDisplay(intent: Intent?, displayId: Int): Boolean {
         intent ?: return false
+        val packageName = intent.component?.packageName ?: intent.`package`
+        // This app's own screens are not open to the shell; trying would only move the task of
+        // its remote control to the glasses.
+        if (packageName == appPackage) return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // An app that already runs elsewhere (on the phone, on another window) would only be
         // brought forward there, leaving this display black: its task is moved here first.
-        val packageName = intent.component?.packageName ?: intent.`package`
-        // (Never this app's own: that would carry the phone's remote control along.)
-        if (packageName != null && packageName !in ownPackages) moveTasksToDisplay(packageName, displayId)
+        if (packageName != null) moveTasksToDisplay(packageName, displayId)
         val options: Bundle = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         try {
             val activityManager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
@@ -732,15 +849,6 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
             }
         } catch (t: Throwable) {
             Log.w(TAG, "could not move the tasks of $packageName: $t")
-        }
-    }
-
-    private val ownPackages: Set<String> by lazy {
-        try {
-            context.packageManager.getPackagesForUid(appUid)?.toSet().orEmpty()
-        } catch (t: Throwable) {
-            Log.w(TAG, "own packages unknown: $t")
-            emptySet()
         }
     }
 
@@ -871,6 +979,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         private const val POWER_MODE_NORMAL = 2
         private const val DISPLAY_TYPE_INTERNAL = 1
         private const val DEFAULT_DISPLAY = 0
+        private const val DISPLAY_STATE_UNKNOWN = 0
         private const val DISPLAY_STATE_OFF = 1
         private const val DISPLAY_STATE_ON = 2
         private const val DEFAULT_KEEP_SECONDS = 30 * 60

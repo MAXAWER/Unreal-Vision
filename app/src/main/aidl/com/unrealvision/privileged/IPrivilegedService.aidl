@@ -5,6 +5,7 @@ import android.hardware.usb.UsbDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import com.unrealvision.privileged.IPowerKeyListener;
 
 /**
  * Operations that need shell (adb) privileges. The implementation runs in a separate process
@@ -63,6 +64,22 @@ interface IPrivilegedService {
      * wake-up, and must not be powered up by the service any more.
      */
     void forgetPhonePanelOff() = 32;
+    /**
+     * Takes the phone's power button: a short press switches only the phone's screen. Ends by
+     * itself with the app, with the helper and when the glasses stay away. [settingAllowed]: where
+     * the button cannot be taken, Android's own setting for it may be replaced for the time being.
+     */
+    void startPowerKey(IPowerKeyListener listener, boolean settingAllowed) = 33;
+    void stopPowerKey(String reason) = 34;
+    /** Keeps Android from seeing touches on the phone, for as long as its screen is dark. */
+    void lockTouch(boolean on) = 35;
+    /** How awake the phone is and what SurfaceFlinger says about the panels; see PanelReport. */
+    String panelReport() = 36;
+    /**
+     * From now on a dark screen keeps its power: the app draws black, and the panel is only
+     * switched as far as the button and the touch lock are concerned.
+     */
+    void keepPanelPowered(boolean on) = 37;
 
     /** Starts an activity on [displayId] as the shell user. Returns true when it was accepted. */
     boolean startActivityOnDisplay(in Intent intent, int displayId) = 40;
