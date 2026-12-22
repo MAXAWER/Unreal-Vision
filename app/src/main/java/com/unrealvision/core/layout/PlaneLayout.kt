@@ -26,6 +26,6 @@ interface PlaneLayout {
 
     companion object {
         /** The most planes any layout has. */
-        const val MAX_PLANES = 16
+        const val MAX_PLANES = 32
     }
 }

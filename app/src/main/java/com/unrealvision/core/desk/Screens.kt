@@ -26,9 +26,9 @@ data class DeskScreen(
         copy(width = next.width.coerceIn(MIN_WIDTH, MAX_WIDTH).alignDown(2), height = next.height.coerceIn(MIN_HEIGHT, MAX_HEIGHT).alignDown(2))
 
     companion object {
-        const val MIN_WIDTH = 640
+        const val MIN_WIDTH = 480
         const val MAX_WIDTH = 3840
-        const val MIN_HEIGHT = 480
+        const val MIN_HEIGHT = 420
         const val MAX_HEIGHT = 2160
 
         /** How many may stand around the viewer. */
