@@ -23,8 +23,7 @@ class TouchLock(private val host: PowerKeyHost) {
             while (true) {
                 val held = ArrayList<FileDescriptor>()
                 val clean = try {
-                    take(held)
-                    held.isNotEmpty() && hold(held)
+                    take(held) && (held.isEmpty() || hold(held))
                 } catch (t: Throwable) {
                     host.report("touch", true, "lock ended: $t")
                     false
@@ -43,21 +42,34 @@ class TouchLock(private val host: PowerKeyHost) {
     private fun screens() = GetEventParser.parse(host.exec("getevent -i 2>/dev/null"))
         .filter { it.kind == NodeKind.TOUCHSCREEN && !it.external }
 
-    private fun take(held: MutableList<FileDescriptor>) {
-        // A finger that is down when the device is taken would stay down for Android.
+    /** False when nothing could be taken; true with nothing in [held] when it is not wanted any more. */
+    private fun take(held: MutableList<FileDescriptor>): Boolean {
+        // A finger that is down when the device is taken would stay down for Android. The hand
+        // that holds the phone may rest on it for long, so it is asked about ever less often.
         var screens = screens()
-        val until = SystemClock.uptimeMillis() + 2000
-        while (wanted && screens.any { Ev.BTN_TOUCH in it.held } && SystemClock.uptimeMillis() < until) {
-            SystemClock.sleep(60)
+        var pause = 60L
+        while (wanted && screens.any { Ev.BTN_TOUCH in it.held }) {
+            SystemClock.sleep(pause)
+            if (pause < 1000) {
+                pause *= 2
+                if (pause >= 1000) host.report("touch", true, "waiting for a finger to be lifted")
+            }
             screens = screens()
         }
-        for (s in screens) if (wanted && Ev.BTN_TOUCH !in s.held) try {
+        if (!wanted) return true
+        for (s in screens) try {
             val fd = Evdev.open(s.path)
+            try {
+                Evdev.grab(fd)
+            } catch (t: Throwable) {
+                Os.close(fd)
+                throw t
+            }
             held += fd // Closed by the caller, whatever happens next.
-            Evdev.grab(fd)
         } catch (t: Throwable) {
             host.report("touch", true, "${s.path} \"${s.name}\" not locked: $t")
         }
+        return held.isNotEmpty()
     }
 
     /** True when it ended because it was asked to. */
@@ -68,7 +80,9 @@ class TouchLock(private val host: PowerKeyHost) {
         var touches = 0
         var since = 0L
         while (true) {
-            if (!wanted) {
+            if (wanted) {
+                since = 0L
+            } else {
                 // A finger still down at the end is waited for, for a second at most.
                 if (since == 0L) since = SystemClock.uptimeMillis()
                 if (!finger || SystemClock.uptimeMillis() - since > 1000) break

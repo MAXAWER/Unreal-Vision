@@ -83,11 +83,11 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     /** Lights the panel should this process be killed while it is off. */
     private var rescue: java.lang.Process? = null
 
-    private var powerKey: PowerKey? = null
+    @Volatile private var powerKey: PowerKey? = null
     @Volatile private var keyListener: IPowerKeyListener? = null
     private val keyHost = ShellPowerHost(
         shell = { exec(it) },
-        panel = { switchPanel(it) },
+        panel = { switchPanelAndTouch(it) },
         forget = { forgetPhonePanelOff() },
         inject = { inject(it, -1) },
         listener = { event, dark, text ->
@@ -102,7 +102,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     private var loggedFocusFailure = false
 
     /** Held on to: a death link ends when the proxy it was made on is garbage collected. */
-    private var clientToken: IBinder? = null
+    @Volatile private var clientToken: IBinder? = null
     private var clientDeath: IBinder.DeathRecipient? = null
 
     init {
@@ -152,6 +152,8 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
                 previous.unlinkToDeath(previousDeath, 0)
             } catch (ignored: Throwable) {
             }
+            // The app came back before the end of its last process was noticed.
+            if (previous !== token) takePhoneBack("the app was started anew")
         }
         val death = IBinder.DeathRecipient { onClientDied(token) }
         clientToken = token
@@ -171,8 +173,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         Log.w(TAG, "client died; keeping $held displays for $keepSeconds s, revive=$revive")
         clientToken = null
         clientDeath = null
-        powerKey?.stop("the app is gone")
-        restorePanel()
+        takePhoneBack("the app is gone")
         // The surfaces lived in the app and died with it.
         parkVirtualDisplays()
         if (revive) onSessionLost?.invoke()
@@ -185,14 +186,19 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         if (revive) main.removeCallbacks(dropKept)
     }
 
+    /** Button, screen and touches are the phone's own again. */
+    private fun takePhoneBack(reason: String) {
+        powerKey?.stop(reason)
+        restorePanel()
+    }
+
     private fun restorePanel() {
-        keepPowered = false
-        keyHost.lockTouch(false)
         try {
-            // A sleeping phone gets its panel back from Android when it wakes up; lit now, it
-            // would shine in a pocket.
-            if (panelOff && !keyHost.defaultDisplayInteractive()) forgetPhonePanelOff()
-            if (panelDark) setPhonePanelPower(true)
+            // Under the lock: the panel may be on its way to being dark at this very moment.
+            synchronized(panelLock) {
+                keepPowered = false
+                if (panelDark || panelOff) setPhonePanelPower(true) else keyHost.lockTouch(false)
+            }
         } catch (t: Throwable) {
             Log.e(TAG, "could not restore panel power", t)
         }
@@ -548,19 +554,24 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
 
     override fun isPhonePanelOff(): Boolean = panelOff
 
-    override fun forgetPhonePanelOff() = synchronized(panelLock) {
+    override fun forgetPhonePanelOff(): Unit = synchronized(panelLock) {
         panelOff = false
         panelDark = false
         poweredDownByDisplayManager = false
         endRescue()
+        keyHost.lockTouch(false)
     }
 
     override fun setPhonePanelPower(on: Boolean): Boolean {
-        val ok = switchPanel(on)
+        val ok = synchronized(panelLock) {
+            // A call of the app can still be carried out when the app itself is dead already:
+            // nobody would be left to light the phone.
+            if (!on && clientToken == null) return false
+            switchPanel(on).also { if (on) keyHost.lockTouch(false) }
+        }
         // Told to the button only from here: an echo of its own switching could arrive after the
         // next press and turn its state around.
         if (ok) powerKey?.panelSwitched(!on)
-        if (on) keyHost.lockTouch(false)
         // Asleep and awake again lights it for certain, so Android needs its button back.
         if (on && !ok) powerKey?.stop("the app could not light the panel")
         return ok
@@ -573,7 +584,21 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         }
     }
 
+    /**
+     * For the lock button, which puts the phone away. Both in one go: a phone lit by the app at
+     * the same time must not be left with a touchscreen that feels nothing.
+     */
+    private fun switchPanelAndTouch(on: Boolean): Boolean = synchronized(panelLock) {
+        switchPanel(on).also { ok -> keyHost.lockTouch(ok && !on) }
+    }
+
     private fun switchPanel(on: Boolean): Boolean = synchronized(panelLock) {
+        if (on && !keyHost.defaultDisplayInteractive()) {
+            // A sleeping phone gets its panel back from Android when it wakes up; lit now, it
+            // would shine in a pocket.
+            forgetPhonePanelOff()
+            return true
+        }
         // Lit without asking whether it is dark: it may have been darkened by a helper before this one.
         val ok = if (!on && keepPowered) true else powerPanel(on)
         if (ok) panelDark = !on
@@ -771,15 +796,18 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     @Synchronized
     private fun powerKey(): PowerKey = powerKey ?: PowerKey(keyHost).also { powerKey = it }
 
+    /** Not for an app that died while it was asking: the button would never be given back. */
+    @Synchronized
     override fun startPowerKey(listener: IPowerKeyListener?, settingAllowed: Boolean) {
-        powerKey().start(settingAllowed, panelDark, listen = { keyListener = listener })
+        if (clientToken == null) return
+        powerKey().start(settingAllowed, panelOff = { panelDark }, listen = { keyListener = listener })
     }
 
     override fun stopPowerKey(reason: String?) {
         powerKey?.stop(reason ?: "the app")
     }
 
-    override fun lockTouch(on: Boolean) = keyHost.lockTouch(on && panelDark)
+    override fun lockTouch(on: Boolean) = synchronized(panelLock) { keyHost.lockTouch(on && panelDark) }
 
     // ---------------------------------------------------------------- activities
 

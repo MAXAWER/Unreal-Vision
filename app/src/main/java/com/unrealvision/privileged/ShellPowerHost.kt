@@ -34,7 +34,10 @@ class ShellPowerHost(
     override fun panelPower(on: Boolean) = panel(on)
     override fun forgetPanel() = forget()
     override fun injectKey(event: KeyEvent) = inject(event)
-    override fun lockTouch(on: Boolean) = touch.set(on)
+
+    /** Keeps the touchscreen away from Android. */
+    fun lockTouch(on: Boolean) = touch.set(on)
+
     override fun report(event: String, dark: Boolean, text: String) = listener(event, dark, text)
 
     override fun defaultDisplayInteractive(): Boolean = try {

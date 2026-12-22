@@ -15,19 +15,18 @@ import com.unrealvision.core.power.PowerNodes
 import java.io.FileDescriptor
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** What [PowerKey] needs from the helper around it. */
 interface PowerKeyHost {
     fun exec(command: String): String
-    /** Darkens the phone's screen or lights it again; false when that failed. */
+    /** Darkens the phone's screen and takes its touches away, or gives both back; false when that failed. */
     fun panelPower(on: Boolean): Boolean
-    /** The phone sleeps: the panel is Android's again, which lights it when it wakes up. */
+    /** The phone sleeps: panel and touches are Android's again, which lights the panel when it wakes up. */
     fun forgetPanel()
     /** False when Android refused it. */
     fun injectKey(event: KeyEvent): Boolean
-    /** Keeps the touchscreen away from Android; belongs to the same state, so it is switched here. */
-    fun lockTouch(on: Boolean)
     fun defaultDisplayInteractive(): Boolean
     fun externalDisplayPresent(): Boolean
     fun wakeUp()
@@ -95,19 +94,20 @@ class PowerKey(private val host: PowerKeyHost) {
         thread(name = "power-key", isDaemon = true) { loop() }
     }
 
-    /** [listen] runs just before, when everything about an earlier start has been reported. */
-    fun start(settingAllowed: Boolean, panelOff: Boolean, listen: () -> Unit) = post {
+    /**
+     * [listen] runs just before, when everything about an earlier start has been reported.
+     * [panelOff] is only asked then as well: the last end may still be lighting the panel.
+     */
+    fun start(settingAllowed: Boolean, panelOff: () -> Boolean, listen: () -> Unit) = post {
+        awaitPanel()
         listen()
-        begin(settingAllowed, panelOff)
+        begin(settingAllowed, panelOff())
     }
 
     fun stop(reason: String) = post { end(reason) }
 
     /** The panel was switched by the app's own button. */
-    fun panelSwitched(off: Boolean) = post {
-        button.panelChanged(off)
-        if (!off) host.lockTouch(false)
-    }
+    fun panelSwitched(off: Boolean) = post { button.panelChanged(off) }
 
     /** Puts back what a helper that was killed left behind in the settings. */
     fun undoLeftover() = post { if (way == null) restoreSetting() }
@@ -171,7 +171,8 @@ class PowerKey(private val host: PowerKeyHost) {
             } else if (got != 0) {
                 say("lost", "${source.device.path} went away (revents=$got)")
                 closeSources()
-                openSources(grab = way == Way.GRAB)
+                // A device that fails again at once is left to [guard], which takes its time.
+                if (now - lastTry > RETRY_MS) openSources(grab = way == Way.GRAB)
                 return
             }
         }
@@ -191,7 +192,7 @@ class PowerKey(private val host: PowerKeyHost) {
                 // to wake the phone, and Android cannot see it.
                 if (way == Way.GRAB && !host.defaultDisplayInteractive()) {
                     say(ASLEEP, "press $presses on a sleeping phone, handed on as a wake-up")
-                    leavePanel()
+                    host.forgetPanel()
                     run(button.interactive(false))
                     host.wakeUp()
                     return
@@ -247,7 +248,11 @@ class PowerKey(private val host: PowerKeyHost) {
     // ------------------------------------------------------------ taking and giving back
 
     private fun begin(settingAllowed: Boolean, panelOff: Boolean) {
-        if (way != null) return
+        if (way != null) {
+            // Another connection of the same app, which has yet to hear how things are.
+            say(ARMED, "way=$way as before")
+            return
+        }
         lastGlasses = SystemClock.uptimeMillis()
         this.settingAllowed = settingAllowed
         caught = 0
@@ -346,16 +351,12 @@ class PowerKey(private val host: PowerKeyHost) {
     // ------------------------------------------------------------ panel
 
     private fun switchPanel(on: Boolean) {
-        host.lockTouch(!on)
         panelBusySince = SystemClock.uptimeMillis()
         panel.execute {
             val began = SystemClock.uptimeMillis()
             val ok = host.panelPower(on)
             panelBusySince = 0L
             val text = "${if (on) "on" else "off"} ok=$ok in ${SystemClock.uptimeMillis() - began} ms"
-            // Once more behind a lit panel: whatever was asked for in between, a phone that can be
-            // seen can be touched.
-            if (on || !ok) host.lockTouch(false)
             if (on || ok) {
                 say(PANEL, text, dark = !on)
                 // The button in Android's hands is what lights it then: asleep and awake again.
@@ -367,9 +368,13 @@ class PowerKey(private val host: PowerKeyHost) {
         }
     }
 
-    private fun leavePanel() {
-        host.forgetPanel()
-        host.lockTouch(false)
+    /** Until what was asked of the panel so far is done, but not for ever. */
+    private fun awaitPanel() {
+        try {
+            panel.submit {}.get(PANEL_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) {
+            Log.w(TAG, "the panel is still busy: $t")
+        }
     }
 
     // ------------------------------------------------------------ guards
@@ -379,7 +384,7 @@ class PowerKey(private val host: PowerKeyHost) {
         val before = button.state
         val actions = button.interactive(interactive)
         if (button.state != before) {
-            if (!interactive) leavePanel()
+            if (!interactive) host.forgetPanel()
             say(
                 if (interactive) AWAKE else ASLEEP,
                 "${if (lastDown == 0L) "no press yet" else "${now - lastDown} ms after the last press"}; $before -> ${button.state}",
@@ -399,12 +404,14 @@ class PowerKey(private val host: PowerKeyHost) {
                 button = LockButton(passive = true)
                 button.arm(false)
                 button.interactive(false)
+                say(ARMED, "way=$way from now on")
             }
             val pressed = !interactive && lastDown != 0L && now - lastDown < 2500
             if (pressed && way == Way.SETTING && !byButton) {
                 say("setting", "Android sleeps on a short press all the same")
                 restoreSetting()
                 way = Way.CATCH
+                say(ARMED, "way=$way from now on")
             }
             if (byButton || pressed) {
                 if (caught++ < MAX_CATCHES) {
@@ -504,6 +511,7 @@ class PowerKey(private val host: PowerKeyHost) {
         const val STAYED_DARK = "the panel did not light up"
 
         private const val RETRY_MS = 5_000L
+        private const val PANEL_WAIT_MS = 2_000L
         private const val MAX_FAILURES = 5
         private const val MAX_CATCHES = 3
         private const val GLASSES_GONE_MS = 20_000L
