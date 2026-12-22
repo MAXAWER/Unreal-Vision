@@ -172,6 +172,8 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
         if (blocked == toldBlocked) return
         toldBlocked = blocked
         if (black.shown) black.show(takeTouches = blocked, rate = host.glassesRate)
+        // The rule for touches was changed in the settings while the phone is dark.
+        if (dark && !darkByButton && buttonArmed) PrivilegedClient.async(Unit, { it.lockTouch(blocked) })
         host.onTouchesBlocked(blocked)
     }
 
@@ -368,9 +370,12 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
 
     // ------------------------------------------------------------ the lock button
 
-    /** A press of the lock button darkens the phone and lights it again. */
-    val buttonWorks: Boolean get() = buttonArmed
+    /** A press of the lock button darkens the phone and lights it again, and can be counted on. */
+    val buttonWorks: Boolean get() = buttonArmed && !buttonOnlyCaught
     private var buttonArmed = false
+
+    /** Android still sleeps on every press and is woken up again, which is only done a few times. */
+    private var buttonOnlyCaught = false
     private var keyEvents: KeyEvents? = null
 
     /**
@@ -418,12 +423,19 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
             }
             PowerKey.ASLEEP -> onAsleep()
             PowerKey.AWAKE -> onAwake()
-            // Only this way leaves something behind that would have to be put back.
-            PowerKey.ARMED -> if (!text.startsWith("way=${PowerKey.Way.SETTING}")) PowerButtonSetting.forget(app, prefs)
+            PowerKey.ARMED -> {
+                buttonOnlyCaught = text.startsWith("way=${PowerKey.Way.CATCH}")
+                // Only this way leaves something behind that would have to be put back.
+                if (!text.startsWith("way=${PowerKey.Way.SETTING}")) PowerButtonSetting.forget(app, prefs)
+            }
             PowerKey.LEAK -> if (PowerButtonSetting.usable(app)) PowerButtonSetting.expect(app, prefs)
             PowerKey.RELEASED -> {
                 PowerButtonSetting.forget(app, prefs)
-                if (buttonArmed) buttonGivenBack = true
+                if (buttonArmed) {
+                    buttonGivenBack = true
+                    // Dark without its button, and maybe deaf: nothing at hand would light it.
+                    if (dark) setDark(false)
+                }
                 buttonArmed = false
                 if (text.startsWith(PowerKey.STAYED_DARK)) host.showMessage(PRESS_TWICE)
             }
@@ -439,7 +451,13 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
             pace.cancel()
             dark = true
             darkByButton = true
-            if (wayNow == DarkWay.BLACK) showBlack()
+            if (wayNow == DarkWay.BLACK) {
+                showBlack()
+            } else if (toldPowered) {
+                // Black was to be had when the helper was told to leave the panel its power.
+                syncWay()
+                PrivilegedClient.async(false, { it.setPhonePanelPower(false) })
+            }
             afterDark()
             changed()
         } else if (dark) {
@@ -483,16 +501,21 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
         override fun onDisplayRemoved(displayId: Int) {}
 
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY || stateCheckDue) return
-            stateCheckDue = true
-            // Our own switching may show up here as well: wait until it is over.
-            val settled = lastSwitch + OWN_SWITCH_MS - SystemClock.uptimeMillis()
-            handler.postDelayed(stateCheck, settled.coerceIn(STATE_DELAY_MS, OWN_SWITCH_MS))
+            if (displayId == Display.DEFAULT_DISPLAY) checkSoon()
         }
     }
 
+    private fun checkSoon(delay: Long = STATE_DELAY_MS) {
+        if (stateCheckDue) return
+        stateCheckDue = true
+        // Our own switching may show up here as well: wait until it is over.
+        val settled = lastSwitch + OWN_SWITCH_MS - SystemClock.uptimeMillis()
+        handler.postDelayed(stateCheck, settled.coerceIn(delay, OWN_SWITCH_MS))
+    }
+
     private val screenOff = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = onAsleep()
+        // It can come late, when the phone has been woken up again already.
+        override fun onReceive(context: Context, intent: Intent) = if (phoneLit) checkSoon(OWN_SWITCH_MS) else onAsleep()
     }
 
     private val stateCheck = Runnable {

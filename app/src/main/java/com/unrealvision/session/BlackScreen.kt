@@ -45,7 +45,13 @@ class BlackScreen(private val context: Context, private val onHold: () -> Unit) 
                 manager?.updateViewLayout(it, params)
                 return true
             }
-            if (!possible) return false
+        } catch (t: Throwable) {
+            // The accessibility service it belonged to has come or gone: made anew.
+            Log.w(TAG, "the black screen is gone: $t")
+            hide()
+        }
+        if (!possible) return false
+        try {
             val base = VisionAccessibilityService.instance ?: context
             val display = base.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) ?: return false
             val windowContext = base.createDisplayContext(display).createWindowContext(params.type, null)
