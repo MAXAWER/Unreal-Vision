@@ -96,6 +96,7 @@ class MainActivity : Activity() {
         column.addView(controls, ui.lp(Ui.MATCH, top = D.GAP, bottom = D.SPACE))
         addMultiDisplayItem()
         addVrItem()
+        addPcItem()
         addAccessItem()
         addUsbItem()
         addAccessibilityItem()
@@ -212,6 +213,17 @@ class MainActivity : Activity() {
             else "3D-фильмы (SBS, верх-низ), видео 360° и VR180 с поворотом головы — из файлов на телефоне или по ссылке.",
             if (playing) "Пульт" else "Открыть",
         ) { startActivity(Intent(this, VrPlayerActivity::class.java)) }
+    }
+
+    private fun addPcItem() {
+        val link = com.unrealvision.session.PcLink
+        val on = link.connected
+        item(
+            if (on) Level.OK else Level.OPTIONAL, "Компьютер",
+            if (on) "Подключён: ${link.host?.name ?: ""}${if (link.steamVr) " (SteamVR)" else ""}."
+            else "Очки как монитор для Windows-ПК — дополнительный или основной, по Wi‑Fi или кабелю, со звуком и мышью. И первый шаг к SteamVR.",
+            if (on) "Управление" else "Подключить",
+        ) { startActivity(Intent(this, PcActivity::class.java)) }
     }
 
     private fun addAccessibilityItem() {

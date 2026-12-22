@@ -152,6 +152,19 @@ class Prefs(context: Context) {
     /** Both eyes get their own picture: for depth, or for a 3D video. */
     val stereoWanted: Boolean get() = stereoDepth || video3d != Video3d.OFF
 
+    // The computer (UVLink): how its screen is asked for.
+    /** 0 extra virtual monitor, 1 the PC's monitor number [pcMonitor], 2 virtual and primary. */
+    var pcDisplay: Int by intPref("pc_display", 0)
+    var pcMonitor: Int by intPref("pc_monitor", 0)
+    var pcWidth: Int by intPref("pc_width", 1920)
+    var pcHeight: Int by intPref("pc_height", 1080)
+    var pcFps: Int by intPref("pc_fps", 60)
+    var pcBitrateMbps: Int by intPref("pc_bitrate_mbps", 40)
+    var pcAudio: Boolean by boolPref("pc_audio", true)
+
+    /** The PC connected to last, by its host id. */
+    var pcLastHost: String by stringPref("pc_last_host", "")
+
     // Multi-display: several virtual screens around the user, with windows on them.
     var desktopCount: Int by intPref("desktop_count", 3)
     var desktopArrangement: Arrangement by enumPref("desktop_arrangement", Arrangement.ARC)

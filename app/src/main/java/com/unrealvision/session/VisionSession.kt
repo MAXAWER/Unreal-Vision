@@ -224,6 +224,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         airMouse = AirMouseController(app, prefs, usb, engine)
         space = SpaceController(prefs, usb)
         com.unrealvision.vr.VrPlayback.onChanged = { onVrChanged() }
+        PcLink.init(context)
+        windows.remoteHost = PcLink
         handsFree = HandsFree(engine, handsFreeActions)
         sensors = app.getSystemService(SensorManager::class.java)
         displayManager = app.getSystemService(DisplayManager::class.java)
@@ -497,14 +499,71 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         notifyChanged()
     }
 
+    /**
+     * Makes the view of a picture of someone else's over the whole display (SteamVR's) for the
+     * current scene; the scene can be replaced (switching the glasses to 3D does that), and the
+     * view is made again for the new one.
+     */
+    private var externalImmersive: ((Context) -> android.view.View)? = null
+    private var externalView: android.view.View? = null
+    private var externalViewScene: GlassesScene? = null
+    private var externalStereo = false
+
+    /** Shows what [factory] makes over both eyes in place of the scene, or the scene again with null. */
+    fun setExternalImmersive(factory: ((Context) -> android.view.View)?, stereo: Boolean) {
+        if (factory != null && com.unrealvision.vr.VrPlayback.active) com.unrealvision.vr.VrPlayback.close()
+        externalImmersive = factory
+        externalView = null
+        externalViewScene = null
+        externalStereo = factory != null && stereo
+        syncVr()
+        applyGlassesTiming()
+    }
+
+    /** The context of the glasses' scene, for views that are to be shown there. */
+    fun sceneContext(): Context? = scene?.context
+
+    // ------------------------------------------------------------ a computer's window
+
+    /** Opens a window for a computer's screen, bringing the scene forward; null where none can be. */
+    fun openRemoteWindow(title: String, width: Int, height: Int): VdWindow? {
+        if (!active || glassesDisplay == null) return null
+        val window = windows.openRemote(title, width, height) ?: return null
+        setLauncherVisible(false)
+        if (!sceneFront) showScene()
+        return window
+    }
+
+    fun closeRemoteWindow(window: VdWindow) = windows.close(window)
+
+    fun setRemoteSize(window: VdWindow, width: Int, height: Int) = windows.setRemoteSize(window, width, height)
+
+    fun showRemoteCursorShape(window: VdWindow, bitmap: android.graphics.Bitmap, hotX: Int, hotY: Int) {
+        scene?.setRemoteCursorShape(window, bitmap, hotX, hotY)
+        updateCursor()
+    }
+
+    fun showRemoteCursorPosition(window: VdWindow, x: Int, y: Int, visible: Boolean) {
+        scene?.setRemoteCursorPosition(window, x, y, visible)
+    }
+
     /** Puts the VR player's picture over the scene while something plays, and takes it away after. */
     private fun syncVr() {
         val current = scene
         val frame = current?.stereoFrame
         if (!vrActive || current == null || frame == null) {
-            frame?.setImmersive(null)
             vrView = null
             vrViewScene = null
+            val factory = externalImmersive
+            if (factory != null && frame != null && current != null) {
+                val view = externalView?.takeIf { externalViewScene === current } ?: factory(current.context).also {
+                    externalView = it
+                    externalViewScene = current
+                }
+                frame.setImmersive(view)
+            } else {
+                frame?.setImmersive(null)
+            }
             return
         }
         val view = vrView?.takeIf { vrViewScene === current } ?: com.unrealvision.vr.VrView(current.context).also {
@@ -1469,7 +1528,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun applyGlassesTiming() {
         if (!active) return
-        val wanted = GlassesDisplayMode.pick(windows.mode == WindowMode.MONO || stereoTimingWanted || vrActive, prefs.refreshRate)
+        val wanted = GlassesDisplayMode.pick(
+            windows.mode == WindowMode.MONO || stereoTimingWanted || vrActive || externalStereo,
+            prefs.refreshRate,
+        )
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
             stereoUsbExplained = true
             showMessage("Для объёма и 3D нужен доступ к очкам по USB: разрешите его в уведомлении или переподключите очки.")
