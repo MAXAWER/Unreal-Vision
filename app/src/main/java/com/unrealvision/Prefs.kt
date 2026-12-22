@@ -1,5 +1,6 @@
 package com.unrealvision
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import com.unrealvision.core.desk.DeskPreset
@@ -331,6 +332,28 @@ class Prefs(context: Context) {
     fun noteAppLaunched(packageName: String) {
         recentApps = listOf(packageName) + recentApps.filter { it != packageName }
     }
+
+    // The phone's own screen during a session
+    /** The lock button darkens only the phone while the glasses are in use. */
+    var lockButton: Boolean by boolPref("lock_button", true)
+
+    /** Not a setting: how a dark screen turned out to be best made on this phone, see DarkWays. */
+    var darkWays: String
+        get() = store.getString("dark_ways", "").orEmpty()
+        set(value) {
+            store.edit().putString("dark_ways", value).apply()
+        }
+
+    /**
+     * Not a setting: Android's own handling of the power button is set aside right now and has to
+     * be put back. Written at once, not some time later: it must survive the end of the process.
+     */
+    var powerButtonSetAside: Boolean
+        get() = store.getBoolean("power_button_set_aside", false)
+        @SuppressLint("ApplySharedPref")
+        set(value) {
+            store.edit().putBoolean("power_button_set_aside", value).commit()
+        }
 
     fun addListener(listener: () -> Unit) {
         listeners += listener

@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Keeps the phone awake while the glasses are in use. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 200 Hz gyroscope for the air mouse. -->
     <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
     <!-- Loopback connections to the phone's own ADB daemon and to the helper process. -->
@@ -170,6 +172,12 @@
         <!-- Starts the helper after a reboot once the phone is on Wi-Fi. -->
         <service
             android:name=".privileged.AccessJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Gives the power button back should the app have been killed while it was set aside. -->
+        <service
+            android:name=".privileged.ButtonJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

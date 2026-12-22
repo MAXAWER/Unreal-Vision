@@ -65,6 +65,7 @@ object PrivilegedClient {
     private const val KEY_MANUAL_PORT = "manualPort"
     private const val KEY_EXPIRY_OFF = "expiryOff"
     private const val KEY_LOCAL_TRUSTED = "localTrusted"
+    private const val KEY_USB_DEBUGGING = "usbDebugging"
     private const val WRITE_SECURE_SETTINGS = "android.permission.WRITE_SECURE_SETTINGS"
     private const val ADB_WIFI_ENABLED = "adb_wifi_enabled"
     private const val ADB_ALLOWED_CONNECTION_TIME = "adb_allowed_connection_time"
@@ -165,6 +166,14 @@ object PrivilegedClient {
     var localPortWanted: Boolean
         get() = appContext != null && store.getBoolean(KEY_LOCAL_PORT, true)
         set(value) = store.edit().putBoolean(KEY_LOCAL_PORT, value).apply()
+
+    /**
+     * USB debugging is switched on together with the helper, which otherwise would not survive the
+     * loss of the Wi-Fi network. Off for whoever has a program that refuses to run with it.
+     */
+    var usbDebuggingWanted: Boolean
+        get() = appContext != null && store.getBoolean(KEY_USB_DEBUGGING, true)
+        set(value) = store.edit().putBoolean(KEY_USB_DEBUGGING, value).apply()
 
     /** The daemon was last found listening on the local port (checked off the main thread). */
     @Volatile
@@ -711,6 +720,7 @@ object PrivilegedClient {
             AccessLog.fail("связь со служебным процессом", t)
             return
         }
+        keepDaemonAlive(context)
         helperRestartTried = false
         restartingHelper = false
         if (port > 0) store.edit().putInt(KEY_PORT, port).apply()
@@ -718,6 +728,24 @@ object PrivilegedClient {
         lastError = null
         setState(State.READY)
         arrival.countDown()
+    }
+
+    /**
+     * Android switches wireless debugging off whenever the phone leaves its Wi-Fi network. If USB
+     * debugging is off as well, that ends the ADB daemon together with everything it ever started,
+     * this helper included. With it on, the daemon stays; it is not even restarted by the switch.
+     */
+    private fun keepDaemonAlive(context: Context) {
+        if (!usbDebuggingWanted || isUsbDebuggingOn || !canStartAlone) return
+        try {
+            Settings.Global.putInt(context.contentResolver, Settings.Global.ADB_ENABLED, 1)
+            AccessLog.add(
+                if (isUsbDebuggingOn) "включена отладка по USB: без неё служебный процесс остановился бы вместе с Wi‑Fi"
+                else "отладка по USB не включилась: служебный процесс остановится, когда пропадёт Wi‑Fi",
+            )
+        } catch (t: Throwable) {
+            AccessLog.fail("включение отладки по USB", t)
+        }
     }
 
     private fun onHelperDied(binder: IBinder) {

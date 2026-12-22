@@ -8,18 +8,23 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
+import com.unrealvision.Prefs
 import com.unrealvision.adb.AccessLog
 
 /**
- * Starts the helper process again after a reboot. That needs one Wi‑Fi network, so the start is
+ * After a reboot, gives the power button back should it still be set aside, and starts the helper
+ * process again. That needs one Wi‑Fi network, so the start is
  * left to [AccessJob], which Android runs as soon as the phone is on one — right away if it
  * already is. Once the helper runs it needs no network, so everything keeps working on the go.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        PowerButtonSetting.restore(context, Prefs(context))
         PrivilegedClient.init(context)
         if (!PrivilegedClient.isPaired || !PrivilegedClient.canStartAlone || !PrivilegedClient.startOnBoot) return
         if (PrivilegedClient.stoppedByUser) return
@@ -57,8 +62,11 @@ class AccessJob : JobService() {
         fun schedule(context: Context) {
             try {
                 val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+                // Any Wi-Fi will do: another phone's hotspot counts as metered, and none of them
+                // needs to lead to the internet.
+                val wifi = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
                 val job = JobInfo.Builder(JOB_ID, ComponentName(context, AccessJob::class.java))
-                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
+                    .setRequiredNetwork(wifi)
                     .setBackoffCriteria(30_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                     .build()
                 scheduler.schedule(job)
