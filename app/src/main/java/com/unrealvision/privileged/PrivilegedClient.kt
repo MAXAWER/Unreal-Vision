@@ -679,8 +679,14 @@ object PrivilegedClient {
         val remote = IPrivilegedService.Stub.asInterface(binder)
 
         // A helper that survived an app update still runs the old code: have it start the
-        // current build, which takes over and reports in by itself.
-        if ((version != PrivilegedService.VERSION || apk != context.applicationInfo.sourceDir) && !helperRestartTried) {
+        // current build, which takes over and reports in by itself. One that speaks the same
+        // language and holds the windows of the session is left alone until they are gone.
+        val busy = version == PrivilegedService.VERSION && try {
+            remote.listVirtualDisplays().isNotEmpty()
+        } catch (t: Throwable) {
+            false
+        }
+        if ((version != PrivilegedService.VERSION || apk != context.applicationInfo.sourceDir) && !busy && !helperRestartTried) {
             helperRestartTried = true
             restartingHelper = true
             Log.i(TAG, "helper runs another build (v$version, $apk), restarting it")

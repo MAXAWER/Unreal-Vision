@@ -20,6 +20,7 @@ import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import com.unrealvision.core.workspace.TaskLine
 import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
@@ -43,7 +44,31 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     private val context: Context = ShellContext(
         ShellContext.systemContext() ?: throw IllegalStateException("No context available in the privileged process"),
     )
-    private val displays = HashMap<Int, VirtualDisplay>()
+    /** A display with what it takes to recognise it after the app's process was replaced. */
+    private class Held(
+        val display: VirtualDisplay, val name: String, var width: Int, var height: Int, var dpi: Int,
+        /** What becomes of its apps when nobody says otherwise. */
+        val closeApps: Boolean,
+    ) {
+        /** Shown somewhere, so that Android must not let it doze off. */
+        var lit = false
+    }
+
+    private val displays = HashMap<Int, Held>()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // What to do when the app's process dies; see keepSession.
+    @Volatile private var revive = false
+    @Volatile private var keepSeconds = DEFAULT_KEEP_SECONDS
+    @Volatile private var closeAppsLater = true
+    private val dropKept = Runnable {
+        if (synchronized(displays) { displays.values.any { it.lit } }) return@Runnable
+        Log.i(TAG, "nobody came back for the kept displays")
+        releaseAll(closeAppsLater)
+    }
+
+    /** Called once the app's process is gone although a session was running. */
+    var onSessionLost: (() -> Unit)? = null
     private val mouseButtons = HashMap<Int, Int>()
     @Volatile private var panelOff = false
     private var poweredDownByDisplayManager = false
@@ -72,12 +97,16 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     override fun destroy() {
-        shutdown()
+        shutdown(closeAppsLater)
     }
 
-    /** Undoes everything and ends the process. */
-    fun shutdown() {
-        cleanup()
+    /**
+     * Undoes everything and ends the process. A newer helper that takes over finds the apps on
+     * the phone's screen and brings them back, unless they were closed here ([closeApps]).
+     */
+    fun shutdown(closeApps: Boolean = false) {
+        restorePanel()
+        releaseAll(closeApps)
         exitProcess(0)
     }
 
@@ -110,19 +139,29 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     @Synchronized
     private fun onClientDied(token: IBinder) {
         if (clientToken !== token) return
-        Log.w(TAG, "client died, cleaning up")
+        val held = synchronized(displays) { displays.size }
+        Log.w(TAG, "client died; keeping $held displays for $keepSeconds s, revive=$revive")
         clientToken = null
         clientDeath = null
-        cleanup()
+        restorePanel()
+        // The surfaces lived in the app and died with it.
+        parkVirtualDisplays()
+        if (revive) onSessionLost?.invoke()
     }
 
-    private fun cleanup() {
+    override fun keepSession(revive: Boolean, keepSeconds: Int, closeApps: Boolean) {
+        this.revive = revive
+        this.keepSeconds = keepSeconds.coerceIn(0, MAX_KEEP_SECONDS)
+        closeAppsLater = closeApps
+        if (revive) main.removeCallbacks(dropKept)
+    }
+
+    private fun restorePanel() {
         try {
             if (panelOff) setPhonePanelPower(true)
         } catch (t: Throwable) {
             Log.e(TAG, "could not restore panel power", t)
         }
-        releaseAllVirtualDisplays()
     }
 
     // ---------------------------------------------------------------- virtual displays
@@ -144,8 +183,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         refreshRate: Float,
         destroyContentOnRemoval: Boolean,
     ): Int {
-        var base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
-        if (destroyContentOnRemoval) base = base or FLAG_DESTROY_CONTENT_ON_REMOVAL
+        val base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
 
         // Newer releases let shell create trusted displays with their own focus, which behave
         // much better (keyboard focus, no lock screen). Fall back step by step if one is refused.
@@ -161,7 +199,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
             try {
                 val display = create(name, width, height, dpi, surface, flags, refreshRate) ?: continue
                 val id = display.display.displayId
-                synchronized(displays) { displays[id] = display }
+                hold(id, Held(display, name, width, height, dpi, destroyContentOnRemoval), surface)
                 Log.i(TAG, "virtual display $id: ${width}x$height/$dpi flags=0x${flags.toString(16)}")
                 return id
             } catch (t: Throwable) {
@@ -199,18 +237,15 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         refreshRate: Float,
         destroyContentOnRemoval: Boolean,
     ): Int {
-        var base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
-        if (destroyContentOnRemoval) base = base or FLAG_DESTROY_CONTENT_ON_REMOVAL
+        val base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH
         val candidates = ArrayList<Int>()
         if (Build.VERSION.SDK_INT >= 34) candidates += base or FLAGS_ANDROID_13 or FLAG_OWN_FOCUS
         if (Build.VERSION.SDK_INT >= 33) candidates += base or FLAGS_ANDROID_13
         candidates += base
         val display = headSensors.createDisplay(name, width, height, dpi, surface, refreshRate, candidates.toIntArray()) ?: return -1
         val id = display.display.displayId
-        synchronized(displays) {
-            displays[id] = display
-            sensorDisplays += id
-        }
+        hold(id, Held(display, name, width, height, dpi, destroyContentOnRemoval), surface)
+        synchronized(displays) { sensorDisplays += id }
         Log.i(TAG, "sensor display $id: ${width}x$height/$dpi")
         return id
     }
@@ -231,28 +266,107 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     override fun setVirtualDisplaySurface(displayId: Int, surface: Surface?) {
-        val display = synchronized(displays) { displays[displayId] } ?: return
+        val held = synchronized(displays) { displays[displayId] } ?: return
         try {
-            display.surface = surface
+            held.display.surface = surface
+            light(displayId, held, surface != null)
         } catch (t: Throwable) {
             Log.w(TAG, "setSurface($displayId) failed", t)
         }
     }
 
-    override fun resizeVirtualDisplay(displayId: Int, width: Int, height: Int, dpi: Int) {
-        val display = synchronized(displays) { displays[displayId] } ?: return
+    override fun parkVirtualDisplays() {
+        val all = synchronized(displays) { displays.toMap() }
+        for (id in all.keys) setVirtualDisplaySurface(id, null)
+        main.removeCallbacks(dropKept)
+        main.postDelayed(dropKept, keepSeconds * 1000L)
+    }
+
+    override fun listVirtualDisplays(): List<String> = synchronized(displays) {
+        displays.map { (id, held) -> "$id\t${held.name}\t${held.width}\t${held.height}\t${held.dpi}" }
+    }
+
+    // ---------------------------------------------------------------- staying awake
+
+    /**
+     * Every trusted display of ours is a power group of its own, and Android turns such a group
+     * off after the phone's screen timeout without input, however busy the glasses are. So the
+     * ones that are being looked at are touched up now and then.
+     */
+    private val keepAwake = object : Runnable {
+        override fun run() {
+            val lit = synchronized(displays) { displays.filterValues { it.lit }.keys.toList() }
+            for (id in lit) power("userActivity", id)
+            if (lit.isNotEmpty()) main.postDelayed(this, AWAKE_INTERVAL_MS)
+        }
+    }
+
+    private fun hold(id: Int, held: Held, surface: Surface?) {
+        synchronized(displays) { displays[id] = held }
+        light(id, held, surface != null)
+    }
+
+    private fun light(id: Int, held: Held, on: Boolean) {
+        if (held.lit == on) return
+        held.lit = on
+        if (!on) return
+        main.removeCallbacks(dropKept)
+        // It may have dozed off while it was dark.
+        power("wakeUpWithDisplayId", id)
+        main.removeCallbacks(keepAwake)
+        main.post(keepAwake)
+    }
+
+    private val powerManager: Any? by lazy { service("power", "android.os.IPowerManager") }
+    private var loggedPowerFailure = false
+
+    private fun power(what: String, displayId: Int) {
         try {
-            display.resize(width, height, dpi)
+            val manager = powerManager ?: return
+            val now = android.os.SystemClock.uptimeMillis()
+            val method = manager.javaClass.methods.first { it.name == what }
+            if (what == "userActivity") {
+                // (displayId, time, event, flags); Android 11 had no display there.
+                if (method.parameterTypes.size == 4) method.invoke(manager, displayId, now, 0, 0) else method.invoke(manager, now, 0, 0)
+            } else {
+                // (time, reason, details, package, displayId), Android 15 and later.
+                method.invoke(manager, now, WAKE_REASON_APPLICATION, TAG, ShellContext.PACKAGE_NAME, displayId)
+            }
+        } catch (t: Throwable) {
+            if (!loggedPowerFailure) Log.w(TAG, "$what is not available: ${t.cause ?: t}")
+            loggedPowerFailure = true
+        }
+    }
+
+    /** The system service [name] as its AIDL interface. */
+    private fun service(name: String, type: String): Any? {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as IBinder?
+        return binder?.let { Class.forName("$type\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, it) }
+    }
+
+    override fun resizeVirtualDisplay(displayId: Int, width: Int, height: Int, dpi: Int) {
+        val held = synchronized(displays) { displays[displayId] } ?: return
+        try {
+            held.display.resize(width, height, dpi)
+            held.width = width
+            held.height = height
+            held.dpi = dpi
         } catch (t: Throwable) {
             Log.w(TAG, "resize($displayId) failed", t)
         }
     }
 
     override fun releaseVirtualDisplay(displayId: Int) {
-        val display = synchronized(displays) { displays.remove(displayId) } ?: return
+        val closeApps = synchronized(displays) { displays[displayId] }?.closeApps ?: return
+        closeVirtualDisplay(displayId, closeApps)
+    }
+
+    override fun closeVirtualDisplay(displayId: Int, closeApps: Boolean) {
+        val held = synchronized(displays) { displays.remove(displayId) } ?: return
         mouseButtons.remove(displayId)
         try {
-            display.release()
+            setContentGoesWith(displayId, closeApps)
+            held.display.release()
         } catch (t: Throwable) {
             Log.w(TAG, "release($displayId) failed", t)
         }
@@ -260,20 +374,29 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     override fun releaseAllVirtualDisplays() {
-        val all = synchronized(displays) {
-            val copy = ArrayList(displays.values)
-            displays.clear()
-            copy
-        }
-        for (display in all) {
-            try {
-                display.release()
-            } catch (t: Throwable) {
-                Log.w(TAG, "release failed", t)
-            }
-        }
+        for (id in synchronized(displays) { displays.keys.toList() }) releaseVirtualDisplay(id)
+    }
+
+    private fun releaseAll(closeApps: Boolean) {
+        val all = synchronized(displays) { displays.keys.toList() }
+        for (id in all) closeVirtualDisplay(id, closeApps)
         synchronized(displays) { sensorDisplays.clear() }
-        headSensors.close()
+        if (all.isNotEmpty()) headSensors.close()
+    }
+
+    /**
+     * What becomes of the tasks on a display that goes away: finished with it, or moved to the
+     * phone's screen. Set just before, instead of by a flag at creation, so that they outlive a
+     * helper that dies.
+     */
+    private fun setContentGoesWith(displayId: Int, closeApps: Boolean) {
+        try {
+            val windowManager = service("window", "android.view.IWindowManager") ?: return
+            windowManager.javaClass.getMethod("setRemoveContentMode", INT, INT)
+                .invoke(windowManager, displayId, if (closeApps) REMOVE_CONTENT_DESTROY else REMOVE_CONTENT_MOVE)
+        } catch (t: Throwable) {
+            Log.w(TAG, "setRemoveContentMode($displayId) failed: ${t.cause ?: t}")
+        }
     }
 
     override fun setDisplayImePolicy(displayId: Int, policy: Int) {
@@ -541,7 +664,8 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         // An app that already runs elsewhere (on the phone, on another window) would only be
         // brought forward there, leaving this display black: its task is moved here first.
         val packageName = intent.component?.packageName ?: intent.`package`
-        if (packageName != null) moveTasksToDisplay(packageName, displayId)
+        // (Never this app's own: that would carry the phone's remote control along.)
+        if (packageName != null && packageName !in ownPackages) moveTasksToDisplay(packageName, displayId)
         val options: Bundle = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         try {
             val activityManager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
@@ -601,6 +725,71 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         }
     }
 
+    private val ownPackages: Set<String> by lazy {
+        context.packageManager.getPackagesForUid(appUid)?.toSet().orEmpty()
+    }
+
+    private val taskManager: Any by lazy {
+        Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+    }
+
+    override fun listTasks(): List<String> {
+        val lines = LinkedHashMap<Int, TaskLine>()
+        fun add(task: Any?, live: Boolean) {
+            val info = task as? android.app.TaskInfo ?: return
+            val type = info.javaClass
+            val pkg = (info.baseIntent.component ?: info.baseActivity ?: info.topActivity)?.packageName ?: return
+            if (info.taskId in lines) return
+            val display = if (live) type.getField("displayId").getInt(info) else -1
+            val visible = live && Build.VERSION.SDK_INT >= 30 && type.getField("isVisible").getBoolean(info)
+            lines[info.taskId] = TaskLine(info.taskId, display, pkg, visible, live)
+        }
+        try {
+            val method = taskManager.javaClass.methods.filter { it.name == "getTasks" }.maxBy { it.parameterTypes.size }
+            val args = method.parameterTypes.mapIndexed { index, type ->
+                if (index == 0) MAX_TASKS else if (type == java.lang.Boolean.TYPE) false else -1
+            }.toTypedArray<Any>()
+            for (task in method.invoke(taskManager, *args) as List<*>) add(task, live = true)
+        } catch (t: Throwable) {
+            Log.w(TAG, "getTasks failed: ${t.cause ?: t}")
+        }
+        try {
+            val slice = taskManager.javaClass.getMethod("getRecentTasks", INT, INT, INT)
+                .invoke(taskManager, MAX_TASKS, RECENT_IGNORE_UNAVAILABLE, appUid / 100_000)!!
+            for (task in slice.javaClass.getMethod("getList").invoke(slice) as List<*>) add(task, live = false)
+        } catch (t: Throwable) {
+            Log.w(TAG, "getRecentTasks failed: ${t.cause ?: t}")
+        }
+        return lines.values.map { it.encode() }
+    }
+
+    override fun bringTask(taskId: Int, displayId: Int): Boolean = try {
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
+        val result = taskManager.javaClass.getMethod("startActivityFromRecents", INT, Bundle::class.java)
+            .invoke(taskManager, taskId, options) as Int
+        Log.i(TAG, "task $taskId -> display $displayId: $result")
+        result >= 0
+    } catch (t: Throwable) {
+        Log.w(TAG, "task $taskId could not be brought to $displayId: ${t.cause ?: t}")
+        false
+    }
+
+    override fun allowUsb(device: android.hardware.usb.UsbDevice?): Boolean {
+        device ?: return false
+        return try {
+            val manager = service("usb", "android.hardware.usb.IUsbManager")!!
+            manager.javaClass.getMethod("grantDevicePermission", android.hardware.usb.UsbDevice::class.java, INT)
+                .invoke(manager, device, appUid)
+            // Remembered, so that the next time needs neither a question nor this helper.
+            manager.javaClass.methods.firstOrNull { it.name == "setDevicePersistentPermission" }
+                ?.invoke(manager, device, appUid, android.os.UserHandle.getUserHandleForUid(appUid), true)
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "USB permission was not granted: ${t.cause ?: t}")
+            false
+        }
+    }
+
     private fun invokeFirst(target: Any, name: String, first: Int, second: Int): Boolean {
         val method = target.javaClass.methods.firstOrNull {
             it.name == name && it.parameterTypes.size == 2 && it.parameterTypes.all { type -> type == Integer.TYPE }
@@ -652,7 +841,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     companion object {
-        const val VERSION = 5
+        const val VERSION = 6
         private const val TAG = "UnrealVisionPriv"
 
         const val IME_POLICY_LOCAL = 0
@@ -669,13 +858,20 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         private const val DEFAULT_DISPLAY = 0
         private const val DISPLAY_STATE_OFF = 1
         private const val DISPLAY_STATE_ON = 2
+        private const val DEFAULT_KEEP_SECONDS = 30 * 60
+        private const val MAX_KEEP_SECONDS = 24 * 60 * 60
+        private const val AWAKE_INTERVAL_MS = 10_000L
+        private const val WAKE_REASON_APPLICATION = 2
+        private const val REMOVE_CONTENT_MOVE = 1
+        private const val REMOVE_CONTENT_DESTROY = 2
+        private const val MAX_TASKS = 100
+        private const val RECENT_IGNORE_UNAVAILABLE = 2
         private const val MAX_EXEC_OUTPUT = 64 * 1024
         private const val EXEC_TIMEOUT_SECONDS = 10L
 
         private const val FLAG_PUBLIC = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
         private const val FLAG_OWN_CONTENT_ONLY = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
-        private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
         private const val FLAG_TRUSTED = 1 shl 10
         private const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
         private const val FLAG_ALWAYS_UNLOCKED = 1 shl 12

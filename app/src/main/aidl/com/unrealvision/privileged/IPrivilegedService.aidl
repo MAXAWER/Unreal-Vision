@@ -1,6 +1,7 @@
 package com.unrealvision.privileged;
 
 import android.content.Intent;
+import android.hardware.usb.UsbDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -18,9 +19,16 @@ interface IPrivilegedService {
 
     /**
      * Hands the service a token owned by the app. When the app process dies the service puts the
-     * phone panel back on, releases its virtual displays and exits.
+     * phone panel back on and keeps the virtual displays, dark, for as long as [keepSession] said.
      */
     void attachClient(IBinder token) = 3;
+
+    /**
+     * How to deal with the app's process dying: keep its displays and their apps for
+     * [keepSeconds], then close them (with the apps if [closeApps]); [revive]: a session runs,
+     * start the app again when it dies. The same time counts for displays parked by the app.
+     */
+    void keepSession(boolean revive, int keepSeconds, boolean closeApps) = 4;
 
     /** Creates a virtual display rendering into [surface] (may be null). Returns its id, or -1. */
     int createVirtualDisplay(String name, int width, int height, int dpi, in Surface surface,
@@ -31,6 +39,12 @@ interface IPrivilegedService {
     void releaseAllVirtualDisplays() = 14;
     /** policy: 0 = keyboard on that display, 1 = keyboard on the phone, 2 = hidden. */
     void setDisplayImePolicy(int displayId, int policy) = 15;
+    /** The virtual displays that exist, one line each: id, name, width, height, dpi (tab separated). */
+    List<String> listVirtualDisplays() = 16;
+    /** Takes a display away; its apps are closed with it, or move to the phone's screen. */
+    void closeVirtualDisplay(int displayId, boolean closeApps) = 17;
+    /** Turns every display dark (its apps stop, as behind a screen that is off) and keeps it. */
+    void parkVirtualDisplays() = 18;
 
     /** Injected in call order; the events are delivered to [displayId]. */
     oneway void injectMotion(in MotionEvent event, int displayId) = 20;
@@ -53,6 +67,12 @@ interface IPrivilegedService {
     /** Starts an activity on [displayId] as the shell user. Returns true when it was accepted. */
     boolean startActivityOnDisplay(in Intent intent, int displayId) = 40;
     void forceStopPackage(String packageName) = 41;
+    /** Running and recent tasks, one line each as core.workspace.TaskLine writes it. */
+    List<String> listTasks() = 42;
+    /** Brings a running or recent task to [displayId], with what it was doing. */
+    boolean bringTask(int taskId, int displayId) = 43;
+    /** Lets the app open the glasses without Android asking, now and every time they are plugged in. */
+    boolean allowUsb(in UsbDevice device) = 44;
 
     /** Runs a shell command and returns its combined output. */
     String exec(String command) = 50;
