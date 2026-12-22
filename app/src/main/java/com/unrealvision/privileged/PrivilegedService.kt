@@ -289,14 +289,17 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     // ---------------------------------------------------------------- staying awake
 
     /**
-     * Every trusted display of ours is a power group of its own, and Android turns such a group
-     * off after the phone's screen timeout without input, however busy the glasses are. So the
-     * ones that are being looked at are touched up now and then.
+     * The displays are in a power group apart from the glasses', and Android turns that group off
+     * after the phone's screen timeout without input, however busy the glasses are. So the ones
+     * that are being looked at are touched up now and then.
      */
     private val keepAwake = object : Runnable {
         override fun run() {
             val lit = synchronized(displays) { displays.filterValues { it.lit }.keys.toList() }
-            for (id in lit) power("userActivity", id)
+            for (id in lit) {
+                if (!awake(id)) power("wakeUpWithDisplayId", id)
+                power("userActivity", id)
+            }
             if (lit.isNotEmpty()) main.postDelayed(this, AWAKE_INTERVAL_MS)
         }
     }
@@ -319,6 +322,13 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
 
     private val powerManager: Any? by lazy { service("power", "android.os.IPowerManager") }
     private var loggedPowerFailure = false
+
+    private fun awake(displayId: Int): Boolean = try {
+        val manager = powerManager
+        manager == null || manager.javaClass.getMethod("isDisplayInteractive", INT).invoke(manager, displayId) as Boolean
+    } catch (t: Throwable) {
+        true
+    }
 
     private fun power(what: String, displayId: Int) {
         try {
@@ -726,7 +736,12 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
     }
 
     private val ownPackages: Set<String> by lazy {
-        context.packageManager.getPackagesForUid(appUid)?.toSet().orEmpty()
+        try {
+            context.packageManager.getPackagesForUid(appUid)?.toSet().orEmpty()
+        } catch (t: Throwable) {
+            Log.w(TAG, "own packages unknown: $t")
+            emptySet()
+        }
     }
 
     private val taskManager: Any by lazy {
@@ -860,7 +875,7 @@ class PrivilegedService(private val appUid: Int) : IPrivilegedService.Stub() {
         private const val DISPLAY_STATE_ON = 2
         private const val DEFAULT_KEEP_SECONDS = 30 * 60
         private const val MAX_KEEP_SECONDS = 24 * 60 * 60
-        private const val AWAKE_INTERVAL_MS = 10_000L
+        private const val AWAKE_INTERVAL_MS = 4_000L
         private const val WAKE_REASON_APPLICATION = 2
         private const val REMOVE_CONTENT_MOVE = 1
         private const val REMOVE_CONTENT_DESTROY = 2
