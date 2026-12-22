@@ -84,6 +84,41 @@ class SpaceLayout(
 
     fun relativePitch(index: Int): Double = planes[index].pitch
 
+    // Where the canvas lies straight ahead of plane [index]'s own direction, and how far away.
+    private fun planeFocal(index: Int): Double = focal / planes[index].scale
+    private fun turn(index: Int): Double = planes[index].let { if (it.attached) shellYaw else it.yaw - frontYaw }
+    private fun aheadX(index: Int): Double = planes[index].let { plane ->
+        val rect = rects[index]
+        (rect.left + rect.right) / 2.0 - if (plane.attached) tan(plane.yaw) * planeFocal(index) else 0.0
+    }
+    private fun aheadY(index: Int): Double =
+        rects[index].let { (it.top + it.bottom) / 2.0 } + tan(planes[index].pitch) * planeFocal(index)
+
+    /** The direction in which the point ([x], [y]) of the canvas is seen when it lies on plane [index]. */
+    fun heading(index: Int, x: Float, y: Float): Heading {
+        val away = planeFocal(index)
+        val aside = (x - aheadX(index)) / away
+        val above = (aheadY(index) - y) / away
+        return Heading(turn(index) + atan(aside), above / hypot(1.0, aside))
+    }
+
+    /** The point of plane [index] (or of the wall it lies on) seen in direction [heading]; null behind it. */
+    fun pointAt(index: Int, heading: Heading): Pair<Float, Float>? {
+        val around = heading.around - turn(index)
+        if (abs(around) > MAX_SLANT) return null
+        val away = planeFocal(index)
+        val aside = tan(around)
+        val above = heading.rise * hypot(1.0, aside)
+        return (aheadX(index) + aside * away).toFloat() to (aheadY(index) - above * away).toFloat()
+    }
+
+    /** Whether plane [index] is seen in direction [heading], give or take [margin] canvas pixels. */
+    fun covers(index: Int, heading: Heading, margin: Int = 0): Boolean {
+        val (x, y) = pointAt(index, heading) ?: return false
+        val rect = rects[index]
+        return x >= rect.left - margin && x < rect.right + margin && y >= rect.top - margin && y < rect.bottom + margin
+    }
+
     /** Half the angle plane [index] spans. */
     fun halfWidth(index: Int): Double = planes[index].let { atan(it.size.width * it.scale / 2 / focal) }
 
@@ -153,10 +188,7 @@ class SpaceLayout(
         }
         if (best < 0) return edgeX to edgeY
         val there = rects[best]
-        val pixelsX = tan(startYaw - relativeYaw(best)) * focal / planes[best].scale
-        val pixelsY = -tan(startPitch - relativePitch(best)) * focal / planes[best].scale
-        val inX = there.centerX + pixelsX.toFloat()
-        val inY = there.centerY + pixelsY.toFloat()
+        val (inX, inY) = pointAt(best, heading(from, edgeX, edgeY)) ?: (there.centerX.toFloat() to there.centerY.toFloat())
         val margin = 2f
         return when {
             sideways && pushX > 0 -> (there.left + min(pushX.toFloat(), margin)) to inY.coerceIn(there.top + 0f, there.bottom - 1f)
@@ -175,8 +207,15 @@ class SpaceLayout(
         val MIN_AHEAD = Math.toRadians(0.5)
         val MAX_JUMP = Math.toRadians(75.0)
         val MAX_ASIDE = Math.toRadians(25.0)
+        val MAX_SLANT = Math.toRadians(80.0)
     }
 }
+
+/**
+ * A direction from the viewer: [around] radians to the right of straight ahead, and [rise], the
+ * height over the distance along the ground.
+ */
+data class Heading(val around: Double, val rise: Double)
 
 /** Where things go in the spatial desktop. */
 object SpaceArranger {

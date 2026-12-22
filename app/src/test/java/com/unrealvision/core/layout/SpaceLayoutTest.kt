@@ -156,4 +156,36 @@ class SpaceLayoutTest {
     private companion object {
         val GAP = Math.toRadians(2.0)
     }
+
+    @Test
+    fun `a point of one plane is found again on another in the same direction`() {
+        val layout = SpaceLayout(
+            listOf(
+                SpacePlane(1, Size(1600, 900), -0.4, 0.05),
+                SpacePlane(2, Size(900, 700), 0.35, -0.02, scale = 1.3),
+                SpacePlane(3, Size(700, 100), 0.1, -0.17, attached = true),
+            ),
+            2595.0, Size(1920, 1080), 0.1,
+        )
+        layout.shellYaw = 0.2
+        for (from in 0 until 3) for (to in 0 until 3) {
+            val rect = layout.rect(from)
+            val x = rect.left + rect.width * 0.8f
+            val y = rect.top + rect.height * 0.3f
+            val seen = layout.heading(from, x, y)
+            val (u, v) = requireNotNull(layout.pointAt(to, seen))
+            val back = layout.heading(to, u, v)
+            assertEquals(seen.around, back.around, 1e-5)
+            assertEquals(seen.rise, back.rise, 1e-5)
+            if (from == to) {
+                assertEquals(x, u, 0.05f)
+                assertEquals(y, v, 0.05f)
+            }
+        }
+        // The middle of a window is seen in the direction it was put.
+        val middle = layout.rect(0)
+        assertEquals(-0.5, layout.heading(0, (middle.left + middle.right) / 2f, (middle.top + middle.bottom) / 2f).around, 1e-6)
+        assertTrue(layout.covers(0, layout.heading(0, middle.left + 5f, middle.top + 5f)))
+        assertFalse(layout.covers(1, layout.heading(0, middle.left + 5f, middle.top + 5f)))
+    }
 }
