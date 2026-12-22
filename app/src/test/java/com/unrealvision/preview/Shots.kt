@@ -19,6 +19,11 @@ import android.widget.ImageView
 import com.unrealvision.Scenery
 import com.unrealvision.WindowMode
 import com.unrealvision.core.Size
+import com.unrealvision.core.desk.Desk
+import com.unrealvision.core.desk.DeskPreset
+import com.unrealvision.core.desk.ShellState
+import com.unrealvision.core.desk.Zone
+import com.unrealvision.core.workspace.WindowPhase
 import com.unrealvision.scene.GlassesScene
 import com.unrealvision.scene.StereoFrame
 import com.unrealvision.scene.VdWindow
@@ -56,12 +61,16 @@ class Shots {
         val looper = shadowOf(Looper.getMainLooper())
         for (i in 0 until (ms / 16).coerceAtLeast(1)) {
             head?.let { feedHead(it.first, it.second) }
+            hold?.invoke()
             looper.idleFor(Duration.ofMillis(16))
         }
     }
 
     /** How fast the head turns, right and up in degrees a second; null while no sensor is there. */
     private var head: Pair<Float, Float>? = null
+
+    /** Done before every frame: keeps the pointer somewhere, where it would hide after a while. */
+    private var hold: (() -> Unit)? = null
 
     private fun save(activity: Activity, name: String) {
         val decor = activity.window.decorView
@@ -122,8 +131,11 @@ class Shots {
 
     // ------------------------------------------------------------ the glasses
 
-    /** The real scene on a display like the glasses', with [open] apps in windows. */
-    private fun glasses(name: String, open: List<String> = emptyList(), scenery: Scenery = Scenery.ROOM, mode: WindowMode = WindowMode.SPACE, setup: (GlassesScene) -> Unit = {}) {
+    /** The real scene on a display like the glasses', with [open] apps in windows and [screens] to stand on. */
+    private fun glasses(
+        name: String, open: List<String> = emptyList(), scenery: Scenery = Scenery.ROOM, screens: DeskPreset = DeskPreset.FREE,
+        wide: Boolean = false, late: (GlassesScene) -> Unit = {}, setup: (GlassesScene) -> Unit = {},
+    ) {
         if (only.isNotEmpty() && name !in only) return
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -136,40 +148,47 @@ class Shots {
         VisionSession.prefs.recentApps = listOf("demo.youtube", "demo.notes", "demo.music", "demo.browser")
         set("active", true)
         set("glassesDisplay", activity.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
-        set("displaySize", Size(1920, 1080))
+        set("displaySize", Size(if (wide) 3840 else 1920, 1080))
         set("displayRefreshRate", 60f)
         val windows = VisionSession.windows
         windows.setDisplaySize(Size(1920, 1080))
         windows.uiDensity = 1.8f
         set("appliedUiDensity", 1.8f)
-        windows.windows.clear()
-        windows.setMode(WindowMode.NATIVE)
-        windows.setMode(mode)
-        windows.homeShown = true
-        windows.overview = false
-        windows.panelShown = false
-        for (flag in listOf("overviewShown", "panelShown")) set(flag, false)
-        set("menuWindow", null)
-        set("launcherVisible", true)
+        windows.change {
+            clear()
+            setUp(emptyList())
+            frontYaw = 0.0
+            shell = ShellState()
+        }
+        windows.relayout()
         HomeView.openNext(HomeView.Tab.APPS)
         val scene = GlassesScene(activity)
-        activity.setContentView(StereoFrame(activity, scene))
+        activity.setContentView(StereoFrame(activity, scene).also { it.stereo = wide })
         set("scene", scene)
         set("sceneFront", true)
+        VisionSession.desktop.onWindowsChanged()
         idle(100)
-        for (id in open) {
+        if (screens != DeskPreset.FREE) windows.change { apply(screens) }
+        // Later ones where there is room for them: on the next screen, or to the sides.
+        open.forEachIndexed { index, id ->
             val window = VdWindow(windows.windows.size + 1)
-            val app = apps.first { it.id == id }
-            window.title = app.name
+            window.title = apps.first { it.id == id }.name
             window.packageName = "demo.$id"
-            window.spaceOrder = windows.windows.size + 1
-            windows.windows += window
+            window.phase = WindowPhase.LIVE
+            windows.change { open(window, this.screens.sortedBy { it.yaw }.getOrNull(index)?.yaw ?: 0.0) }
         }
         if (open.isNotEmpty()) {
-            windows.relayout()
-            VisionSession.activateWindow(windows.windows[(open.size - 1) / 2])
-            // Virtual displays do not exist here: a picture stands in for each one below.
-            for (view in all(scene)) if (view is android.view.TextureView) view.visibility = View.INVISIBLE
+            if (screens == DeskPreset.FREE) {
+                // In the order they were named, from left to right.
+                windows.change {
+                    val places = this.windows.map { it.yaw }.sorted()
+                    this.windows.forEachIndexed { index, window -> window.yaw = places[index] }
+                    layOut()
+                }
+            }
+            VisionSession.desktop.activate(windows.windows[(open.size - 1) / 2])
+        } else if (screens != DeskPreset.FREE) {
+            VisionSession.desktop.showHome(false)
         }
         VisionSession::class.java.getDeclaredMethod("syncHelpers").also { it.isAccessible = true }.invoke(VisionSession)
         idle(1500)
@@ -180,17 +199,25 @@ class Shots {
             idle(300)
         }
         idle(1500)
-        for (view in all(scene)) if (view is VdWindowView) {
-            val content = view.getChildAt(0)
-            val image = ImageView(activity)
-            image.setImageBitmap(picture(view.window.packageName!!.removePrefix("demo."), view.window.contentWidth, view.window.contentHeight))
-            image.clipToOutline = true
-            image.outlineProvider = content.outlineProvider
-            view.addView(image, 1, FrameLayout.LayoutParams(content.layoutParams as FrameLayout.LayoutParams))
-        }
+        fill(scene, activity)
         idle(300)
+        late(scene)
         save(activity, name)
-        windows.windows.clear()
+        hold = null
+        windows.change { clear() }
+    }
+
+    /** Virtual displays do not exist here: a picture stands in for each. */
+    private fun fill(scene: GlassesScene, activity: Activity) {
+        for (view in all(scene)) if (view is VdWindowView) {
+            val content = all(view).first { it is android.view.TextureView }
+            content.visibility = View.INVISIBLE
+            val body = content.parent as FrameLayout
+            val image = ImageView(activity)
+            image.scaleType = ImageView.ScaleType.FIT_XY
+            image.setImageBitmap(picture(view.window.packageName!!.removePrefix("demo."), view.window.contentWidth, view.window.contentHeight))
+            body.addView(image, 1, FrameLayout.LayoutParams(content.layoutParams as FrameLayout.LayoutParams))
+        }
     }
 
     private fun all(root: View): List<View> =
@@ -206,11 +233,119 @@ class Shots {
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesControls() = glasses("g-controls", listOf("notes", "youtube", "code"), Scenery.AURORA) { VisionSession.toggleControls() }
+    fun glassesControls() = glasses("g-controls", listOf("notes", "youtube", "code"), Scenery.AURORA) { VisionSession.desktop.toggleControls() }
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesOverview() = glasses("g-overview", listOf("notes", "youtube", "code", "photos", "browser"), Scenery.NIGHT) { VisionSession.toggleOverview() }
+    fun glassesOverview() = glasses("g-overview", listOf("notes", "youtube", "code", "photos", "browser"), Scenery.NIGHT) { VisionSession.desktop.toggleOverview() }
+
+    /** Glass before a white page and before a bright picture, where text has the hardest time. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesGlassWhite() = glasses("g-glass-white", listOf("code", "notes", "photos"), Scenery.DUSK) { VisionSession.desktop.toggleControls() }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesGlassPhotos() = glasses("g-glass-photos", listOf("youtube", "photos", "browser"), Scenery.DUSK) { VisionSession.desktop.toggleControls() }
+
+    /** The control centre [ms] after it was asked for: small, faint and out of focus, then there. */
+    private fun arriving(ms: Long) = glasses("g-arriving-$ms", listOf("notes", "youtube", "code"), Scenery.AURORA, late = {
+        VisionSession.desktop.toggleControls()
+        idle(ms)
+    })
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesArriving() = arriving(16)
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesArriving2() = arriving(96)
+
+    /** The dock swells under the pointer. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesWave() = glasses("g-wave", listOf("notes", "youtube", "code"), Scenery.DUSK) {
+        val dock = space.rect(space.indexOf(Desk.DOCK))
+        var step = 1f
+        engine.placeAt(dock.centerX + 25f, dock.bottom - 50f)
+        hold = {
+            step = -step
+            engine.moveBy(step, 0f)
+        }
+    }
+
+    /** Both eyes' pictures, as the glasses get them. */
+    @Test
+    @Config(qualifiers = "w3840dp-h1080dp-land-mdpi")
+    fun glassesStereo() {
+        VisionSession.init(org.robolectric.RuntimeEnvironment.getApplication())
+        VisionSession.prefs.stereoDepth = true
+        glasses("g-stereo", listOf("notes", "youtube", "code"), Scenery.AURORA, wide = true) { VisionSession.desktop.toggleControls() }
+        VisionSession.prefs.stereoDepth = false
+    }
+
+    /** A 3D video: each eye gets its half of the window's picture. */
+    @Test
+    @Config(qualifiers = "w3840dp-h1080dp-land-mdpi")
+    fun glassesVideo3d() {
+        VisionSession.init(org.robolectric.RuntimeEnvironment.getApplication())
+        VisionSession.prefs.video3d = com.unrealvision.core.layout.Video3d.SBS_HALF
+        glasses("g-video3d", listOf("notes", "youtube", "code"), Scenery.NIGHT, wide = true)
+        VisionSession.prefs.video3d = com.unrealvision.core.layout.Video3d.OFF
+    }
+
+    /** What refreshing the glass costs on the main thread: Java memory, and commands recorded. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesCost() = glasses("g-cost", listOf("notes", "youtube", "code"), Scenery.AURORA, late = { scene ->
+        val glass = scene.backdrop!!
+        // Not in Android's class library, so asked for by name.
+        val bean = Class.forName("java.lang.management.ManagementFactory").getMethod("getThreadMXBean").invoke(null)
+        val counter = Class.forName("com.sun.management.ThreadMXBean").getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType)
+        val me = Thread.currentThread().id
+        fun used() = counter.invoke(bean, me) as Long
+        // Only a copy of the picture is drawn in hardware here, and only that knows ground glass.
+        save(scene.context as Activity, "g-cost-before")
+        repeat(500) { glass.onPreDraw() }
+        val before = used()
+        val start = System.nanoTime()
+        repeat(1000) { glass.onPreDraw() }
+        val time = (System.nanoTime() - start) / 1000
+        val still = (used() - before) / 1000
+        val again = used()
+        repeat(1000) {
+            glass.look(it * 0.004, 0.0, 2595.0)
+            glass.onPreDraw()
+        }
+        glass.look(0.0, 0.0, 2595.0)
+        File(folder, "g-cost.txt").writeText(
+            "per frame: $still bytes with the lamp still, ${(used() - again) / 1000} with it moving; $time ns here\n",
+        )
+    }) { VisionSession.desktop.toggleControls() }
+
+    /** Glass as Android 12 can do it: blurred, without the programs. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesPlain() {
+        com.unrealvision.ui.Backdrop.plain = true
+        glasses("g-plain", listOf("notes", "youtube", "code"), Scenery.AURORA) { VisionSession.desktop.toggleControls() }
+        com.unrealvision.ui.Backdrop.plain = false
+    }
+
+    /** Glass as it is painted where nothing can be blurred. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesPainted() {
+        com.unrealvision.ui.Backdrop.off = true
+        glasses("g-painted", listOf("notes", "youtube", "code"), Scenery.AURORA) { VisionSession.desktop.toggleControls() }
+        com.unrealvision.ui.Backdrop.off = false
+    }
+
+    /** Home over surroundings, where its glass has something to show. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesHomeDusk() = glasses("g-home-dusk", scenery = Scenery.DUSK) { VisionSession.openHome(HomeView.Tab.SETTINGS) }
 
     // ------------------------------------------------------------ the pointer at work
 
@@ -218,7 +353,7 @@ class Shots {
     private val space get() = VisionSession.windows.space
     private fun plane() = space.planes.getOrNull(space.screenAt(engine.x, engine.y))?.key ?: -1
     private fun window(id: String) = VisionSession.windows.windows.first { it.packageName == "demo.$id" }
-    private fun keyOf(id: String) = com.unrealvision.scene.WindowController.WINDOWS + window(id).key
+    private fun keyOf(id: String) = Desk.WINDOWS + window(id).key
 
     /** Pushes the pointer until it is on another plane. */
     private fun push(dx: Float, dy: Float): Int {
@@ -250,22 +385,22 @@ class Shots {
         val front = VisionSession.windows.focused!!
         check(front.packageName == "demo.youtube") { "in front: ${front.packageName}" }
         check(plane() == keyOf("youtube")) { "the pointer starts on ${plane()}" }
-        check(push(0f, 30f) == com.unrealvision.scene.WindowController.DOCK) { "down from a window: ${plane()}" }
+        check(push(0f, 30f) == Desk.DOCK) { "down from a window: ${plane()}" }
         check(push(0f, -30f) == keyOf("youtube")) { "up from the dock: ${plane()}" }
         check(push(40f, 0f) == keyOf("code")) { "right: ${plane()}" }
         check(push(-40f, 0f) == keyOf("youtube")) { "back left: ${plane()}" }
         check(push(-40f, 0f) == keyOf("notes")) { "left: ${plane()}" }
         click(scene, "Домой")
-        check(VisionSession.launcherVisible) { "Home did not open" }
-        check(plane() == com.unrealvision.scene.WindowController.HOME) { "at Home: ${plane()}" }
-        check(push(0f, 30f) == com.unrealvision.scene.WindowController.DOCK) { "down from Home: ${plane()}" }
+        check(VisionSession.desktop.homeShown) { "Home did not open" }
+        check(plane() == Desk.HOME) { "at Home: ${plane()}" }
+        check(push(0f, 30f) == Desk.DOCK) { "down from Home: ${plane()}" }
         click(scene, "Домой")
-        check(!VisionSession.launcherVisible) { "Home did not close; the pointer is on ${plane()} at ${engine.x}, ${engine.y}, dock ${space.rect(space.indexOf(2))}" }
+        check(!VisionSession.desktop.homeShown) { "Home did not close; the pointer is on ${plane()} at ${engine.x}, ${engine.y}, dock ${space.rect(space.indexOf(2))}" }
         click(scene, "Все окна")
-        check(VisionSession.overviewShown) { "the overview did not open" }
+        check(VisionSession.desktop.overviewShown) { "the overview did not open" }
         click(scene, "Все окна")
-        check(!VisionSession.overviewShown) { "the overview did not close" }
-        VisionSession.activateWindow(window("youtube"))
+        check(!VisionSession.desktop.overviewShown) { "the overview did not close" }
+        VisionSession.desktop.activate(window("youtube"))
         idle(1500)
         push(0f, 30f)
     }
@@ -296,37 +431,112 @@ class Shots {
         turnHead(0f, 0f, 1500)
     }
 
+    /** One screen, empty: what a new user sees behind Home. */
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesDesktops() = glasses("g-desktops", listOf("notes", "youtube", "code"), mode = WindowMode.DESKTOPS)
+    fun glassesScreen() = glasses("g-screen", scenery = Scenery.DUSK, screens = DeskPreset.ONE)
+
+    /** Two windows sharing a screen, a third over them. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesDesk() = glasses("g-desk", listOf("notes", "browser", "chat"), Scenery.DUSK, screens = DeskPreset.ONE) {
+        val desktop = VisionSession.desktop
+        desktop.setZone(window("notes"), Zone.LEFT)
+        desktop.setZone(window("browser"), Zone.RIGHT)
+        VisionSession.windows.change {
+            setLoose(window("chat"), com.unrealvision.core.IRect.ofSize(420, 180, 620, 560))
+            focus(window("chat"))
+            layOut()
+        }
+        desktop.pointAtFront()
+    }
+
+    /** Three screens side by side, the middle one ahead. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesScreens() = glasses("g-screens", listOf("notes", "youtube", "code"), Scenery.AURORA, screens = DeskPreset.THREE)
+
+    /** The same seen from further away, all three at once. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesScreensSmall() {
+        VisionSession.init(org.robolectric.RuntimeEnvironment.getApplication())
+        VisionSession.prefs.windowSize = 0.5f
+        glasses("g-screens-small", listOf("notes", "youtube", "code"), Scenery.AURORA, screens = DeskPreset.SIDES)
+        VisionSession.prefs.windowSize = 1f
+    }
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesDesktopsHome() = glasses("g-desktops-home", listOf("notes"), mode = WindowMode.DESKTOPS) { VisionSession.goHome() }
+    fun glassesScreenMenu() = glasses("g-screen-menu", listOf("notes", "browser"), Scenery.NIGHT, screens = DeskPreset.TWO) {
+        VisionSession.desktop.openScreenMenu(VisionSession.windows.desk.screens.first().id)
+    }
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesSingle() = glasses("g-single", listOf("youtube"), mode = WindowMode.VIRTUAL)
+    fun glassesDeskMenu() = glasses("g-desk-menu", listOf("browser"), Scenery.NIGHT, screens = DeskPreset.ONE) {
+        VisionSession.desktop.openWindowMenu(window("browser"))
+    }
+
+    /** Pinned to the view in its corner, before the others. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesPinned() = glasses("g-pinned", listOf("notes", "code", "youtube"), Scenery.DUSK) {
+        VisionSession.desktop.togglePin(window("youtube"))
+        VisionSession.desktop.activate(window("code"))
+    }
+
+    /** A window taken by its title bar and held at the right edge of the other screen. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesSnap() = glasses("g-snap", listOf("notes", "browser"), Scenery.AURORA, screens = DeskPreset.TWO, late = {
+        val desk = VisionSession.windows.desk
+        val window = window("browser")
+        engine.placeAt(window.bounds.centerX.toFloat(), window.bounds.top + 25f)
+        idle(50)
+        engine.primaryDown()
+        idle(50)
+        val to = desk.screens.minBy { it.yaw }.let { desk.layout.heading(desk.planeOf(it), desk.screenRect(it).right - 10f, desk.screenRect(it).centerY.toFloat()) }
+        repeat(200) {
+            val now = VisionSession.windows.pointer.heading
+            val dx = ((to.around - now.around) * desk.layout.focal).toFloat().coerceIn(-30f, 30f)
+            val dy = ((now.rise - to.rise) * desk.layout.focal).toFloat().coerceIn(-30f, 30f)
+            engine.moveBy(dx, dy)
+            idle(16)
+        }
+        idle(400)
+        // Let go only after the picture was taken.
+        hold = null
+    })
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesSplit() = glasses("g-split", listOf("notes", "browser"), mode = WindowMode.SPLIT)
+    fun glassesMenu() = glasses("g-menu", listOf("notes", "youtube", "code"), Scenery.NIGHT) { VisionSession.desktop.openWindowMenu(window("youtube")) }
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesMenu() = glasses("g-menu", listOf("notes", "youtube", "code"), Scenery.NIGHT) { VisionSession.openWindowMenu(window("youtube")) }
-
-    @Test
-    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
-    fun glassesFill() = glasses("g-fill", listOf("youtube"), Scenery.ROOM) { VisionSession.toggleFill(window("youtube")) }
+    fun glassesFill() = glasses("g-fill", listOf("youtube"), Scenery.ROOM) { VisionSession.desktop.toggleFill(window("youtube")) }
 
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun glassesCarried() = glasses("g-carried", listOf("browser", "notes", "code"), Scenery.AURORA) {
         val window = window("notes")
-        VisionSession.windows.resizeInSpace(window, -500f, -220f)
-        VisionSession.windows.moveInSpace(window, 260f, 60f)
-        VisionSession.windows.relayout()
+        drag(window.bounds.right - 20f, window.bounds.bottom - 20f, -500f, -220f)
+        drag(window.bounds.centerX.toFloat(), window.bounds.bottom - 20f, 260f, 60f)
+    }
+
+    /** Takes what is at ([x], [y]) of the canvas and pulls it by ([dx], [dy]) pixels. */
+    private fun drag(x: Float, y: Float, dx: Float, dy: Float) {
+        engine.placeAt(x, y)
+        idle(50)
+        engine.primaryDown()
+        repeat(20) {
+            engine.moveBy(dx / 20, dy / 20)
+            idle(16)
+        }
+        idle(100)
+        engine.primaryUp()
+        idle(800)
     }
 
     @Test
@@ -346,6 +556,47 @@ class Shots {
     fun glassesSettings() = glasses("g-settings") { VisionSession.openHome(HomeView.Tab.SETTINGS) }
 
     // ------------------------------------------------------------ the phone
+
+    /** Glass floating over a page of the phone. */
+    private fun phoneGlass(name: String) = phone(name, Activity::class.java) { activity ->
+        val ui = com.unrealvision.ui.Ui.forPhone(activity)
+        val page = ui.column()
+        ui.pad(page, 16, 60)
+        for (app in apps.take(9)) {
+            val row = ui.row()
+            row.background = ui.rounded(ui.p.CARD, 22f)
+            ui.pad(row, 16, 12)
+            val image = ImageView(activity)
+            image.setImageBitmap(icon(app))
+            row.addView(image, ui.lp(44, 44))
+            row.addView(ui.label(app.name, 17f, bold = true), ui.lp(0, -2, 1f, left = 14))
+            page.addView(row, ui.lp(-1, bottom = 10))
+        }
+        val frame = com.unrealvision.ui.GlassFrame(activity, page, ui.p === com.unrealvision.ui.Palette.day, ui.density)
+        frame.setBackgroundColor(ui.p.PANEL)
+        val bar = ui.row(android.view.Gravity.CENTER)
+        bar.background = ui.floating(999f)
+        ui.pad(bar, 10)
+        for (id in listOf(com.unrealvision.R.drawable.uv_home, com.unrealvision.R.drawable.uv_scenery, com.unrealvision.R.drawable.uv_displays, com.unrealvision.R.drawable.uv_settings)) {
+            bar.addView(ui.icon(id, "") {}, ui.lp(52, 52, left = 6, right = 6))
+        }
+        frame.float(bar, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = ui.dp(40) })
+        val card = ui.column()
+        card.background = ui.floating(28f)
+        ui.pad(card, 20)
+        card.addView(ui.label("Очки подключены", 22f, bold = true))
+        card.addView(ui.label("Пространство · 120 Гц", 15f, ui.p.TEXT_DIM), ui.lp(top = 6))
+        frame.float(card, FrameLayout.LayoutParams(ui.dp(330), -2, android.view.Gravity.CENTER_HORIZONTAL).also { it.topMargin = ui.dp(230) })
+        activity.setContentView(frame)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun phoneGlassDay() = phoneGlass("p-glass-day")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")
+    fun phoneGlassNight() = phoneGlass("p-glass-night")
 
     private fun phone(name: String, type: Class<out Activity>, setup: (Activity) -> Unit = {}) {
         if (only.isNotEmpty() && name !in only) return
@@ -368,7 +619,7 @@ class Shots {
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
-    fun phoneMonitors() = phone("p-monitors", com.unrealvision.phone.MultiDisplayActivity::class.java)
+    fun phoneMonitors() = phone("p-monitors", com.unrealvision.phone.ScreensActivity::class.java)
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")

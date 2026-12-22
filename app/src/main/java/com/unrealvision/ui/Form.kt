@@ -7,7 +7,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.unrealvision.R
-import com.unrealvision.core.layout.Anchor
 import com.unrealvision.ui.Design as D
 import kotlin.math.roundToInt
 
@@ -91,14 +90,13 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         row.addView(ui.label(title, D.BODY))
         // Few short choices are one control; more of them wrap as separate ones.
         val roomy = if (ui.phone) 26 else 44
-        val grid = options.first().second is Anchor
-        if (options.size in 2..6 && options.sumOf { it.first.length } + 2 * (options.size - 3) <= roomy && !grid) {
+        if (options.size in 2..6 && options.sumOf { it.first.length } + 2 * (options.size - 3) <= roomy) {
             val control = Segments(ui, options.map { it.first }) { set(options[it].second) }
             row.addView(control, ui.lp(Ui.MATCH, top = D.COMPACT))
             live { control.select(options.indexOfFirst { it.second == get() }) }
             return
         }
-        val chips = ui.flow(if (grid) 3 else Int.MAX_VALUE, equal = grid)
+        val chips = ui.flow()
         val views = options.map { option ->
             ui.chip(option.first, false, D.CAPTION) { set(option.second) }.also {
                 ui.pad(it, D.OFFSET, D.GAP)

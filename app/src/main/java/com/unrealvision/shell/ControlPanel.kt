@@ -12,7 +12,6 @@ import android.widget.TextView
 import com.unrealvision.R
 import com.unrealvision.Stabilization
 import com.unrealvision.core.layout.Video3d
-import com.unrealvision.scene.VdWindow
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Segments
@@ -76,11 +75,11 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     private val phone = RoundSwitch(context, ui, R.drawable.uv_phone_off, "Погасить\nтелефон") { VisionSession.toggleScreenOff() }
     private val centre = RoundSwitch(context, ui, R.drawable.uv_focus, "По центру") {
         VisionSession.recenterView()
-        VisionSession.hidePanel()
+        VisionSession.desktop.hidePanel()
     }
     private val tidy = RoundSwitch(context, ui, R.drawable.uv_split, "Окна в ряд") {
-        VisionSession.tidyWindows()
-        VisionSession.hidePanel()
+        VisionSession.desktop.tidy()
+        VisionSession.desktop.hidePanel()
     }
     private val scenery = RoundSwitch(context, ui, R.drawable.uv_scenery, "Окружение") { VisionSession.openHome(HomeView.Tab.SCENERY) }
     private val settings = RoundSwitch(context, ui, R.drawable.uv_settings, "Настройки") { VisionSession.openHome(HomeView.Tab.SETTINGS) }
@@ -136,8 +135,8 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
             Stabilization.FIXED -> "Окна стоят на своих местах, пока вы не нажмёте «По центру»."
             Stabilization.OFF -> "Картинка неподвижна относительно очков."
         }
-        size.value = (ln(prefs.screenSizeFactor / MIN_SIZE) / ln(MAX_SIZE / MIN_SIZE)).toFloat()
-        sizeValue.text = "${(prefs.screenSizeFactor * 100).roundToInt()} %"
+        size.value = (ln(prefs.windowSize / MIN_SIZE) / ln(MAX_SIZE / MIN_SIZE)).toFloat()
+        sizeValue.text = "${(prefs.windowSize * 100).roundToInt()} %"
         val brightness = VisionSession.glassesBrightness
         light.visibility = if (brightness == null) View.GONE else View.VISIBLE
         brightness?.let { light.value = it }
@@ -153,9 +152,7 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     private fun setSize(value: Float, done: Boolean) {
         val factor = MIN_SIZE * exp(value * ln(MAX_SIZE / MIN_SIZE))
         sizeValue.text = "${(factor * 100).roundToInt()} %"
-        val inches = com.unrealvision.core.tracking.ViewGeometry
-            .diagonalFor(factor, prefs.screenDistanceCm / 100f, prefs.glassesFov.toFloat()).roundToInt()
-        if (done || kotlin.math.abs(inches - prefs.screenDiagonal) >= 3) prefs.screenDiagonal = inches
+        if (done || kotlin.math.abs(factor / prefs.windowSize - 1) > 0.02) prefs.windowSize = factor.toFloat()
     }
 
     private fun setVolume(value: Float) {
@@ -174,58 +171,5 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
         const val THICK = 44f
         const val MIN_SIZE = 0.5
         const val MAX_SIZE = 2.0
-    }
-}
-
-/** What can be done with one window: its size, whether it shows a 3D video, where it is kept. */
-@SuppressLint("ViewConstructor")
-class WindowMenu(context: Context, private val ui: Ui) : FrameLayout(context) {
-    private val column = ui.column()
-    private var window: VdWindow? = null
-
-    init {
-        background = ui.glass(D.WINDOW)
-        isClickable = true
-        ui.pad(column, D.SPACE)
-        addView(column, LayoutParams(ui.dp(300), Ui.WRAP))
-    }
-
-    fun show(target: VdWindow) {
-        window = target
-        column.removeAllViews()
-        val head = ui.singleLine(ui.label(target.title.ifEmpty { "Окно" }, D.LEAD, bold = true))
-        column.addView(head, ui.lp(Ui.MATCH, left = D.GAP, bottom = D.GAP))
-        if (!target.remote) {
-            item(R.drawable.uv_pip, "Маленькое") { VisionSession.windows.setSpaceSize(it, 1120, 630) }
-            item(R.drawable.uv_window, "Обычное") { VisionSession.windows.setSpaceSize(it, VisionSession.prefs.spaceWindowWidth, VisionSession.prefs.spaceWindowHeight) }
-            item(R.drawable.uv_phone, "Высокое, как телефон") { VisionSession.windows.setSpaceSize(it, 540, 840) }
-        }
-        item(R.drawable.uv_corners, if (target.spaceRestore != null) "Вернуть размер" else "Во весь экран") { VisionSession.toggleFill(it) }
-        item(R.drawable.uv_film, "Кинозал") { VisionSession.windows.setSpaceSize(it, 1920, 1080, zoom = 1.35) }
-        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP, top = D.GAP, bottom = D.GAP))
-        val split = VisionSession.prefs.video3d != Video3d.OFF
-        item(R.drawable.uv_cube, if (split) "Обычная картинка" else "Это 3D-видео (SBS)") { VisionSession.toggleVideo3d() }
-        val name = target.packageName
-        if (name != null) {
-            val kept = name in VisionSession.prefs.dockApps
-            item(R.drawable.uv_pin, if (kept) "Убрать из дока" else "Оставить в доке") { VisionSession.keepInDock(name, !kept) }
-        }
-        item(R.drawable.uv_close, "Закрыть", ui.p.DANGER) { VisionSession.windows.close(it) }
-    }
-
-    private fun item(icon: Int, title: String, color: Int = ui.p.TEXT, run: (VdWindow) -> Unit) {
-        val row = ui.row()
-        ui.pad(row, D.INSET, 0)
-        val image = ImageView(context)
-        image.setImageDrawable(ui.glyph(icon, color))
-        row.addView(image)
-        row.addView(ui.label(title, D.BODY, color), ui.lp(0, Ui.WRAP, 1f, left = D.INSET))
-        row.background = ui.pressable(0, ui.p.FILL_PRESSED, D.CONTROL)
-        ui.action(row) {
-            VisionSession.hidePanel()
-            window?.let { if (it in VisionSession.windows.windows) run(it) }
-        }
-        row.minimumHeight = ui.dp(D.HIT)
-        column.addView(row, ui.lp(Ui.MATCH))
     }
 }

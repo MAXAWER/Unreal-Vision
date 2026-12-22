@@ -17,7 +17,7 @@ class DesktopProjectionTest {
     fun aPlaneFacedSquarelyIsShownPixelForPixel() {
         // A desktop at scene x 3000..4920 is the one in front: its centre lands mid-display.
         val m = FloatArray(9)
-        ScreenProjection.planeToDisplay(identity, focal, 3960.0, 540.0, 1920, 1080, m)
+        ScreenProjection.planeToDisplay(identity, focal, focal, 3960.0, 540.0, 1920, 1080, m)
         val (x, y) = project(m, 3960.0, 540.0)
         assertEquals(960.0, x, 1e-3)
         assertEquals(540.0, y, 1e-3)
@@ -29,18 +29,17 @@ class DesktopProjectionTest {
     fun aPlaneTurnedRightAppearsOnTheRight() {
         val turned = ScreenProjection.turned(Math.toRadians(30.0), 0.0, DoubleArray(9))
         val m = FloatArray(9)
-        ScreenProjection.planeToDisplay(turned, focal, 960.0, 540.0, 1920, 1080, m)
+        ScreenProjection.planeToDisplay(turned, focal, focal, 960.0, 540.0, 1920, 1080, m)
         val (x, y) = project(m, 960.0, 540.0)
         assertEquals(960.0 + focal * kotlin.math.tan(Math.toRadians(30.0)), x, 1e-2)
         assertEquals(540.0, y, 1e-2)
-        assertTrue(ScreenProjection.facing(turned) < 1.0)
     }
 
     @Test
     fun aPlaneTurnedUpAppearsHigher() {
         val turned = ScreenProjection.turned(0.0, Math.toRadians(10.0), DoubleArray(9))
         val m = FloatArray(9)
-        ScreenProjection.planeToDisplay(turned, focal, 960.0, 540.0, 1920, 1080, m)
+        ScreenProjection.planeToDisplay(turned, focal, focal, 960.0, 540.0, 1920, 1080, m)
         val (_, y) = project(m, 960.0, 540.0)
         assertTrue(y < 540.0)
     }
@@ -56,7 +55,7 @@ class DesktopProjectionTest {
     @Test
     fun gazeOnAFacedPlaneIsItsCentre() {
         val out = FloatArray(2)
-        assertTrue(ScreenProjection.gazeOnPlane(identity, focal, 3960.0, 540.0, 1.6, out))
+        assertTrue(PlaneShift.gaze(identity, focal, 3960.0, 540.0, 1.6, 0.0, 0.0, 0.0, 2.0, out))
         assertEquals(3960f, out[0], 1e-3f)
         assertEquals(540f, out[1], 1e-3f)
     }

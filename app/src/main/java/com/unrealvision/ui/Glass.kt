@@ -9,11 +9,16 @@ import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.Build
+import android.view.View
+import androidx.annotation.RequiresApi
 import kotlin.math.min
 
 /**
- * A pane of lit glass: a soft grey body a little brighter towards the top, and a hairline edge
- * that catches the light above and fades around the sides.
+ * A pane of glass. On a [GlassStage] and with an Android that can (12 and later) it is ground
+ * glass: what is behind it shines through blurred and bends at the rim, see [Backdrop]. Elsewhere,
+ * and when drawn into a bitmap, it is painted: a soft grey body a little brighter towards the
+ * top, and a hairline edge that catches the light above and fades around the sides.
  *
  * The glasses add light to the world, so a pane cannot darken what is behind it with a shadow; the
  * edge is what lifts it off the background.
@@ -24,12 +29,20 @@ class Glass(
     /** 0 a thin pane for controls floating alone, 1 the body of a panel. */
     private val body: Float = 1f,
     private val tint: Int = 0,
+    /** What ground glass adds to what shines through it, with its strength as the alpha. */
+    private val ground: Int = 0,
 ) : Drawable() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
     private val shape = Path()
     private var strength = 255
+
+    /** The view it is drawn in, when it is not that view's background. */
+    var owner: View? = null
+    private var stage: GlassStage? = null
+    private var pane: Any? = null
+    private val thin by lazy(LazyThreadSafetyMode.NONE) { Glass(radius, hair, body * 0.4f - 2.6f, tint) }
 
     init {
         edge.style = Paint.Style.STROKE
@@ -40,7 +53,7 @@ class Glass(
         val top = bounds.top.toFloat()
         val bottom = bounds.bottom.toFloat()
         val base = if (tint != 0) tint else BODY
-        val alpha = (255 * (0.80f + 0.17f * body)).toInt()
+        val alpha = (255 * (0.80f + 0.17f * body)).toInt().coerceIn(0, 255)
         fill.shader = LinearGradient(
             0f, top, 0f, bottom,
             intArrayOf(lift(base, 0.115f, alpha), lift(base, 0.045f, alpha), lift(base, 0.02f, alpha)),
@@ -57,7 +70,37 @@ class Glass(
         smoothRect(shape, box, r)
     }
 
+    /** The ground pane, brought up to date; null where there is none. */
+    @RequiresApi(31)
+    private fun groundPane(): GlassPane? {
+        val view = owner ?: callback as? View ?: return null
+        var made = pane as? GlassPane
+        if (made == null || made.owner !== view || stage == null) {
+            stage = Backdrop.stageOf(view) ?: return null
+            made = GlassPane(view, radius, hair, if (ground != 0) ground else GROUND).also { pane = it }
+        }
+        val backdrop = stage?.backdrop ?: return null
+        made.setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
+        made.setAlpha(strength / 255f)
+        return if (backdrop.show(made)) made else null
+    }
+
     override fun draw(canvas: Canvas) {
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+            val pane = groundPane()
+            if (pane != null) {
+                pane.draw(canvas)
+                if (pane.bare) {
+                    thin.bounds = bounds
+                    thin.paint(canvas, strength)
+                }
+                return
+            }
+        }
+        paint(canvas, strength)
+    }
+
+    private fun paint(canvas: Canvas, strength: Int) {
         fill.alpha = strength
         edge.alpha = strength
         canvas.drawPath(shape, fill)
@@ -84,6 +127,9 @@ class Glass(
 
     companion object {
         private const val BODY = 0xFF1A1B20.toInt()
+
+        /** What ground glass adds to what shines through it: a little dusk, for the text's sake. */
+        private const val GROUND = 0x30101218
 
         /** [color] mixed with [amount] of white, at [alpha]. */
         private fun lift(color: Int, amount: Float, alpha: Int): Int {

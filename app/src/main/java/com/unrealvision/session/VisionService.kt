@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.util.Log
 import com.unrealvision.R
 import com.unrealvision.phone.ControllerActivity
+import com.unrealvision.privileged.PrivilegedClient
 
 /**
  * Keeps the process alive while the glasses are in use, and gives the user a notification to
@@ -57,12 +58,14 @@ class VisionService : Service() {
         when (intent?.action) {
             ACTION_STOP -> VisionSession.stop()
             ACTION_SCREEN_ON -> VisionSession.setScreenOff(false)
+            // Android started the service again after the process was killed (null), or the helper did.
+            null, ACTION_RESUME -> VisionSession.resumeIfWanted()
         }
         if (!VisionSession.active) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
-        return START_NOT_STICKY
+        return if (VisionSession.active) START_STICKY else START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -103,6 +106,7 @@ class VisionService : Service() {
         private const val CHANNEL_ID = "session"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "com.unrealvision.STOP"
+        private const val ACTION_RESUME = "com.unrealvision.RESUME"
         private const val ACTION_SCREEN_ON = "com.unrealvision.SCREEN_ON"
 
         /** A start was requested and the service has not entered the foreground yet. */
@@ -115,6 +119,11 @@ class VisionService : Service() {
             } catch (t: Throwable) {
                 startPending = false
                 Log.w(TAG, "could not start the session service: $t")
+                // Not allowed from the background; the shell is.
+                val name = "${context.packageName}/${VisionService::class.java.name}"
+                PrivilegedClient.async("", { it.exec("am start-foreground-service -n $name -a $ACTION_RESUME") }) {
+                    Log.i(TAG, "session service through the helper: ${it.trim()}")
+                }
             }
         }
 

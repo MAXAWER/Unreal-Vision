@@ -12,13 +12,15 @@ class WorkspaceTest {
     private val desk = Workspace(
         screens = listOf(DeskScreen(1, 1600, 900, -0.3, 0.02), DeskScreen(4, 900, 1600, 0.4, 0.0, 0.8)),
         windows = listOf(
-            SavedWindow("com.video/com.video.Main", "Видео = 100 %\nвечером", 1392, 784, 2, yaw = 0.25, pitch = -0.01, zoom = 1.5),
-            SavedWindow("com.notes/.Edit", "", 800, 900, 1, screen = 1, zone = Zone.LEFT),
-            SavedWindow("com.chat/.Chat", "Чат", 500, 700, 3, screen = 4, loose = IRect(10, 20, 510, 720), minimized = true),
-            SavedWindow("com.map/.Map", "Карта", 1920, 1080, 4, restore = Size(1392, 784)),
+            SavedWindow("com.video/com.video.Main", "Видео = 100 %\nвечером", 7, 1204, 1392, 784, yaw = 0.25, pitch = -0.01, zoom = 1.5),
+            SavedWindow("com.notes/.Edit", "", 2, -1, 800, 900, screen = 1, zone = Zone.LEFT),
+            SavedWindow("com.chat/.Chat", "Чат", 3, 88, 500, 700, screen = 4, loose = IRect(10, 20, 510, 720), minimized = true),
+            SavedWindow("com.map/.Map", "Карта", width = 1920, height = 1080, restore = Size(1392, 784)),
+            SavedWindow("com.clock/.Clock\$Big", "Часы", 9, width = 640, height = 360, yaw = 0.2, pitch = 0.1, zoom = 0.4, pinned = true),
         ),
         focused = 1,
         front = -0.125,
+        boot = 41,
     )
 
     @Test
@@ -69,6 +71,20 @@ class WorkspaceTest {
         assertNull(window.loose)
         assertNull(window.restore)
         assertEquals("its screen is not there", 0, window.screen)
+    }
+
+    @Test
+    fun `two windows never claim one display`() {
+        val read = requireNotNull(Workspace.parse("desk v=1\nwindow app=a.b/.C key=4\nwindow app=d.e/.F key=4 task=-9\nwindow app=g.h/.I key=-3"))
+        assertEquals(listOf(4, 0, 0), read.windows.map { it.key })
+        assertEquals(-1, read.windows[1].task)
+    }
+
+    @Test
+    fun `nothing that is no app's name gets through`() {
+        for (name in listOf("a.b/.C%0020-d", "a.b", "/C", "a.b/", "a.b/.C;reboot", "a.b/\$(id)")) {
+            assertTrue(name, requireNotNull(Workspace.parse("desk v=1\nwindow app=$name")).windows.isEmpty())
+        }
     }
 
     @Test

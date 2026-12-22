@@ -214,25 +214,12 @@ class TrackingTest {
     }
 
     @Test
-    fun fixedScreenStaysUntilTheViewLeavesIt() {
+    fun fixedScreenStaysUntilItIsCentred() {
         val anchor = ScreenAnchor()
         anchor.mode = ScreenAnchor.Mode.FIXED
         anchor.update(Quat(), 0.01)
         settle(anchor, yaw(15.0), 6.0)
         assertEquals(rad(15.0), anchor.offsetX, rad(0.01))
-        // Far beyond the screen's edge: after the grace period it comes over.
-        settle(anchor, yaw(60.0), 1.0)
-        assertEquals(rad(60.0), anchor.offsetX, rad(0.01))
-        settle(anchor, yaw(60.0), 5.0)
-        assertEquals(0.0, anchor.offsetX, rad(0.3))
-    }
-
-    @Test
-    fun fixedScreenCanBeToldToStay() {
-        val anchor = ScreenAnchor()
-        anchor.mode = ScreenAnchor.Mode.FIXED
-        anchor.autoRecenterSeconds = 0.0
-        anchor.update(Quat(), 0.01)
         settle(anchor, yaw(60.0), 8.0)
         assertEquals(rad(60.0), anchor.offsetX, rad(0.01))
         anchor.recenter()
@@ -364,7 +351,6 @@ class TrackingTest {
     fun aScreenBehindTheViewerIsReported() {
         val anchor = ScreenAnchor()
         anchor.mode = ScreenAnchor.Mode.FIXED
-        anchor.autoRecenterSeconds = 0.0
         anchor.update(Quat(), 0.01)
         anchor.update(yaw(120.0), 0.01)
         val h = FloatArray(9)

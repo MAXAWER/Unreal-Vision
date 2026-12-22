@@ -32,6 +32,7 @@ import com.unrealvision.ControlMode
 import com.unrealvision.DockMode
 import com.unrealvision.DwellScope
 import com.unrealvision.GlassesButtons
+import com.unrealvision.PinnedEye
 import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.WindowMode
@@ -42,6 +43,9 @@ import com.unrealvision.core.display.ModeInfo
 import com.unrealvision.core.display.ModePicker
 import com.unrealvision.core.glasses.ButtonEvent
 import com.unrealvision.core.glasses.GlassesDisplayMode
+import com.unrealvision.core.layout.SceneLayout
+import com.unrealvision.core.layout.Video3d
+import com.unrealvision.core.workspace.WindowPhase
 import com.unrealvision.glasses.NrealAirUsb
 import com.unrealvision.input.AirMouseController
 import com.unrealvision.input.CursorEngine
@@ -89,6 +93,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         private set
     lateinit var handsFree: HandsFree
         private set
+    lateinit var desktop: Desktop
+        private set
+    lateinit var keeper: WorkspaceKeeper
+        private set
 
     private lateinit var app: Context
     private lateinit var displayManager: DisplayManager
@@ -105,10 +113,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** True between [start] and [stop]. */
     var active = false
-        private set
-
-    /** Whether the launcher is shown over the windows (virtual-display modes). */
-    var launcherVisible = true
         private set
 
     /** The user asked for the phone's screen to be dark. */
@@ -154,9 +158,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     var headTracked = false
         private set
     private var headSeenAt = 0L
-    private var appliedSceneSize = Size(0, 0)
-    private var cursorMarginX = 0f
-    private var cursorMarginY = 0f
 
     /** The scene or the overlay the dock was last drawn on. */
     private var dockSurface: Any? = null
@@ -226,11 +227,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         com.unrealvision.vr.VrPlayback.onChanged = { onVrChanged() }
         PcLink.init(context)
         windows.remoteHost = PcLink
-        windows.onSpaceChanged = { before, after ->
-            followPlane(before, after)
-            // Drawn with the new canvas from the very next frame, whoever changed it.
-            configureSpace()
-        }
+        desktop = Desktop(prefs, windows, space, engine, desktopHost)
+        windows.onSpaceChanged = { before, _ -> desktop.onSpaceChanged(before) }
+        keeper = WorkspaceKeeper(app, prefs, windows, keeperSession)
         handsFree = HandsFree(engine, handsFreeActions)
         sensors = app.getSystemService(SensorManager::class.java)
         displayManager = app.getSystemService(DisplayManager::class.java)
@@ -260,6 +259,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.applySettings()
         airMouse.applySettings()
         refreshDisplay()
+        ready = true
     }
 
     fun addListener(listener: () -> Unit) {
@@ -272,7 +272,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun notifyChanged() {
         for (listener in ArrayList(listeners)) listener()
-        scene?.syncLauncher()
+        scene?.syncHome()
     }
 
     // ------------------------------------------------------------ lifecycle
@@ -282,6 +282,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val fresh = !active
         if (fresh) {
             active = true
+            prefs.sessionWanted = true
+            keeper.begin()
             VisionService.start(app)
             // After a reboot the helper process has to be started again; rate limited inside.
             PrivilegedClient.ensureStarted()
@@ -296,11 +298,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             }
         }
         if (fresh) {
-            applyMode()
             applyGlassesTiming()
             applyNativeDensity()
             applyNativeImePolicy()
-            engine.center()
+            desktop.pointAtFront()
         }
         syncHelpers()
         // Only a missing scene is (re)created here: a running app on the glasses stays in front.
@@ -308,9 +309,69 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         notifyChanged()
     }
 
+    /** False while the app comes up: glasses that were there already did not just arrive. */
+    private var ready = false
+    private var pluggedUntil = 0L
+    private var stoppedAt = -STOP_QUIET_MS
+
+    /** Android says the glasses were plugged in; their display follows within seconds. */
+    fun onGlassesPlugged() {
+        pluggedUntil = SystemClock.uptimeMillis() + PLUG_WAIT_MS
+        autoStart()
+    }
+
+    /** The glasses were plugged in while nothing ran. */
+    private fun autoStart() {
+        // Any other monitor or a cast must not be taken for them.
+        if (active || glassesDisplay == null || !usb.isPresent || !prefs.autoStart) return
+        // Going back from 3D to 2D as a session ends looks like plugging them in again.
+        if (SystemClock.uptimeMillis() - stoppedAt < STOP_QUIET_MS) return
+        Log.i(TAG, "glasses plugged in, starting by itself")
+        start()
+    }
+
+    /** Goes on where a session was cut off, not ended: the process died, or the phone restarted. */
+    fun resumeIfWanted() {
+        if (active || !prefs.sessionWanted) return
+        if (glassesDisplay == null && !usb.isPresent) return
+        Log.i(TAG, "resuming the session that was cut off")
+        start()
+    }
+
+    private val keeperSession = object : WorkspaceKeeper.Session {
+        override val showing: Boolean get() = active && glassesDisplay != null && scene != null
+
+        override fun distanceTo(window: VdWindow): Double {
+            val plane = windows.desk.planeOf(window)
+            return if (plane >= 0) windows.space.relativeYaw(plane) else FAR_AWAY
+        }
+
+        override fun inView(window: VdWindow): Boolean = !window.minimized && kotlin.math.abs(distanceTo(window)) < IN_VIEW
+
+        override fun pictureOf(window: VdWindow) = scene?.pictureOf(window)
+
+        override fun onPutBack() {
+            if (windows.windows.isNotEmpty() || windows.desk.screens.isNotEmpty()) desktop.showHome(windows.windows.all { it.minimized })
+            desktop.pointAtFront()
+        }
+
+        override fun say(text: String) = showMessage(text)
+    }
+
+    /** Keeps how the windows look and where they are, before their pictures go away. */
+    private fun keepDesktop() {
+        for (window in windows.windows) keeper.keepPicture(window)
+        keeper.flush()
+    }
+
+    /** The desktop goes away for a while: the user is done, but nothing is thrown away. */
     fun stop() {
         if (!active) return
+        keepDesktop()
         setScreenOff(false)
+        prefs.sessionWanted = false
+        stoppedAt = SystemClock.uptimeMillis()
+        keeper.end()
         active = false
         handler.removeCallbacks(panelRestore)
         handler.removeCallbacks(sceneRecover)
@@ -323,8 +384,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         syncHelpers()
         engine.cancelGestures()
         engine.hide()
-        windows.closeAll()
-        PrivilegedClient.async(Unit, { it.releaseAllVirtualDisplays() })
+        windows.leaveAll()
+        val closeApps = prefs.closeAppsWithWindow
+        PrivilegedClient.async(Unit, {
+            it.keepSession(false, PARK_SECONDS, closeApps)
+            it.parkVirtualDisplays()
+        })
         sceneHost?.close()
         removeOverlay()
         resetDisplayOverrides()
@@ -389,10 +454,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         displayRefreshRate = rate
         handler.removeCallbacks(panelRestore)
         if (newDisplay || resized) {
-            windows.setDisplaySize(sceneDisplaySize)
+            windows.setDisplaySize(eyeSize)
             syncUiDensity()
-            syncSpace()
             windows.relayout()
+            syncSpace()
         }
 
         if (newDisplay) {
@@ -402,7 +467,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             overlayRetryAt = 0L
             appliedUserMode = null
             appliedDensity = null
-            engine.center()
+            desktop.pointAtFront()
+            if (!active && (ready || SystemClock.uptimeMillis() < pluggedUntil)) handler.post { autoStart() }
             if (active) {
                 if (usb.hasPermission()) usb.connect()
                 applyNativeDensity()
@@ -424,61 +490,26 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     // ------------------------------------------------------------ depth and 3D
 
-    /**
-     * The glasses show two eyes' pictures side by side, and the scene is drawn once per eye
-     * (the single-eye window instead uses one half on purpose).
-     */
-    private val stereoLayout: Boolean
-        get() = com.unrealvision.core.layout.SceneLayout.isSideBySide(displaySize) && windows.mode != WindowMode.MONO
+    /** The glasses show two eyes' pictures side by side. */
+    private val sideBySide: Boolean get() = SceneLayout.isSideBySide(displaySize)
 
-    /** The frame one copy of the scene is laid out in: one eye's half in stereo, else the display. */
-    private val sceneDisplaySize: Size
-        get() = if (stereoLayout) Size(displaySize.width / 2, displaySize.height) else displaySize
+    /** One eye's picture. */
+    private val eyeSize: Size get() = if (sideBySide) Size(displaySize.width / 2, displaySize.height) else displaySize
 
-    /** The modes whose windows lie on one plane, where a 3D video can be split before the warp. */
-    private val splitPossible: Boolean
-        get() = windows.mode == WindowMode.VIRTUAL || windows.mode == WindowMode.FLOATING || windows.mode == WindowMode.SPLIT ||
-            (windows.spatial && !launcherVisible && !overviewShown)
+    /** Some window is there for one eye only. */
+    private val oneEyed: Boolean get() = prefs.pinnedEye != PinnedEye.BOTH && windows.windows.any { it.pinned && !it.minimized }
 
-    /** The glasses should be in side-by-side mode for depth or a 3D video, as far as the mode allows. */
-    private val stereoTimingWanted: Boolean
-        get() = prefs.stereoWanted && windows.mode != WindowMode.NATIVE && windows.mode != WindowMode.MONO &&
-            !appInFront
+    /** The glasses should be in side-by-side mode: for depth, a 3D video or a window for one eye. */
+    private val stereoTimingWanted: Boolean get() = (prefs.stereoWanted || oneEyed) && !appInFront
 
     /** Something else (an app shown directly) has been in front of the scene for a while. */
     private var appInFront = false
 
-    private var splitUnavailableShown = false
-
-    /** Tells the scene's frame how to draw the two eyes: depth, and the 3D video's halves. */
+    /** Tells the scene what the glasses can show: two eyes' pictures, and a 3D video's halves. */
     private fun syncStereo() {
-        val frame = scene?.stereoFrame ?: return
-        val stereo = stereoLayout
-        val eye = windows.displaySize
-        val shift = if (stereo && prefs.stereoDepth && eye.width > 0) {
-            val focal = com.unrealvision.core.tracking.ScreenProjection.focalLength(eye.width, eye.height, prefs.glassesFov.toFloat())
-            com.unrealvision.core.tracking.ViewGeometry.disparityPixels(
-                focal, prefs.ipdMm.toFloat(), prefs.screenDistanceCm / 100f, prefs.stereoZeroCm / 100f,
-            ).toFloat()
-        } else {
-            0f
-        }
-        frame.setStereo(stereo, shift)
-        val format = prefs.video3d
-        val target = windows.focused?.takeIf { splitPossible && format != com.unrealvision.core.layout.Video3d.OFF }
-        if (format != com.unrealvision.core.layout.Video3d.OFF && !splitPossible && !windows.spatial && windows.mode != WindowMode.NATIVE) {
-            if (!splitUnavailableShown) {
-                splitUnavailableShown = true
-                showMessage("3D-видео делится на два глаза в «Пространстве» и на одном экране, а на мониторах — нет.")
-            }
-        } else {
-            splitUnavailableShown = false
-        }
-        val rect = target?.let {
-            val picture = windows.contentRect(it)
-            android.graphics.RectF(picture.left.toFloat(), picture.top.toFloat(), picture.right.toFloat(), picture.bottom.toFloat())
-        }
-        frame.setSplit(format, prefs.video3dSwap, rect, planar = windows.spatial)
+        val current = scene ?: return
+        current.stereoFrame?.stereo = sideBySide
+        current.setVideo(prefs.video3d, prefs.video3dSwap)
     }
 
     // ------------------------------------------------------------ the VR player
@@ -531,8 +562,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Opens a window for a computer's screen, bringing the scene forward; null where none can be. */
     fun openRemoteWindow(title: String, width: Int, height: Int): VdWindow? {
         if (!active || glassesDisplay == null) return null
-        val window = windows.openRemote(title, width, height) ?: return null
-        setLauncherVisible(false)
+        val window = windows.openRemote(title, width, height, desktop.lookYaw) ?: return null
+        desktop.activate(window)
         if (!sceneFront) showScene()
         return window
     }
@@ -589,6 +620,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun onGlassesGone() {
         Log.i(TAG, "glasses display gone")
+        keepDesktop()
         engine.cancelGestures()
         removeOverlay()
         cancelSceneCheck()
@@ -637,7 +669,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun startGlassesActivity(display: Display) {
         val intent = Intent(app, GlassesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        startOnDisplay(intent, display.displayId, preferPrivileged = false)
+        // With nothing of this app on the phone's screen Android would silently drop the start.
+        startOnDisplay(intent, display.displayId, preferPrivileged = phoneActivity.get() == null && !sceneFront)
     }
 
     /** The glasses activity landed on the phone's screen (or never started). */
@@ -678,10 +711,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (replaced != null && replaced !== host) replaced.close()
         if (host is GlassesActivity) presentationFallback = false
         applyAndroidRefreshRate()
-        created.syncLauncher()
+        created.syncHome()
         syncStereo()
         syncVr()
+        syncHelpers()
+        desktop.onWindowsChanged()
         updateCursor()
+        keeper.putBack()
+        keeper.onHelper()
         notifyChanged()
     }
 
@@ -693,11 +730,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val current = scene === old
         if (current) {
             engine.cancelGestures()
-            space.release(old)
+            space.rest()
             scene = null
             sceneHost = null
             sceneFront = false
-            syncCursorSpace()
         }
         if (dockSurface === old) dockSurface = null
         if (sceneTargetOwner === old) {
@@ -769,62 +805,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         sceneFront = front
         appInFront = !front
         // An app shown directly cannot be split in two: the glasses go back to one picture.
-        if (prefs.stereoWanted) applyGlassesTiming()
-        syncCursorSpace()
-        if (front) scene?.syncLauncher()
+        if (prefs.stereoWanted || oneEyed) applyGlassesTiming()
+        // Above other apps the cursor lives in the display's pixels, on the desktop in the canvas'.
+        if (front) desktop.pointAtFront() else engine.center()
+        if (front) scene?.syncHome()
+        syncHelpers()
         updateCursor()
         notifyChanged()
     }
 
     // ------------------------------------------------------------ modes and settings
-
-    /** The mode actually in use: the chosen one, or direct output while the helper is unavailable. */
-    val effectiveMode: WindowMode
-        get() = if (prefs.windowMode.needsPrivileges && !PrivilegedClient.isReady) WindowMode.NATIVE else prefs.windowMode
-
-    /** Switches the window mode. Returns false when the mode's requirements are not met. */
-    fun setMode(mode: WindowMode): Boolean {
-        if (mode.needsPrivileges && !PrivilegedClient.isReady) {
-            showMessage("Этот режим использует виртуальные дисплеи — нужен встроенный доступ (настройте его на главном экране приложения).")
-            return false
-        }
-        if (mode == WindowMode.DESKTOPS && prefs.windowMode != WindowMode.DESKTOPS) {
-            prefs.desktopPreviousMode = prefs.windowMode
-        }
-        if (prefs.windowMode == mode) applyMode() else prefs.windowMode = mode
-        return true
-    }
-
-    private fun applyMode() {
-        val mode = effectiveMode
-        if (windows.mode == mode) return
-        engine.cancelGestures()
-        windows.setMode(mode)
-        windows.setDisplaySize(sceneDisplaySize)
-        launcherVisible = !windows.planar || windows.windows.isEmpty()
-        overviewShown = false
-        menuWindow = null
-        panelShown = false
-        if (windows.planar) space.recenter(windows.primaryScreen)
-        syncUiDensity()
-        syncShell(relayout = false)
-        syncSpace()
-        windows.relayout()
-        applyGlassesTiming()
-        engine.clampToBounds()
-        scene?.rebuild()
-        if (windows.spatial) {
-            pointAtFront()
-        } else if (desktopsShown) {
-            // Several screens: the cursor starts on the main one, which stands in front.
-            val rect = windows.usableRect(windows.primaryScreen)
-            engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
-        }
-        syncStereo()
-        if (mode == WindowMode.MONO && active && !usb.isConnected) {
-            showMessage("Нет доступа к очкам по USB: переключите их в 3D-режим кнопкой, иначе окно увидят оба глаза.")
-        }
-    }
 
     private fun applySettings() {
         usb.buttonsAsControls = prefs.glassesButtons == GlassesButtons.CONTROL
@@ -832,11 +822,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         airMouse.applySettings()
         sceneTarget?.style = prefs.pointerStyle
         nativeTarget?.style = prefs.pointerStyle
-        applyMode()
         val densityBefore = appliedUiDensity
         syncUiDensity()
-        val sceneResized = syncSpace()
-        if (sceneResized) engine.cancelGestures()
         windows.relayout()
         if (appliedKeyboardOnPhone != prefs.keyboardOnPhone) {
             appliedKeyboardOnPhone = prefs.keyboardOnPhone
@@ -848,12 +835,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // The dark-screen rule for the touchpad may have been changed.
         engine.blocked = screenOff && !prefs.touchpadWhileScreenOff
         syncHelpers()
-        engine.clampToBounds()
-        if (canNavigateDesktops && !windows.spatial && windows.screens.screenAt(engine.x, engine.y) < 0) {
-            val rect = windows.usableRect(windows.activeDesktop)
-            engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
-        }
-        if (densityBefore != appliedUiDensity || sceneResized) scene?.rebuild()
+        if (densityBefore != appliedUiDensity) scene?.rebuild()
         syncStereo()
         syncVr()
         updateCursor()
@@ -874,12 +856,26 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             }
         }
         if (active) {
-            applyMode()
             applyGlassesTiming()
             applyNativeDensity()
             applyNativeImePolicy()
+            keeper.putBack()
+            keeper.onHelper()
+        } else if (PrivilegedClient.isReady) {
+            resumeIfWanted()
         }
+        if (PrivilegedClient.isReady) allowGlassesUsb()
         notifyChanged()
+    }
+
+    /** With the helper there is no need for Android's question about the glasses' USB. */
+    private fun allowGlassesUsb() {
+        val device = usb.findDevice() ?: return
+        if (usb.hasPermission()) return
+        PrivilegedClient.async(false, { it.allowUsb(device) }) { allowed ->
+            Log.i(TAG, "USB access through the helper: $allowed")
+            if (allowed && active) usb.connect()
+        }
     }
 
     fun onAccessibilityChanged() {
@@ -925,47 +921,29 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         updateAirMouse()
         syncPocketSensor()
         syncMouseCapture()
-        syncSpaceAndLayout()
+        syncSpace()
     }
 
-    // ------------------------------------------------------------ the screen in space
+    // ------------------------------------------------------------ the desktop in space
 
     /** The head is the pointer. */
     private val headPointing: Boolean get() = prefs.controlMode == ControlMode.HEAD
 
-    /** Whether the scene may be drawn at a size of its own (a single-eye window keeps its size). */
-    private fun shapeWanted(): Boolean =
-        sceneFront && scene != null && windows.mode != WindowMode.MONO && !windows.isSideBySide
+    /** Whether the desktop should hang in space right now, provided the head's pose is known. */
+    private val stabilizationWanted: Boolean get() = prefs.stabilization != Stabilization.OFF
 
-    /** Whether the scene should hang in space right now, provided the head's pose is known. */
-    private fun stabilizationWanted(): Boolean =
-        prefs.stabilization != Stabilization.OFF && sceneFront && scene != null &&
-            windows.mode != WindowMode.MONO && !windows.isSideBySide
-
-    /**
-     * Brings head tracking in line with the settings and the state of things. Returns true when
-     * that changed the size of the scene, which then has to be laid out again.
-     */
-    private fun syncSpace(): Boolean {
+    /** Brings head tracking in line with the settings and the state of things. */
+    private fun syncSpace() {
         val live = active && glassesDisplay != null
-        val stabilize = prefs.stabilization != Stabilization.OFF
         syncHeadSink(live)
-        val listen = live && (stabilize || headPointing || vrActive || space.headSink != null)
+        val listen = live && (stabilizationWanted || headPointing || vrActive || space.headSink != null)
         space.setListening(listen)
         if (!listen) {
             headTracked = false
             headSeenAt = 0L
         }
-        // A scene larger than the display needs a head that can look around in it.
-        windows.oversizeAllowed = live && stabilize && headTracked
-        val size = windows.sceneSize
-        // The spatial desktop's canvas changes with every window and is laid out along with it.
-        val resized = size != appliedSceneSize && !windows.spatial
-        appliedSceneSize = size
-        configureSpace()
-        syncCursorSpace()
+        desktop.configure()
         syncTicker()
-        return resized
     }
 
     // ------------------------------------------------------------ the head for others
@@ -1007,47 +985,27 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
     }
 
-    /** Several desktops stand around the user (the multi-desktop mode, on a 2D frame). */
-    private val desktopsShown: Boolean get() = windows.planar
+    private val desktopHost = object : Desktop.Host {
+        override val inScene: Boolean get() = sceneFront && VisionSession.scene != null
+        override val scene: GlassesScene? get() = VisionSession.scene
+        override val headPointing: Boolean get() = VisionSession.headPointing
 
-    private fun configureSpace() = space.configure(
-        windows.sceneSize, windows.displaySize, headPointing,
-        if (desktopsShown && !windows.spatial) windows.screens else null, windows.screenGapAngle,
-        spaceLayout = if (windows.spatial) windows.space else null,
-    )
+        override fun showScene() = VisionSession.showScene()
 
-    private fun syncSpaceAndLayout() {
-        if (!syncSpace()) return
-        engine.cancelGestures()
-        windows.relayout()
-        scene?.rebuild()
-        updateCursor()
-    }
+        override fun onDesktopChanged() {
+            syncStereo()
+            if (prefs.headSensorsForApps) syncHeadSink(active && glassesDisplay != null)
+            if (stereoTimingWanted != sideBySide) applyGlassesTiming()
+            for (listener in ArrayList(listeners)) listener()
+        }
 
-    /**
-     * The cursor lives in scene pixels while the scene is in front, and in display pixels above
-     * other apps. The two differ when the scene is larger than the display; the cursor is moved
-     * along, so that it stays where it was seen.
-     */
-    private fun syncCursorSpace() {
-        val inScene = sceneFront && scene != null
-        val size = windows.sceneSize
-        val display = windows.displaySize
-        // With desktops the display shows the one in front; otherwise the middle of the scene.
-        val front = if (desktopsShown) windows.desktopRect(windows.activeDesktop) else null
-        val marginX = if (!inScene) 0f else front?.left?.toFloat() ?: ((size.width - display.width) / 2f)
-        val marginY = if (!inScene) 0f else front?.top?.toFloat() ?: ((size.height - display.height) / 2f)
-        if (marginX == cursorMarginX && marginY == cursorMarginY) return
-        val dx = marginX - cursorMarginX
-        val dy = marginY - cursorMarginY
-        cursorMarginX = marginX
-        cursorMarginY = marginY
-        engine.shiftBy(dx, dy)
+        override fun onWindowWanted(window: VdWindow) = keeper.wake(window)
+
+        override fun say(text: String) = showMessage(text)
     }
 
     private fun syncTicker() {
-        val want = active && glassesDisplay != null &&
-            (prefs.stabilization != Stabilization.OFF || headPointing || space.sizeChanged || vrActive || windows.spatial)
+        val want = active && glassesDisplay != null && (scene != null || vrActive)
         if (want == ticking) return
         ticking = want
         val choreographer = Choreographer.getInstance()
@@ -1057,7 +1015,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         } else {
             choreographer.removeFrameCallback(frameCallback)
             airMouse.muted = false
-            space.release(scene)
+            space.rest()
         }
     }
 
@@ -1068,72 +1026,58 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         lastFrameNanos = frameNanos
         val now = SystemClock.uptimeMillis()
 
-        // Whether the head's pose is known decides if the scene may be larger than the display.
         if (space.tracking) headSeenAt = now
         val tracked = headSeenAt != 0L && now - headSeenAt < HEAD_LOST_MS
         if (tracked != headTracked) {
             headTracked = tracked
-            syncSpaceAndLayout()
             updateAirMouse()
             notifyChanged()
         }
 
-        space.frame(scene, stabilizationWanted(), dt, displayRefreshRate, windows.activeDesktop, shaped = shapeWanted())
         val vr = vrView
-        if (vr != null && space.vrPose(vrPose, displayRefreshRate)) {
-            vr.renderer.setHead(vrPose.w.toFloat(), vrPose.x.toFloat(), vrPose.y.toFloat(), vrPose.z.toFloat())
+        if (vr != null) {
+            if (space.vrPose(vrPose, displayRefreshRate)) {
+                vr.renderer.setHead(vrPose.w.toFloat(), vrPose.x.toFloat(), vrPose.y.toFloat(), vrPose.z.toFloat())
+            }
+        } else if (sceneFront) {
+            desktop.frame(dt)
+            space.frame(windows.desk, stabilizationWanted, dt, displayRefreshRate, sideBySide)
+            scene?.show(space.picture)
         }
-        // On a screen that hangs in space the head points at a place; otherwise it nudges the cursor.
-        // A resting head pointer moves nothing at all.
+        // The head points at a place on the desktop; without that it nudges the cursor. A resting
+        // head pointer moves nothing at all.
         val follow = headPointerFrame(now)
-        val gaze = headPointing && follow && space.gazeValid
+        val gaze = headPointing && follow && sceneFront && space.gazeValid
         airMouse.muted = gaze || (headPointing && !follow)
-        if (gaze) {
-            val held = held
-            if (held != null) carry(held, space.gazeX - engine.x, space.gazeY - engine.y) else engine.moveTo(space.gazeX, space.gazeY)
-        }
+        if (gaze) desktop.gaze(space.gazePlane, space.gazeX, space.gazeY)
         if (handsFree.frame(now)) updateCursor()
     }
 
     /** Whether a 3D video can be shown: the windows are drawn by the scene. */
-    val canUseVideo3d: Boolean get() = active && windows.mode != WindowMode.NATIVE && windows.mode != WindowMode.MONO
+    val canUseVideo3d: Boolean get() = active && windows.focused != null
 
     /** The last 3D format used, for the quick switch. */
-    private var lastVideo3d = com.unrealvision.core.layout.Video3d.SBS_HALF
+    private var lastVideo3d = Video3d.SBS_HALF
 
     /** Turns the 3D video split on (with the format used last) or off. */
     fun toggleVideo3d() {
         if (!::app.isInitialized) return
         val current = prefs.video3d
-        if (current == com.unrealvision.core.layout.Video3d.OFF) {
+        if (current == Video3d.OFF) {
             prefs.video3d = lastVideo3d
             showMessage("3D-видео: каждый глаз видит свою половину. Формат и смена глаз — в настройках, раздел «3D-видео».")
         } else {
             lastVideo3d = current
-            prefs.video3d = com.unrealvision.core.layout.Video3d.OFF
+            prefs.video3d = Video3d.OFF
         }
     }
 
-    /** Puts the screen in space straight ahead again, and the cursor in the middle of it. */
+    /** Puts the desktop straight ahead again, and the cursor in the middle of what is in front. */
     fun recenterView() {
         if (!::app.isInitialized) return
         space.recenterVr()
-        if (windows.spatial) {
-            space.recenter()
-            windows.focused?.takeIf { !launcherVisible }?.let { turnTo(it) }
-            pointAtFront()
-            return
-        }
-        // Several screens: the one the cursor is on comes straight ahead.
-        space.recenter(windows.activeDesktop)
-        if (desktopsShown) {
-            syncSpace()
-            val rect = windows.usableRect(windows.activeDesktop)
-            engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
-            engine.wake()
-            return
-        }
-        centerCursor()
+        if (sceneFront) desktop.recenter() else centerCursor()
+        engine.wake()
     }
 
     // ------------------------------------------------------------ the head as pointer
@@ -1242,399 +1186,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         headMovedAt = SystemClock.uptimeMillis()
     }
 
-    // ------------------------------------------------------------ several screens
+    // ------------------------------------------------------------ the desktop
 
-    /**
-     * The screen the cursor is on is the active one: the dock and messages go there, and the
-     * display shows it when the head is not tracked. Called whenever the cursor moved.
-     */
-    private fun syncActiveScreen() {
-        if (!desktopsShown || !sceneFront || scene == null) return
-        val layout = windows.planes
-        val screen = layout.screenAt(engine.x, engine.y).takeIf { it >= 0 } ?: return
-        if (screen == windows.activeDesktop) return
-        windows.activeDesktop = screen
-        // The cursor is already where it should be; only the reference for leaving the scene moves.
-        val rect = windows.desktopRect(screen)
-        cursorMarginX = rect.left.toFloat()
-        cursorMarginY = rect.top.toFloat()
-        if (windows.spatial) {
-            // Without the head to turn the view, it goes where the cursor goes.
-            if (!space.stabilizing) windows.windowOnPlane(screen)?.let { showInView(it) }
-            syncDockHidden()
-            return
-        }
-        scene?.onActiveScreenChanged()
-        notifyChanged()
-    }
-
-    /**
-     * Several screens: where a cursor moved by the touchpad, the air mouse or a mouse ends up.
-     * It crosses from one screen to the next over their touching edges; one whose screen is out
-     * of sight while another is looked at comes to the middle of that one.
-     */
-    override fun constrainCursor(fromX: Float, fromY: Float, toX: Float, toY: Float, out: FloatArray): Boolean {
-        if (!desktopsShown || !sceneFront || scene == null) return false
-        held?.let { window ->
-            // A held window goes with the pointer, which therefore stays at the spot it holds.
-            if (fromX != toX || fromY != toY) {
-                carry(window, toX - fromX, toY - fromY)
-                out[0] = if (holdResizes) fromX + (windows.contentRect(window).right - carriedRight) else fromX
-                out[1] = if (holdResizes) fromY + (windows.contentRect(window).bottom - carriedBottom) else fromY
-            } else {
-                out[0] = toX
-                out[1] = toY
-            }
-            return true
-        }
-        val layout = windows.planes
-        // placeAt/clamp report zero movement. A deliberate jump must not
-        // snap back to the previous plane while the head view is still turning.
-        if (fromX == toX && fromY == toY) {
-            val screen = layout.screenAt(toX, toY)
-            if (screen >= 0) {
-                out[0] = toX
-                out[1] = toY
-                return true
-            }
-            val nearest = layout.rect(layout.nearest(toX, toY))
-            out[0] = toX.coerceIn(nearest.left.toFloat(), nearest.right - 1f)
-            out[1] = toY.coerceIn(nearest.top.toFloat(), nearest.bottom - 1f)
-            return true
-        }
-        var from = layout.screenAt(fromX, fromY)
-        if (from < 0) from = layout.nearest(fromX, fromY)
-        val facing = space.facingDesktop
-        if (!windows.spatial && space.stabilizing && facing in 0 until layout.count && facing != from && !space.screenVisible(from)) {
-            val rect = windows.usableRect(facing)
-            out[0] = rect.centerX.toFloat()
-            out[1] = rect.centerY.toFloat()
-            return true
-        }
-        val (x, y) = layout.transport(from, toX, toY)
-        out[0] = x
-        out[1] = y
-        return true
-    }
-
-    val canNavigateDesktops: Boolean
-        get() = active && glassesDisplay != null && desktopsShown && scene != null && sceneFront
-
-    /** An explicit jump also moves a visible launcher. A hidden launcher on
-     * the previous screen would otherwise consume taps on an empty desktop. */
-    fun visitDesktop(index: Int, apps: Boolean = false) {
-        if (windows.spatial) {
-            windows.row.getOrNull(index)?.let { activateWindow(it) }
-            return
-        }
-        if (!canNavigateDesktops || index !in 0 until windows.desktopCount) return
-        engine.cancelGestures()
-        windows.launcherScreen = index
-        showDesktop(index)
-        if (apps || windows.windowsOn(index).isEmpty()) {
-            HomeView.openNext(HomeView.Tab.APPS)
-            openLauncherOn(index)
-        } else {
-            windows.windowsOn(index).lastOrNull()?.let { windows.focus(it) }
-            setLauncherVisible(false)
-        }
-    }
-
-    fun recenterPrimary() {
-        if (!canNavigateDesktops) return
-        val target = windows.primaryScreen
-        space.recenter(target)
-        visitDesktop(target)
-    }
-
-    /** Shows screen [index]: turns the screens until it is in front, or puts it on the display. */
-    fun showDesktop(index: Int) {
-        if (!desktopsShown || windows.spatial || index !in 0 until windows.desktopCount) return
-        bringScreenIntoView(index, force = true)
-        val rect = windows.usableRect(index)
-        engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
-        engine.wake()
-        syncActiveScreen()
-        updateCursor()
-    }
-
-    /** With the head tracked, turns the screens so that [index] is in front (if out of sight, or [force]). */
-    private fun bringScreenIntoView(index: Int, force: Boolean) {
-        if (!space.stabilizing) return
-        if (!force && (space.screenVisible(index) || !prefs.desktopBringToFront)) return
-        space.bringToFront(index)
-        syncSpace()
-    }
-
-    /** The launcher, on screen [screen]: an app chosen there opens on that screen. */
-    fun openLauncherOn(screen: Int) {
-        if (!active) return
-        if (windows.spatial) {
-            showHome()
-            return
-        }
-        engine.cancelGestures()
-        windows.launcherScreen = screen
-        launcherVisible = true
-        if (!sceneFront || scene == null) {
-            showScene()
-        } else {
-            scene?.rebuild()
-            scene?.syncLauncher()
-        }
-        notifyChanged()
-    }
-
-    /** A window chosen in the taskbar or the switcher: it gets the focus, and comes into view. */
-    fun activateWindow(window: VdWindow) {
-        if (window !in windows.windows) return
-        windows.focus(window)
-        if (windows.spatial) {
-            launcherVisible = false
-            overviewShown = false
-            panelShown = false
-            menuWindow = null
-            if (!space.stabilizing || !space.screenVisible(windows.planeOf(window))) turnTo(window)
-            syncShell()
-            pointAtFront()
-            notifyChanged()
-            return
-        }
-        setLauncherVisible(false)
-        if (desktopsShown) {
-            bringScreenIntoView(window.slot, force = false)
-            val bounds = window.bounds
-            engine.placeAt(bounds.centerX.toFloat(), (bounds.top + bounds.height / 2).toFloat())
-            engine.wake()
-            syncActiveScreen()
-            updateCursor()
-        }
-    }
-
-    /** Moves [window] to the next screen, and the cursor along with it. */
-    fun moveWindowToNextScreen(window: VdWindow) {
-        if (!desktopsShown || windows.spatial) return
-        windows.moveToScreen(window, window.slot + 1)
-        activateWindow(window)
-    }
-
-    // ------------------------------------------------------------ the spatial desktop
-
-    /** All windows are shown at once, to pick one. */
-    var overviewShown = false
-        private set
-
-    /** The control centre or a window's menu is open above the dock. */
-    var panelShown = false
-        private set
-
-    /** The window whose menu is open; null while the panel is the control centre. */
-    var menuWindow: VdWindow? = null
-        private set
-    private var syncingShell = false
-    private var dockFocus = -1
-    private var dockWindows = -1
-
-    /** Brings the planes of the spatial desktop in line with what is open. */
-    private fun syncShell(relayout: Boolean = true) {
-        if (!windows.spatial || syncingShell) return
-        syncingShell = true
-        try {
-            windows.homeShown = launcherVisible
-            windows.overview = overviewShown
-            windows.panelShown = panelShown
-            windows.dockHidden = dockShouldHide()
-            scene?.syncShell()
-            if (relayout) windows.relayout()
-            scene?.syncLauncher()
-            syncSpace()
-        } finally {
-            syncingShell = false
-        }
-    }
-
-    /** A window that fills the view has it to itself until the pointer goes for the dock. */
-    private fun dockShouldHide(): Boolean {
-        if (launcherVisible || overviewShown || panelShown) return false
-        if (windows.focused?.spaceRestore == null) return false
-        return windows.space.planes.getOrNull(windows.activeDesktop)?.key != WindowController.DOCK
-    }
-
-    private fun syncDockHidden() {
-        if (windows.dockHidden != dockShouldHide()) syncShell()
-    }
-
-    /** The cursor goes to what is in front: Home, or the window in use. */
-    private fun pointAtFront() {
-        if (!windows.spatial) return
-        val window = windows.focused
-        val rect = if (launcherVisible || window == null) {
-            windows.space.rect(windows.shellPlane(WindowController.HOME))
-        } else {
-            windows.contentRect(window)
-        }
-        engine.placeAt(rect.centerX.toFloat(), rect.centerY.toFloat())
-        syncActiveScreen()
-    }
-
-    /** Turns the space so that [window] is straight ahead. */
-    private fun turnTo(window: VdWindow) {
-        val plane = windows.space.planes.getOrNull(windows.planeOf(window)) ?: return
-        if (plane.attached) {
-            // Shown among all windows right now; where it belongs is known once they are back.
-            windows.overview = false
-            windows.homeShown = false
-            windows.rebuildSpace()
-        }
-        val index = windows.planeOf(window)
-        val target = windows.space.planes.getOrNull(index)?.yaw ?: return
-        if (windows.frontYaw == target) return
-        windows.frontYaw = target
-        windows.relayout(commit = false)
-        syncSpace()
-    }
-
-    /** Turns the space only as far as it takes to have [window] wholly in view. */
-    private fun showInView(window: VdWindow) {
-        if (launcherVisible || overviewShown) return
-        val layout = windows.space
-        val index = windows.planeOf(window)
-        if (index < 0 || layout.planes[index].attached) return
-        val half = kotlin.math.atan(windows.displaySize.width / 2.0 / layout.focal)
-        val turn = com.unrealvision.core.layout.SpaceArranger.turnToShow(layout.relativeYaw(index), layout.halfWidth(index), half)
-        if (turn == 0.0) return
-        windows.frontYaw += turn
-        windows.relayout(commit = false)
-        syncSpace()
-    }
-
-    /** Moves the cursor along with the plane it is on when the canvas is laid out anew. */
-    private fun followPlane(before: com.unrealvision.core.layout.SpaceLayout, after: com.unrealvision.core.layout.SpaceLayout) {
-        if (!sceneFront || scene == null) return
-        val from = before.planes.indices.firstOrNull { before.rect(it).contains(engine.x, engine.y) } ?: return
-        val to = after.indexOf(before.planes[from].key)
-        if (to < 0) return
-        val dx = after.rect(to).left - before.rect(from).left
-        val dy = after.rect(to).top - before.rect(from).top
-        if (dx == 0 && dy == 0) return
-        windows.activeDesktop = to
-        cursorMarginX += dx
-        cursorMarginY += dy
-        engine.shiftBy(dx.toFloat(), dy.toFloat())
-    }
-
-    fun toggleOverview() {
-        if (!windows.spatial || (windows.windows.size < 2 && !overviewShown)) return
-        engine.cancelGestures()
-        overviewShown = !overviewShown
-        launcherVisible = false
-        panelShown = false
-        menuWindow = null
-        syncShell()
-        pointAtFront()
-        notifyChanged()
-    }
-
-    fun toggleControls() {
-        if (!windows.spatial) return
-        val open = !(panelShown && menuWindow == null)
-        engine.cancelGestures()
-        menuWindow = null
-        panelShown = open
-        syncShell()
-        notifyChanged()
-    }
-
-    fun openWindowMenu(window: VdWindow) {
-        if (!windows.spatial || window !in windows.windows) return
-        windows.focus(window)
-        menuWindow = window
-        panelShown = true
-        syncShell()
-        val rect = windows.space.rect(windows.shellPlane(WindowController.PANEL))
-        engine.placeAt(rect.centerX.toFloat(), rect.top + rect.height * 0.3f)
-        syncActiveScreen()
-    }
-
-    fun hidePanel() {
-        if (!panelShown) return
-        panelShown = false
-        menuWindow = null
-        syncShell()
-        // The cursor does not stay behind where the panel was.
-        if (windows.space.screenAt(engine.x, engine.y) < 0) pointAtFront()
-        notifyChanged()
-    }
+    override fun constrainCursor(fromX: Float, fromY: Float, toX: Float, toY: Float, out: FloatArray): Boolean =
+        desktop.constrain(fromX, fromY, toX, toY, out)
 
     /** Home, opened on [tab]. */
     fun openHome(tab: HomeView.Tab) {
-        if (!active) return
-        HomeView.openNext(tab)
-        engine.cancelGestures()
-        overviewShown = false
-        panelShown = false
-        menuWindow = null
-        launcherVisible = true
-        syncShell()
-        if (!sceneFront || scene == null) showScene() else scene?.syncLauncher()
-        pointAtFront()
-        notifyChanged()
-    }
-
-    fun tidyWindows() {
-        windows.tidySpace()
-        windows.focused?.let { turnTo(it) }
-    }
-
-    /** [window] fills the view, or takes its size again. */
-    fun toggleFill(window: VdWindow) {
-        if (!windows.spatial) return
-        windows.toggleFill(window)
-        turnTo(window)
-        syncShell()
-        pointAtFront()
-    }
-
-    fun keepInDock(packageName: String, keep: Boolean) {
-        // The first choice starts from what the dock showed by itself.
-        val now = prefs.dockApps.ifEmpty { prefs.recentApps.take(4) }
-        prefs.dockApps = if (keep) now + packageName else now.filter { it != packageName }
-    }
-
-    // A window held by its bar (carried) or its corner (resized).
-    private var held: VdWindow? = null
-    private var holdResizes = false
-    private var holdMoved = false
-    private var carriedRight = 0
-    private var carriedBottom = 0
-
-    fun holdWindow(window: VdWindow, resize: Boolean) {
-        if (!windows.spatial) return
-        held = window
-        holdResizes = resize
-        holdMoved = false
-        if (!resize) space.heldPlane = WindowController.WINDOWS + window.key
-    }
-
-    private fun carry(window: VdWindow, dx: Float, dy: Float) {
-        if (dx == 0f && dy == 0f) return
-        holdMoved = true
-        val before = windows.contentRect(window)
-        carriedRight = before.right
-        carriedBottom = before.bottom
-        if (holdResizes) windows.resizeInSpace(window, dx, dy) else windows.moveInSpace(window, dx, dy)
-        syncSpace()
-    }
-
-    /** Lets go of the held window; returns whether it was moved at all. */
-    fun dropWindow(): Boolean {
-        val moved = holdMoved
-        val wasResized = holdResizes && moved
-        held = null
-        holdMoved = false
-        space.heldPlane = -1
-        if (wasResized) windows.relayout()
-        return moved
+        if (active) desktop.openHome(tab)
     }
 
     /** The glasses' brightness, 0..1; null while it is not known. */
@@ -1642,29 +1201,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         get() = usb.brightness?.let { it / NrealAirUsb.MAX_BRIGHTNESS.toFloat() }
 
     fun setGlassesBrightness(value: Float) = usb.setBrightness((value * NrealAirUsb.MAX_BRIGHTNESS).roundToInt())
-
-    /**
-     * Opens the multi-display settings: on the phone as a screen of its own, on the glasses in the
-     * launcher.
-     */
-    fun openMultiDisplaySetup(from: Context) {
-        if (from is Activity && from !is GlassesActivity) {
-            from.startActivity(Intent(from, com.unrealvision.phone.MultiDisplayActivity::class.java))
-            return
-        }
-        if (windows.spatial) {
-            openHome(HomeView.Tab.SCREENS)
-            return
-        }
-        HomeView.openNext(HomeView.Tab.SCREENS)
-        if (desktopsShown) windows.launcherScreen = windows.activeDesktop
-        launcherVisible = true
-        if (!sceneFront || scene == null) showScene() else {
-            scene?.rebuild()
-            scene?.syncLauncher()
-        }
-        notifyChanged()
-    }
 
     /** True while the picture can be re-centred, i.e. the head's pose is in use. */
     val canRecenterView: Boolean get() = active && (prefs.stabilization != Stabilization.OFF || headPointing)
@@ -1754,9 +1290,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         mouseButtons = 0
     }
 
-    /** True while the head says where the cursor is, and anything else can only add to that. */
-    private fun gazePointing(): Boolean = ticking && headPointing && space.gazeValid
-
     /** An event of an external mouse, handed over by the accessibility service. */
     fun onExternalMouse(event: MotionEvent) {
         if (!::app.isInitialized || !active || glassesDisplay == null || !prefs.externalMouse) return
@@ -1784,8 +1317,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
             }
             val gain = MOUSE_GAIN * prefs.touchpadSensitivity
-            // Next to the head the mouse moves the cursor away from where the head points.
-            if (gazePointing()) engine.nudgeBy(dx * gain, dy * gain) else engine.moveBy(dx * gain, dy * gain)
+            engine.moveBy(dx * gain, dy * gain)
         }
 
         val buttons = event.buttonState
@@ -1817,7 +1349,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun applyGlassesTiming() {
         if (!active) return
         val wanted = GlassesDisplayMode.pick(
-            windows.mode == WindowMode.MONO || stereoTimingWanted || vrActive || externalStereo,
+            stereoTimingWanted || vrActive || externalStereo,
             prefs.refreshRate,
         )
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
@@ -1911,52 +1443,30 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             return
         }
         prefs.noteAppLaunched(app.packageName)
-        if (windows.mode.needsPrivileges && app.packageName !in prefs.directApps) {
-            val existing = windows.windows.firstOrNull { it.packageName == app.packageName }
-            if (desktopsShown && !launcherVisible) windows.launcherScreen = windows.activeDesktop
-            val window = windows.launch(app)
-            if (windows.spatial) {
-                window?.let { activateWindow(it) }
-                if (!sceneFront) showScene()
-                if (window != null) watchForSecureContent(window, app)
-                return
-            }
-            setLauncherVisible(false)
-            if (existing != null && desktopsShown) activateWindow(existing)
+        if (prefs.windowMode == WindowMode.SPACE && windows.hosting && app.packageName !in prefs.directApps) {
+            val window = windows.launch(app, desktop.lookYaw, desktop.lookPitch) ?: return
+            desktop.activate(window)
             if (!sceneFront) showScene()
-            if (window != null) watchForSecureContent(window, app)
+            watchForSecureContent(window, app)
             return
         }
-        if (windows.mode.needsPrivileges) {
-            // An app that hides its picture from capture: shown by the system, outside the scene.
-            launchDirectly(app, explain = false)
-            return
-        }
-        if (prefs.stabilization != Stabilization.OFF && !nativeStabilizationExplained) {
-            // The user expects the app to hang in space as well; say why it does not.
-            nativeStabilizationExplained = true
-            toast(
-                if (PrivilegedClient.isReady) {
-                    "В «Прямом» режиме приложение рисует система, и стабилизация на него не действует. " +
-                        "Выберите режим «Экран» или «Столы» — там стабилизированы и приложения."
-                } else {
-                    "В «Прямом» режиме приложение рисует система, и стабилизация на него не действует. " +
-                        "Для стабилизации приложений нужен встроенный доступ и режим «Экран» или «Столы»."
-                },
-            )
+        if (prefs.windowMode == WindowMode.SPACE && app.packageName !in prefs.directApps && !directExplained) {
+            // The user expects a window; say why there is none.
+            directExplained = true
+            showMessage("Окна появятся, когда запустится доступ. Пока приложение откроется поверх рабочего стола.")
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
     }
 
-    /** The note on stabilization and apps in direct mode was shown in this session. */
-    private var nativeStabilizationExplained = false
+    /** That there are no windows without the helper was said in this session. */
+    private var directExplained = false
 
     /** Starts [app] on the glasses' display itself, above the scene. */
     private fun launchDirectly(app: AppEntry, explain: Boolean) {
         val display = glassesDisplay ?: return
         if (explain) {
-            showMessage("«${app.label}» запрещает захват изображения и на виртуальном экране было бы чёрным. Открыто напрямую — стабилизация на него не действует.")
+            showMessage("«${app.label}» не разрешает показывать себя в окне. Открыто поверх рабочего стола.")
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
@@ -2017,55 +1527,24 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
     }
 
-    /** True when there is something behind the launcher to go back to. */
-    val canHideLauncher: Boolean
-        get() = windows.mode.needsPrivileges && (windows.windows.isNotEmpty() || (desktopsShown && !windows.spatial))
-
-    fun setLauncherVisible(visible: Boolean) {
-        val next = visible || !canHideLauncher
-        if (windows.spatial) {
-            val changed = launcherVisible != next || overviewShown || panelShown
-            if (!changed) return
-            engine.cancelGestures()
-            launcherVisible = next
-            overviewShown = false
-            panelShown = false
-            menuWindow = null
-            syncShell()
-            pointAtFront()
-            notifyChanged()
-            return
-        }
-        if (next && !launcherVisible && desktopsShown) {
-            // Opened by Home or a gesture: on the screen the cursor is on.
-            windows.launcherScreen = windows.activeDesktop
-            scene?.rebuild()
-        }
-        if (launcherVisible == next) return
-        engine.cancelGestures()
-        launcherVisible = next
-        scene?.syncLauncher()
-        notifyChanged()
-    }
-
     fun goHome() {
         if (!active) return
         if (!sceneFront || scene == null) {
-            launcherVisible = true
+            desktop.showHome(true)
             showScene()
             return
         }
-        setLauncherVisible(!launcherVisible)
+        desktop.showHome(!desktop.homeShown)
     }
 
     fun goBack() {
         if (!active) return
         if (sceneFront) {
-            if (!windows.mode.needsPrivileges) return
-            if (launcherVisible) {
-                setLauncherVisible(false)
-            } else {
-                windows.focused?.displayId?.takeIf { it >= 0 }?.let { injectKey(it, KeyEvent.KEYCODE_BACK) }
+            when {
+                desktop.panelShown -> desktop.hidePanel()
+                desktop.overviewShown -> desktop.toggleOverview()
+                desktop.homeShown -> desktop.showHome(false)
+                else -> windows.focused?.displayId?.takeIf { it >= 0 }?.let { injectKey(it, KeyEvent.KEYCODE_BACK) }
             }
             return
         }
@@ -2077,65 +1556,37 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
     }
 
-    /** Goes to the next window, or back to the app that was used before this one. */
-    fun switchApp() = switchApp(1)
-
     /**
-     * Goes to the next ([direction] +1) or previous (-1) desktop or window, or back to the app
-     * that was used before this one.
+     * Goes to the next ([direction] +1) or previous (-1) window by last use, or back to the app that
+     * was used before this one.
      */
-    fun switchApp(direction: Int) {
+    fun switchApp(direction: Int = 1) {
         if (!active) return
-        if (sceneFront && desktopsShown) {
-            // As Alt+Tab: the next window, wherever it is; without windows, the next screen.
-            val ordered = windows.windows.sortedBy { it.key }
-            if (ordered.isEmpty()) {
-                showDesktop((windows.activeDesktop + direction).mod(windows.desktopCount))
-            } else {
-                val index = ordered.indexOf(windows.focused)
-                activateWindow(ordered[(index + direction).mod(ordered.size)])
-            }
-            return
-        }
-        if (sceneFront && windows.mode.needsPrivileges && windows.windows.size >= 2) {
-            if (direction >= 0) windows.focusNext() else windows.focusPrevious()
-            setLauncherVisible(false)
+        if (sceneFront && windows.windows.size >= 2) {
+            desktop.step(direction)
             return
         }
         val previous = prefs.recentApps.getOrNull(1)?.let { AppRepository.find(it) }
         if (previous != null) {
             launchApp(previous)
-        } else if (!sceneFront || !launcherVisible) {
-            // Nothing to switch to yet: the launcher is where the next app comes from.
+        } else if (!sceneFront || !desktop.homeShown) {
+            // Nothing to switch to yet: Home is where the next app comes from.
             goHome()
         }
     }
 
-    /** Shows the launcher (leaving an app that runs directly on the glasses for it). */
+    /** Shows Home (leaving an app that runs directly on the glasses for it). */
     fun showHome() {
         if (!active) return
-        if (!sceneFront || scene == null) {
-            launcherVisible = true
-            showScene()
-            notifyChanged()
-            return
-        }
-        setLauncherVisible(true)
+        desktop.showHome(true)
+        if (!sceneFront || scene == null) showScene()
+        notifyChanged()
     }
 
-    /** The app switcher: the launcher, opened on the list of running windows and recent apps. */
+    /** All windows at once, or the list of recent apps while there is nothing to choose from. */
     fun showAppSwitcher() {
         if (!active) return
-        if (windows.spatial && sceneFront && scene != null && windows.windows.size > 1) {
-            toggleOverview()
-            return
-        }
-        HomeView.openNext(HomeView.Tab.RUNNING)
-        engine.cancelGestures()
-        launcherVisible = true
-        syncShell()
-        if (!sceneFront || scene == null) showScene() else scene?.syncLauncher()
-        notifyChanged()
+        if (sceneFront && scene != null && windows.windows.size > 1) desktop.toggleOverview() else desktop.openHome(HomeView.Tab.RUNNING)
     }
 
     /** Closing an app means stopping it, which needs the helper. */
@@ -2146,7 +1597,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         for (window in ArrayList(windows.windows)) if (window.packageName == packageName) windows.close(window)
         PrivilegedClient.async(Unit, { it.forceStopPackage(packageName) })
         prefs.recentApps = prefs.recentApps.filter { it != packageName }
-        scene?.syncLauncher()
         notifyChanged()
     }
 
@@ -2194,7 +1644,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun keyTargetDisplay(): Int? {
-        if (sceneFront && windows.mode.needsPrivileges) return windows.focused?.displayId?.takeIf { it >= 0 }
+        if (sceneFront) return windows.focused?.displayId?.takeIf { it >= 0 }
         return glassesDisplay?.displayId
     }
 
@@ -2203,12 +1653,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         fun event(action: Int) = KeyEvent(
             now, now, action, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
         )
-        PrivilegedClient.call(Unit) {
+        PrivilegedClient.async(Unit, {
             // Keys only arrive on the display that has the focus.
             it.focusDisplay(displayId)
             it.injectKey(event(KeyEvent.ACTION_DOWN), displayId)
             it.injectKey(event(KeyEvent.ACTION_UP), displayId)
-        }
+        })
     }
 
     fun centerCursor() {
@@ -2408,10 +1858,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     override val cursorBounds: IRect
         get() = when {
             glassesDisplay == null -> IRect(0, 0, 0, 0)
-            // Several screens: the cursor goes over all of them (constrainCursor keeps it on one).
-            sceneFront && scene != null && desktopsShown -> windows.viewport
-            // The scene may be larger than the display; anything else is seen in display pixels.
-            sceneFront && scene != null -> windows.viewport
+            // On the desktop the pointer goes where [Desktop.constrain] lets it, beyond the canvas too.
+            sceneFront && scene != null -> windows.sceneSize.let { IRect(-it.width, -it.height, 2 * it.width, 2 * it.height) }
             else -> windows.physicalViewport
         }
 
@@ -2419,6 +1867,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val display = glassesDisplay ?: return null
         val current = scene
         if (sceneFront && current != null) {
+            // In the air there is nothing to point at.
+            if (!desktop.pointing && !engine.pressed) return null
             if (sceneTargetOwner !== current) {
                 sceneTargetOwner = current
                 sceneTarget = MotionEventTarget(current)
@@ -2447,7 +1897,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     override val cursorInUse: Boolean get() = handsFree.dwellPending
 
-    override fun interceptPress(x: Float, y: Float): Boolean = handsFree.interceptPress(x, y)
+    override fun interceptPress(x: Float, y: Float): Boolean = handsFree.interceptPress(x, y) || desktop.press()
 
     override fun onBack() {
         handsFree.onOtherInput()
@@ -2490,7 +1940,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun cursorSize(): Int = (CURSOR_DP * appliedUiDensity.coerceAtLeast(0.75f) * prefs.cursorScale).toInt()
 
     private fun updateCursor() {
-        syncActiveScreen()
+        desktop.onPointerMoved()
         val size = cursorSize()
         val current = scene
         val live = active && glassesDisplay != null
@@ -2507,8 +1957,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val progress = handsFree.progress
         if (sceneFront && current != null) {
             // Over a computer's window its own pointer shows where the cursor is.
-            val overRemote = remotePointerShown && windows.windowAt(engine.x, engine.y)
-                ?.let { it.remote && windows.contentRect(it).contains(engine.x, engine.y) } == true
+            val overRemote = remotePointerShown && desktop.pointing && windows.desk.windowAt(engine.x, engine.y)
+                ?.let { it.remote && windows.desk.contentRect(it).contains(engine.x, engine.y) } == true
             current.updateCursor(engine.x, engine.y, engine.visible && !overRemote, engine.pressed, size, progress)
             overlay?.update(0f, 0f, false, false, size, 0f)
             showDockOn(current, dockDirty)
@@ -2570,34 +2020,29 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     // ------------------------------------------------------------ WindowController.Listener
 
     override fun onWindowsChanged() {
-        // Screens with a taskbar need no launcher to be usable; a lone screen without windows does.
-        if (windows.windows.isEmpty() && (!desktopsShown || windows.spatial) && !launcherVisible) {
-            launcherVisible = true
-            overviewShown = false
-            if (windows.spatial && !syncingShell) {
-                syncShell()
-                pointAtFront()
-            }
-        }
-        if (windows.spatial) {
-            menuWindow?.let { if (it !in windows.windows) hidePanel() }
-            val focus = windows.focused?.key ?: -1
-            if (dockFocus != focus || dockWindows != windows.windows.size) {
-                dockFocus = focus
-                dockWindows = windows.windows.size
-                syncShell()
-                return
-            }
-        }
-        scene?.onWindowsChanged()
-        syncStereo()
-        if (prefs.headSensorsForApps) syncSpace()
-        for (listener in ArrayList(listeners)) listener()
+        keeper.changed()
+        desktop.onWindowsChanged()
+    }
+
+    override fun onWindowFocused(window: VdWindow?) {
+        handler.removeCallbacks(focusLater)
+        handler.postDelayed(focusLater, FOCUS_DELAY_MS)
+    }
+
+    /** What is typed goes to the display Android has in focus: that of the window in use, or the scene's own. */
+    private val focusLater = Runnable {
+        if (!active || !sceneFront || !PrivilegedClient.isReady) return@Runnable
+        val id = windows.focused?.displayId?.takeIf { it >= 0 && !desktop.homeShown } ?: glassesDisplay?.displayId ?: return@Runnable
+        PrivilegedClient.async(false, { it.focusDisplay(id) })
     }
 
     override fun onWindowContentResized(window: VdWindow) {
         scene?.onWindowContentResized(window)
     }
+
+    override fun onWindowSettled(window: VdWindow) = keeper.onSettled(window)
+
+    override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
 
     override fun onWindowError(message: String) = showMessage(message)
 
@@ -2664,6 +2109,20 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private const val IME_POLICY_LOCAL = 0
     private const val IME_POLICY_PHONE = 1
     private const val PANEL_RESTORE_DELAY_MS = 6000L
+
+    /** After the session was ended the glasses' display comes and goes once more by itself. */
+    private const val STOP_QUIET_MS = 10_000L
+    private const val PLUG_WAIT_MS = 10_000L
+
+    /** How long the apps of a stopped session are kept, asleep, for the next one. */
+    private const val PARK_SECONDS = 30 * 60
+
+    /** Half of the view and a bit, radians: what counts as being looked at. */
+    private const val IN_VIEW = 0.45
+    private const val FAR_AWAY = 9.0
+
+    /** While windows are gone through quickly only the last one is given the keyboard. */
+    private const val FOCUS_DELAY_MS = 50L
     private const val PASTE_DELAY_MS = 400L
     private const val PASTE_ENTER_DELAY_MS = 200L
 

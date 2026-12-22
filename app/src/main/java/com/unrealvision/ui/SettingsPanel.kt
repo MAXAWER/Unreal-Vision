@@ -18,8 +18,6 @@ import com.unrealvision.R
 import com.unrealvision.Scenery
 import com.unrealvision.Stabilization
 import com.unrealvision.WindowMode
-import com.unrealvision.core.layout.Anchor
-import com.unrealvision.core.layout.Eye
 import com.unrealvision.core.layout.Video3d
 import com.unrealvision.session.VisionSession
 import com.unrealvision.shell.HomeView
@@ -40,14 +38,13 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
     }
 
     private val pages = listOf(
-        Page("Пространство", R.drawable.uv_space, 0xFF4B7BFF.toInt()) { space() },
+        Page("Рабочий стол", R.drawable.uv_space, 0xFF4B7BFF.toInt()) { space() },
         Page("Размер и объём", R.drawable.uv_ruler, 0xFFFF8A34.toInt()) { size() },
         Page("Стабилизация", R.drawable.uv_walk, 0xFF2BB673.toInt()) { stabilization() },
         Page("3D-видео", R.drawable.uv_film, 0xFFE0457B.toInt()) { video() },
         Page("Управление", R.drawable.uv_mouse, 0xFF7A6BF2.toInt()) { control() },
         Page("Без рук", R.drawable.uv_air, 0xFF14A8C4.toInt()) { handsFree() },
         Page("Гироскоп", R.drawable.uv_reset, 0xFF6C7486.toInt()) { gyroscope() },
-        Page("Другие режимы", R.drawable.uv_split, 0xFFB0713A.toInt()) { otherModes() },
         Page("Приложения", R.drawable.uv_apps, 0xFF5D6472.toInt()) { behaviour() },
     )
 
@@ -159,11 +156,11 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
     // ------------------------------------------------------------ topics
 
     private fun Form.space() {
-        title("Пространство")
-        choice("Как показывать приложения", HomeView.MODE_TITLES.map { it.second to it.first }, { prefs.windowMode }) {
-            if (it == WindowMode.DESKTOPS) VisionSession.openMultiDisplaySetup(context) else VisionSession.setMode(it)
-        }
-        note("«Пространство» — каждое приложение в своём окне вокруг вас, с доком внизу. Окно двигают за полоску под ним, растягивают за правый нижний угол, двойное нажатие по полоске — во весь экран.")
+        title("Рабочий стол")
+        choice(
+            "Где открывать приложения", listOf("В окнах" to WindowMode.SPACE, "Поверх всего" to WindowMode.NATIVE), { prefs.windowMode },
+        ) { prefs.windowMode = it }
+        note("«Поверх всего»: приложение рисует прямо на очки. Родные 120 Гц и защищённое видео, но без стабилизации и других окон рядом.")
         slider("Ширина нового окна", 640..1920, 16, { "$it" }, { prefs.spaceWindowWidth }) {
             prefs.batch {
                 spaceWindowWidth = it / 2 * 2
@@ -185,10 +182,9 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
 
     private fun Form.size() {
         title("Размер и объём")
-        slider("Диагональ экрана", 20..400, 5, { "$it″" }, { prefs.screenDiagonal }) { prefs.screenDiagonal = it }
-        slider("Расстояние", 50..1500, 10, { metres(it) }, { prefs.screenDistanceCm }) { prefs.screenDistanceCm = it }
-        readout("Занимает поля зрения") { "${(prefs.screenSizeFactor * 100).roundToInt()} %" }
-        note("Как у телевизора: 100″ на 3 м — ровно то, что очки показывают сами.")
+        slider("Размер окон", 50..200, 5, { "$it %" }, { (prefs.windowSize * 100).roundToInt() }) { prefs.windowSize = it / 100f }
+        slider("Расстояние до окон", 70..400, 10, { metres(it) }, { prefs.windowDistanceCm }) { prefs.windowDistanceCm = it }
+        note("Размер окон от расстояния не меняется: оно чувствуется, когда двигаете головой, и в объёме.")
         toggle("Объём", { prefs.stereoDepth }) { prefs.stereoDepth = it }
         note("Каждый глаз получает свою картинку, и экран ощущается на заданном расстоянии. Очки переходят в 3D-режим, до 90 Гц.")
         slider("Расстояние между зрачками", 50..80, 1, { "$it мм" }, { prefs.ipdMm }) { prefs.ipdMm = it }
@@ -212,7 +208,6 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         slider("Упреждение", 0..80, 5, { if (it == 0) "Авто" else "$it мс" }, { prefs.stabPredictionMs }) { prefs.stabPredictionMs = it }
         note("При ходьбе подавление само становится сильным. Если картинка сначала уезжает, а потом догоняет — прибавьте упреждение; если дрожит — убавьте.")
         toggle("Держать по горизонту", { prefs.stabHorizonLock }) { prefs.stabHorizonLock = it }
-        toggle("Возвращать, если отвернуться", { prefs.stabAutoRecenter }) { prefs.stabAutoRecenter = it }
         action("Поставить по центру взгляда") { VisionSession.recenterView() }
         gap()
         toggle("Обратить поворот", { prefs.stabInvertYaw }) { prefs.stabInvertYaw = it }
@@ -293,55 +288,6 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         toggle("Обратить вверх-вниз", { prefs.gyroInvertY }) { prefs.gyroInvertY = it }
         toggle("Учитывать наклон кисти", { prefs.gyroRollCompensation }) { prefs.gyroRollCompensation = it }
         action("Курсор в середину") { VisionSession.centerCursor() }
-    }
-
-    private fun Form.otherModes() {
-        title("Другие режимы")
-        note("Для тех, кому привычнее обычные экраны. Режим выбирается в разделе «Пространство».")
-        heading("Мониторы")
-        action("Число, расположение и форма") { VisionSession.openMultiDisplaySetup(context) }
-        gap()
-        heading("Один экран")
-        choice(
-            "Разрешение",
-            listOf(
-                "1280×720" to (1280 to 720), "1920×1080" to (1920 to 1080), "2560×1080" to (2560 to 1080),
-                "2560×1440" to (2560 to 1440), "3840×2160" to (3840 to 2160), "1080×1920" to (1080 to 1920),
-            ),
-            { prefs.virtualWidth to prefs.virtualHeight },
-        ) {
-            prefs.batch {
-                virtualWidth = it.first
-                virtualHeight = it.second
-            }
-        }
-        slider("Плотность", 100..640, 20, { "$it dpi" }, { prefs.virtualDpi }) { prefs.virtualDpi = it }
-        slider("Рабочая область", 25..250, 5, { "$it %" }, { prefs.screenScale }) { prefs.screenScale = it }
-        slider("Сдвиг вбок", -100..100, 10, { "$it" }, { prefs.screenOffsetX }) { prefs.screenOffsetX = it }
-        slider("Сдвиг по высоте", -100..100, 10, { "$it" }, { prefs.screenOffsetY }) { prefs.screenOffsetY = it }
-        gap()
-        heading("Две половины")
-        slider("Доля левого окна", 20..80, 5, { "$it %" }, { prefs.splitRatio }) { prefs.splitRatio = it }
-        slider("Плотность", 100..640, 20, { "$it dpi" }, { prefs.splitDpi }) { prefs.splitDpi = it }
-        gap()
-        heading("Мини-окно для одного глаза")
-        choice("Глаз", listOf("Левый" to Eye.LEFT, "Правый" to Eye.RIGHT), { prefs.monoEye }) { prefs.monoEye = it }
-        choice(
-            "Место",
-            listOf(
-                "↖" to Anchor.TOP_LEFT, "↑" to Anchor.TOP_CENTER, "↗" to Anchor.TOP_RIGHT,
-                "←" to Anchor.CENTER_LEFT, "•" to Anchor.CENTER, "→" to Anchor.CENTER_RIGHT,
-                "↙" to Anchor.BOTTOM_LEFT, "↓" to Anchor.BOTTOM_CENTER, "↘" to Anchor.BOTTOM_RIGHT,
-            ),
-            { prefs.monoAnchor },
-        ) { prefs.monoAnchor = it }
-        slider("Ширина", 240..1920, 20, { "$it" }, { prefs.monoWidth }) { prefs.monoWidth = it }
-        slider("Высота", 240..1080, 20, { "$it" }, { prefs.monoHeight }) { prefs.monoHeight = it }
-        slider("Плотность", 100..640, 20, { "$it dpi" }, { prefs.monoDpi }) { prefs.monoDpi = it }
-        gap()
-        heading("Прямой вывод")
-        slider("Плотность", 100..480, 20, { if (it <= 100) "Авто" else "$it dpi" }, { prefs.nativeDpi.coerceAtLeast(100) }) { prefs.nativeDpi = if (it <= 100) 0 else it }
-        note("Приложение рисует прямо на очки: родные 120 Гц и защищённое видео, но без стабилизации, размера и 3D.")
     }
 
     private fun Form.behaviour() {

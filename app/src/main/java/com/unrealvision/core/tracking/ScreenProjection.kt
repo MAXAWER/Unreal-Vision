@@ -7,11 +7,11 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
- * The optics of showing a screen that hangs in space: the scene is a flat picture one focal
- * length in front of the viewer, and the glasses' display is a window onto it.
+ * The optics of showing planes that hang in space: each is a flat picture about one focal length
+ * in front of the viewer, and the glasses' display is a window onto it.
  *
- * Scene and display coordinates are pixels with y pointing down. Because the scene sits exactly
- * one focal length away, it is shown pixel for pixel whenever the head faces it squarely.
+ * Canvas and display coordinates are pixels with y pointing down. A plane exactly one focal length
+ * away is shown pixel for pixel whenever the head faces it squarely.
  */
 object ScreenProjection {
 
@@ -23,58 +23,12 @@ object ScreenProjection {
     }
 
     /**
-     * Fills [out] with the row-major 3×3 matrix that takes scene pixels to display pixels, for a
-     * screen rotated by [relative] (screen-to-head, row-major) against the head.
-     *
-     * Returns the depth of the scene's nearest corner as a fraction of the focal length: 1 when
-     * facing the screen, and zero or less once a corner is level with or behind the viewer, where
-     * the projection stops making sense.
+     * Fills [out] with the row-major 3×3 matrix that takes canvas pixels to display pixels, for a flat
+     * plane whose centre is the canvas pixel ([planeCx], [planeCy]) and which is rotated by
+     * [relative] (plane-to-head, row-major) against the head. The plane lies [sceneFocal] pixels away
+     * while the display projects with [displayFocal]: a smaller [sceneFocal] makes it look larger by
+     * [displayFocal] / [sceneFocal].
      */
-    fun sceneToDisplay(
-        relative: DoubleArray,
-        focal: Double,
-        sceneWidth: Int,
-        sceneHeight: Int,
-        displayWidth: Int,
-        displayHeight: Int,
-        out: FloatArray,
-    ): Double = sceneToDisplay(relative, focal, focal, sceneWidth, sceneHeight, displayWidth, displayHeight, out)
-
-    /**
-     * [sceneToDisplay] for a scene whose pixels lie [sceneFocal] pixels away while the display
-     * projects with [displayFocal]: a smaller [sceneFocal] brings the screen nearer, so that it
-     * looks larger by [displayFocal] / [sceneFocal].
-     */
-    fun sceneToDisplay(
-        relative: DoubleArray,
-        sceneFocal: Double,
-        displayFocal: Double,
-        sceneWidth: Int,
-        sceneHeight: Int,
-        displayWidth: Int,
-        displayHeight: Int,
-        out: FloatArray,
-    ): Double {
-        planeToDisplay(relative, sceneFocal, displayFocal, sceneWidth / 2.0, sceneHeight / 2.0, displayWidth, displayHeight, out)
-        return minDepth(out, 0.0, 0.0, sceneWidth.toDouble(), sceneHeight.toDouble())
-    }
-
-    /**
-     * Like [sceneToDisplay], for a flat screen whose centre is the scene pixel ([planeCx],
-     * [planeCy]) and which is rotated by [relative] against the head: one of several screens
-     * that share the scene's pixels but hang in space each on its own.
-     */
-    fun planeToDisplay(
-        relative: DoubleArray,
-        focal: Double,
-        planeCx: Double,
-        planeCy: Double,
-        displayWidth: Int,
-        displayHeight: Int,
-        out: FloatArray,
-    ) = planeToDisplay(relative, focal, focal, planeCx, planeCy, displayWidth, displayHeight, out)
-
-    /** [planeToDisplay] with the plane [sceneFocal] pixels away, projected with [displayFocal]. */
     fun planeToDisplay(
         relative: DoubleArray,
         sceneFocal: Double,
@@ -165,41 +119,5 @@ object ScreenProjection {
             }
         }
         return out
-    }
-
-    /** How squarely the view faces a screen rotated by [relative]: 1 head-on, 0 side-on. */
-    fun facing(relative: DoubleArray): Double = relative[8]
-
-    /**
-     * Finds the scene pixel straight ahead of the viewer and writes it to [out]. With [gain]
-     * above 1 the point runs ahead of the head, measured from the scene's centre, so the edges
-     * are reached with smaller head movements. Returns false when the viewer looks away.
-     */
-    fun gazePoint(
-        relative: DoubleArray,
-        focal: Double,
-        sceneWidth: Int,
-        sceneHeight: Int,
-        gain: Double,
-        out: FloatArray,
-    ): Boolean = gazeOnPlane(relative, focal, sceneWidth / 2.0, sceneHeight / 2.0, gain, out)
-
-    /** [gazePoint] for a screen whose centre is the scene pixel ([planeCx], [planeCy]). */
-    fun gazeOnPlane(
-        relative: DoubleArray,
-        focal: Double,
-        planeCx: Double,
-        planeCy: Double,
-        gain: Double,
-        out: FloatArray,
-    ): Boolean {
-        // The view axis (0, 0, -1) expressed in the screen's frame is minus the matrix's last row.
-        val depth = relative[8]
-        if (depth < 0.1) return false
-        val right = -relative[6] / depth * focal
-        val up = -relative[7] / depth * focal
-        out[0] = (planeCx + gain * right).toFloat()
-        out[1] = (planeCy - gain * up).toFloat()
-        return true
     }
 }

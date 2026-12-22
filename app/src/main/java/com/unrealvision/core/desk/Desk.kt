@@ -4,13 +4,18 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
 import com.unrealvision.core.layout.Heading
+import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceArranger
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.layout.SpacePlane
 import kotlin.math.abs
 import kotlin.math.atan
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.tan
 
 /** Where one window stands on the desktop. What it shows is somebody else's business. */
 open class DeskWindow(val key: Int) {
@@ -44,6 +49,15 @@ open class DeskWindow(val key: Int) {
     /** It was taken off a screen and is in the pointer's hand; it keeps its title bar until it lands. */
     var lifted = false
 
+    /**
+     * It never leaves the view, wherever the head turns: [yaw] and [pitch] then count from where
+     * the view points. Changed through [Desk.pin].
+     */
+    var pinned = false
+
+    /** Where it stood before it was pinned: direction, height and size as seen. */
+    var stood: Triple<Double, Double?, Double>? = null
+
     /** Its picture has a size of its own that windows only scale: a computer's screen. */
     var fixedPicture = false
 
@@ -56,7 +70,7 @@ open class DeskWindow(val key: Int) {
     val titled: Boolean get() = screen != 0 || lifted
 
     /** Fills the view, or its whole screen. */
-    val fills: Boolean get() = if (screen != 0) zone?.full == true else before != null
+    val fills: Boolean get() = if (screen != 0) zone?.full == true else before != null && !pinned
 }
 
 /** The measures the desktop is laid out by, in pixels of one eye's picture unless said otherwise. */
@@ -71,6 +85,8 @@ data class DeskMetrics(
     val gap: Double = Math.toRadians(2.0),
     /** The strip under a free window or a screen that it is held by. */
     val handle: Int = 46,
+    /** The strip with a window's name while all are shown at once. */
+    val label: Int = 100,
     /** The title bar of a window on a screen. */
     val title: Int = 56,
     /** Space between windows that share a screen. */
@@ -132,6 +148,19 @@ class Desk<W : DeskWindow> {
             layout.shellYaw = value
         }
 
+    /** Where the view points, radians right of the front and above eye level: pinned windows go with it. */
+    var viewYaw = 0.0
+        private set
+    var viewPitch = 0.0
+        private set
+
+    fun lookAt(yaw: Double, pitch: Double) {
+        viewYaw = yaw
+        viewPitch = pitch
+        layout.viewYaw = yaw
+        layout.viewPitch = pitch
+    }
+
     /** The planes as they stand; replaced by [layOut]. */
     var layout: SpaceLayout = SpaceLayout(emptyList(), 1.0, Size(1, 1), 0.0)
         private set
@@ -164,9 +193,13 @@ class Desk<W : DeskWindow> {
     /** The windows on screen [id], from the bottom to the top. */
     fun on(id: Int): List<W> = windows.filter { it.screen == id && !it.minimized }
 
-    /** The windows that are not put away, from left to right as they stand. */
+    /** All windows as they lie on each other, from the bottom to the top: pinned ones above the rest. */
+    val stack: List<W> get() = if (windows.none { it.pinned }) windows else windows.sortedBy { it.pinned }
+
+    /** The windows that are not put away, from left to right as they stand, pinned ones last. */
     val row: List<W>
-        get() = windows.filter { !it.minimized }.sortedWith(compareBy({ screenOf(it)?.yaw ?: it.yaw }, { it.zone?.left ?: 0f }, { it.key }))
+        get() = windows.filter { !it.minimized }
+            .sortedWith(compareBy({ it.pinned }, { screenOf(it)?.yaw ?: it.yaw }, { it.zone?.left ?: 0f }, { it.key }))
 
     /** The plane [window] is drawn on, or -1. */
     fun planeOf(window: DeskWindow): Int {
@@ -201,7 +234,7 @@ class Desk<W : DeskWindow> {
     fun contentRect(window: DeskWindow): IRect {
         val b = window.bounds
         val top = b.top + if (window.titled) metrics.title else 0
-        val bottom = b.bottom - if (!window.titled || shell.overview) metrics.handle else 0
+        val bottom = b.bottom - if (shell.overview) metrics.label else if (!window.titled) metrics.handle else 0
         return IRect(b.left, top, b.right, bottom.coerceAtLeast(top + 1))
     }
 
@@ -212,28 +245,40 @@ class Desk<W : DeskWindow> {
     }
 
     /** The uppermost window at ([x], [y]) of the canvas. */
-    fun windowAt(x: Float, y: Float): W? = windows.lastOrNull { it.slot >= 0 && it.bounds.contains(x, y) }
+    fun windowAt(x: Float, y: Float): W? = stack.lastOrNull { it.slot >= 0 && it.bounds.contains(x, y) }
 
-    /**
-     * What lies uppermost in direction [heading]: the plane the cursor belongs on when it points
-     * there, or -1 where there is nothing.
-     */
-    fun planeUnder(heading: Heading): Int {
+    /** A straight line from the viewer into the desktop. */
+    fun interface Ray {
+        /** Writes the point of the canvas where it meets the wall plane [index] lies on to [out]; false when it does not. */
+        fun meets(index: Int, out: FloatArray): Boolean
+    }
+
+    private val met = FloatArray(2)
+
+    /** What lies uppermost on [ray]: the plane the pointer belongs on when it points there, or -1 for nothing. */
+    fun planeUnder(ray: Ray): Int {
+        val planes = layout.planes
+        fun open(index: Int) = index in planes.indices && planes[index].reachable && planes[index].alpha > 0f && ray.meets(index, met)
         for (key in SHELL_ORDER) {
             val index = layout.indexOf(key)
-            if (index >= 0 && layout.planes[index].reachable && layout.planes[index].alpha > 0f && layout.covers(index, heading)) return index
+            if (open(index) && layout.rect(index).contains(met[0], met[1])) return index
         }
-        for (window in windows.asReversed()) {
-            val index = window.slot
-            if (index !in 0 until layout.count || !layout.planes[index].reachable) continue
-            val (x, y) = layout.pointAt(index, heading) ?: continue
-            if (window.bounds.contains(x, y)) return index
+        for (window in stack.asReversed()) {
+            if (open(window.slot) && window.bounds.contains(met[0], met[1])) return window.slot
         }
         for (screen in screens.asReversed()) {
             val index = planeOf(screen)
-            if (index >= 0 && layout.planes[index].reachable && layout.covers(index, heading)) return index
+            if (open(index) && layout.rect(index).contains(met[0], met[1])) return index
         }
         return -1
+    }
+
+    /** What lies uppermost in direction [heading], or -1. */
+    fun planeUnder(heading: Heading): Int = planeUnder { index, out ->
+        val point = layout.pointAt(index, heading) ?: return@planeUnder false
+        out[0] = point.first
+        out[1] = point.second
+        true
     }
 
     // ------------------------------------------------------------ laying out
@@ -241,7 +286,11 @@ class Desk<W : DeskWindow> {
     private fun outer(window: DeskWindow): Size {
         val frame = if (window.screen != 0) frameOnScreen(window)?.size() else null
         val size = frame ?: Size(window.width, window.height + if (window.titled) metrics.title else 0)
-        return if (!window.titled || shell.overview) Size(size.width, size.height + metrics.handle) else size
+        return when {
+            shell.overview -> Size(size.width, size.height + metrics.label)
+            !window.titled -> Size(size.width, size.height + metrics.handle)
+            else -> size
+        }
     }
 
     private fun plan(): SpaceLayout {
@@ -253,19 +302,20 @@ class Desk<W : DeskWindow> {
         val lift = lift
         val planes = ArrayList<SpacePlane>()
         planes += SpacePlane(
-            HOME, Size(view.width, (view.height - zone).alignDown(2)), 0.0, lift, attached = true,
+            HOME, Size(view.width, (view.height - zone).alignDown(2)), 0.0, lift, hold = Hold.SHELL,
             reachable = s.home, alpha = if (s.home) 1f else 0f,
         )
         val dockPitch = -atan((view.height / 2.0 - m.margin - s.dockSize.height / 2.0) / focal)
         planes += SpacePlane(
-            DOCK, s.dockSize, 0.0, if (s.dockHidden) dockPitch - lift else dockPitch, attached = true, alpha = if (s.dockHidden) 0f else 1f,
+            DOCK, s.dockSize, 0.0, if (s.dockHidden) dockPitch - lift else dockPitch, hold = Hold.SHELL, near = NEAR_DOCK,
+            alpha = if (s.dockHidden) 0f else 1f,
         )
         planes += SpacePlane(
-            PANEL, s.panelSize, 0.0, -atan((view.height / 2.0 - zone - s.panelSize.height / 2.0) / focal), attached = true,
+            PANEL, s.panelSize, 0.0, -atan((view.height / 2.0 - zone - s.panelSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
             reachable = s.panel, alpha = if (s.panel) 1f else 0f, scale = if (s.panel) 1.0 else 0.94,
         )
         planes += SpacePlane(
-            TOAST, s.toastSize, 0.0, atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal), attached = true,
+            TOAST, s.toastSize, 0.0, atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
             reachable = false, alpha = if (s.toast) 1f else 0f,
         )
         if (s.overview && !s.home) {
@@ -275,26 +325,33 @@ class Desk<W : DeskWindow> {
             val places = SpaceArranger.overview(sizes, view.width - 4.0 * m.margin, view.height - zone - 2.0 * m.margin, focal)
             shown.forEachIndexed { index, window ->
                 val place = places[index]
-                planes += SpacePlane(WINDOWS + window.key, sizes[index], place.yaw, place.pitch + lift, place.scale, attached = true)
+                planes += SpacePlane(WINDOWS + window.key, sizes[index], place.yaw, place.pitch + lift, place.scale, hold = Hold.SHELL)
             }
             return SpaceLayout(planes, focal, view, frontYaw)
         }
         val alpha = if (s.home) 0f else 1f
         val back = m.seen * if (s.home) BEHIND_HOME else 1.0
+        val far = if (s.home) FAR_BEHIND else 1.0
         for (screen in screens) {
             planes += SpacePlane(
                 SCREENS + screen.id, Size(screen.width, screen.height + m.handle), screen.yaw, screen.pitch + lift, screen.zoom * back,
-                reachable = !s.home, alpha = alpha,
+                near = far, reachable = !s.home, alpha = alpha,
             )
         }
         for (window in windows) {
             if (window.minimized || window.screen != 0) continue
+            if (window.pinned) {
+                planes += SpacePlane(
+                    WINDOWS + window.key, outer(window), window.yaw, window.pitch ?: 0.0, window.zoom * m.seen, hold = Hold.VIEW, near = NEAR_PINNED,
+                )
+                continue
+            }
             planes += SpacePlane(
                 WINDOWS + window.key, outer(window), window.yaw,
                 // One that fills the view fills it whatever size was chosen, its handle just below the edge.
                 if (window.before != null) -atan(m.handle / 2.0 / focal) else (window.pitch ?: 0.0) + lift,
                 if (window.before != null) filling(window) * back / m.seen else window.zoom * back,
-                reachable = !s.home, alpha = alpha,
+                near = far, reachable = !s.home, alpha = alpha,
             )
         }
         return SpaceLayout(planes, focal, view, frontYaw)
@@ -308,6 +365,8 @@ class Desk<W : DeskWindow> {
         for (window in windows) if (window.width <= 0 || window.height <= 0) firstSize(window)
         val next = plan()
         next.shellYaw = shellYaw
+        next.viewYaw = viewYaw
+        next.viewPitch = viewPitch
         layout = next
         for (window in windows) {
             window.slot = planeOf(window)
@@ -389,7 +448,7 @@ class Desk<W : DeskWindow> {
             screens = placed
             // From the middle outwards, the window in use first.
             val order = placed.sortedBy { hypot(it.yaw - frontYaw, it.pitch) }
-            val open = windows.filter { !it.minimized }.asReversed()
+            val open = windows.filter { !it.minimized && !it.pinned }.asReversed()
             open.forEachIndexed { index, window ->
                 window.screen = order[index % order.size].id
                 window.zone = Zone.FULL
@@ -436,7 +495,7 @@ class Desk<W : DeskWindow> {
     fun taken(except: Any?): List<Placing.Taken> {
         val places = ArrayList<Placing.Taken>()
         for (s in screens) if (s.id != (except as? DeskScreen)?.id) places += place(s)
-        for (w in windows) if (w !== except && !w.minimized && w.screen == 0) places += place(w)
+        for (w in windows) if (w !== except && !w.minimized && !w.pinned && w.screen == 0) places += place(w)
         return places
     }
 
@@ -455,6 +514,7 @@ class Desk<W : DeskWindow> {
         window.zone = null
         window.loose = null
         window.lifted = false
+        window.pinned = false
         window.before = null
         window.pitch = null
         if (window.width <= 0) firstSize(window)
@@ -500,6 +560,7 @@ class Desk<W : DeskWindow> {
         if (window !in windows) return
         window.screen = id
         window.lifted = false
+        window.pinned = false
         window.minimized = false
         window.before = null
         if (zone == null) {
@@ -557,6 +618,7 @@ class Desk<W : DeskWindow> {
     /** Lets [window] fill the view (or its screen), or go back to what it was. */
     fun toggleFill(window: W) {
         if (window !in windows) return
+        if (window.pinned) pin(window, false)
         val back = window.before
         if (window.screen != 0) {
             if (!window.fills) {
@@ -595,17 +657,83 @@ class Desk<W : DeskWindow> {
         if (window.screen != 0) {
             window.zone = null
             window.loose = window.loose?.let { IRect.ofSize(it.left, it.top, window.width, window.height + metrics.title) }
+        } else if (window.pinned) {
+            fitPinned(window)
         } else {
             window.zoom = zoom
         }
         layOut()
     }
 
+    /** Puts a loose [window] at [frame] of its screen, title bar included. */
+    fun setLoose(window: W, frame: IRect) {
+        val screen = screenOf(window) ?: return
+        val placed = inside(frame, IRect(0, 0, screen.width, screen.height))
+        window.zone = null
+        window.before = null
+        window.loose = placed
+        window.width = placed.width
+        window.height = placed.height - metrics.title
+        layOut()
+    }
+
+    // ------------------------------------------------------------ always in view
+
+    /** Keeps [window] in a corner of the view wherever the head turns, or puts it back into the space. */
+    fun pin(window: W, on: Boolean) {
+        if (window !in windows || window.pinned == on) return
+        if (on) {
+            if (window.screen != 0) toSpace(window) else if (window.before != null) toggleFill(window)
+            window.stood = Triple(window.yaw, window.pitch, window.zoom)
+            window.pinned = true
+            fitPinned(window)
+            putInCorner(window, 1, 1)
+        } else {
+            val (yaw, pitch, zoom) = window.stood ?: Triple(frontYaw, null, 1.0)
+            window.zoom = zoom
+            setFree(window, yaw)
+            window.pitch = pitch
+            window.stood = null
+        }
+        raise(window)
+        layOut()
+    }
+
+    /** Sizes a pinned window to a part of the view, whatever its picture is. */
+    private fun fitPinned(window: DeskWindow) {
+        val wide = metrics.view.width * PINNED_SHARE / window.width.coerceAtLeast(1)
+        val high = metrics.view.height * PINNED_SHARE * 1.5 / window.height.coerceAtLeast(1)
+        window.zoom = min(wide, high) / metrics.seen
+        keepInView(window)
+    }
+
+    /** To the right (+1) or left (-1), the top (+1) or bottom (-1) of the view; 0 is the middle. */
+    private fun putInCorner(window: DeskWindow, right: Int, up: Int) {
+        val (x, y) = roomInView(window)
+        window.yaw = atan(right * x)
+        window.pitch = atan(up * y)
+    }
+
+    /** How far from the middle a pinned window may be, sideways and up, over the distance. */
+    private fun roomInView(window: DeskWindow): Pair<Double, Double> {
+        val size = outer(window)
+        val scale = window.zoom * metrics.seen
+        val x = (metrics.view.width / 2.0 - metrics.margin - size.width * scale / 2) / metrics.focal
+        val y = (metrics.view.height / 2.0 - metrics.margin - size.height * scale / 2) / metrics.focal
+        return x.coerceAtLeast(0.0) to y.coerceAtLeast(0.0)
+    }
+
+    private fun keepInView(window: DeskWindow) {
+        val (x, y) = roomInView(window)
+        window.yaw = atan(tan(window.yaw).coerceIn(-x, x))
+        window.pitch = atan(tan(window.pitch ?: 0.0).coerceIn(-y, y))
+    }
+
     /** Puts everything side by side again: screens as they stand, free windows in a row beside them. */
     fun tidy() {
         frontYaw = 0.0
-        for (window in windows) if (window.screen == 0 && window.before != null) toggleFill(window)
-        val free = row.filter { it.screen == 0 }
+        for (window in windows.toList()) if (window.screen == 0 && window.fills) toggleFill(window)
+        val free = row.filter { it.screen == 0 && !it.pinned }
         if (screens.isEmpty()) {
             val yaws = SpaceArranger.row(free.map { place(it).halfWidth * 2 }, metrics.gap)
             free.forEachIndexed { index, window ->
@@ -634,7 +762,7 @@ class Desk<W : DeskWindow> {
     private fun spread(ratio: Double) {
         fun moved(yaw: Double) = around(frontYaw + (yaw - frontYaw) * ratio)
         screens = screens.map { it.copy(yaw = moved(it.yaw), pitch = (it.pitch * ratio).coerceIn(-MAX_PITCH, MAX_PITCH)) }
-        for (window in windows) if (window.screen == 0) {
+        for (window in windows) if (window.screen == 0 && !window.pinned) {
             window.yaw = moved(window.yaw)
             window.pitch = window.pitch?.let { (it * ratio).coerceIn(-MAX_PITCH, MAX_PITCH) }
         }
@@ -709,13 +837,26 @@ class Desk<W : DeskWindow> {
      */
     fun send(window: W, direction: Direction) {
         if (window !in windows) return
+        if (window.pinned) {
+            // From corner to corner, by way of the middle of a side.
+            val right = if (abs(window.yaw) < NEAR_MIDDLE) 0 else sign(window.yaw).toInt()
+            val up = window.pitch.let { if (it == null || abs(it) < NEAR_MIDDLE) 0 else sign(it).toInt() }
+            when (direction) {
+                Direction.LEFT -> putInCorner(window, right - 1 coerce 1, up)
+                Direction.RIGHT -> putInCorner(window, right + 1 coerce 1, up)
+                Direction.UP -> putInCorner(window, right, up + 1 coerce 1)
+                Direction.DOWN -> putInCorner(window, right, up - 1 coerce 1)
+            }
+            layOut()
+            return
+        }
         if (window.screen == 0) {
             when (direction) {
                 Direction.UP -> if (window.before == null) toggleFill(window)
                 Direction.DOWN -> if (window.before != null) toggleFill(window) else setMinimized(window, true)
                 Direction.LEFT, Direction.RIGHT -> {
                     val next = beside(window.yaw, direction)
-                    val free = row.filter { it.screen == 0 }
+                    val free = row.filter { it.screen == 0 && !it.pinned }
                     val other = free.getOrNull(free.indexOf(window) + if (direction == Direction.LEFT) -1 else 1)
                     if (next != null && (other == null || abs(next.yaw - window.yaw) < abs(other.yaw - window.yaw))) {
                         putOnScreen(window, next.id, Zone.FULL)
@@ -808,6 +949,15 @@ class Desk<W : DeskWindow> {
         val size = outer(window)
         val away = reach / window.zoom
         val aside = (px - size.width / 2.0) / away
+        if (window.pinned) {
+            // On the view's own wall: where the direction meets it, less how far off the middle it is held.
+            val around = (heading.around - viewYaw).coerceIn(-1.3, 1.3)
+            val ahead = (cos(around) * cos(viewPitch) + heading.rise * sin(viewPitch)).coerceAtLeast(0.2)
+            window.yaw = atan(sin(around) / ahead - aside)
+            window.pitch = atan((heading.rise * cos(viewPitch) - cos(around) * sin(viewPitch)) / ahead + (py - size.height / 2.0) / away)
+            keepInView(window)
+            return
+        }
         window.yaw = around(heading.around - atan(aside) + frontYaw)
         val middle = heading.rise * hypot(1.0, aside) + (py - size.height / 2.0) / away
         window.pitch = (atan(middle) - lift).coerceIn(-MAX_PITCH, MAX_PITCH)
@@ -866,11 +1016,12 @@ class Desk<W : DeskWindow> {
     // ------------------------------------------------------------ remembered
 
     /** Where [window] stands, to be put back there by [place]. */
-    fun save(window: DeskWindow, app: String, title: String): SavedWindow = SavedWindow(
-        app = app, title = title, width = window.width, height = window.height, order = 0,
+    fun save(window: DeskWindow, app: String, title: String, task: Int = -1): SavedWindow = SavedWindow(
+        app = app, title = title, key = window.key, task = task, width = window.width, height = window.height,
         yaw = window.yaw, pitch = window.pitch, zoom = window.zoom,
         restore = window.before?.takeIf { window.screen == 0 }?.let { Size(it.width, it.height) },
-        screen = window.screen, zone = window.zone, loose = window.loose ?: window.before?.loose, minimized = window.minimized,
+        screen = window.screen, zone = window.zone, loose = window.loose ?: window.before?.loose,
+        minimized = window.minimized, pinned = window.pinned,
     )
 
     /** Adds [window] where [saved] says it stood. */
@@ -885,7 +1036,10 @@ class Desk<W : DeskWindow> {
         window.pitch = saved.pitch?.coerceIn(-MAX_PITCH, MAX_PITCH)
         window.zoom = saved.zoom
         window.minimized = saved.minimized
-        if (screen(saved.screen) != null) {
+        if (saved.pinned) {
+            window.pinned = true
+            fitPinned(window)
+        } else if (screen(saved.screen) != null) {
             window.screen = saved.screen
             window.zone = saved.zone
             window.loose = saved.loose
@@ -931,6 +1085,19 @@ class Desk<W : DeskWindow> {
         val MAX_YAW = Math.toRadians(170.0)
         val MAX_PITCH = Math.toRadians(60.0)
         private const val BEHIND_HOME = 0.92
+
+        // How near the shell's pieces hang, as shares of the windows' distance, and how far the
+        // windows step back behind Home. It shows in depth and when the head moves, not in size.
+        private const val NEAR_DOCK = 0.86
+        private const val NEAR_PANEL = 0.78
+        private const val NEAR_PINNED = 0.82
+        private const val FAR_BEHIND = 1.18
+
+        /** The part of the view's width a pinned window takes. */
+        private const val PINNED_SHARE = 0.3
+
+        /** Closer to the middle of the view than this a pinned window counts as being in it. */
+        private val NEAR_MIDDLE = Math.toRadians(2.0)
         private const val FAR_AWAY = 9.0
 
         /** How close to standing straight beside a neighbour something is pulled there. */
@@ -940,3 +1107,5 @@ class Desk<W : DeskWindow> {
         private val SCREEN_REACH = Math.toRadians(8.0)
     }
 }
+
+private infix fun Int.coerce(limit: Int): Int = coerceIn(-limit, limit)

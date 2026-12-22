@@ -4,19 +4,32 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import kotlin.math.abs
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.ceil
-import kotlin.math.exp
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.tan
 
+/** What a plane keeps its place by while the viewer turns the head. */
+enum class Hold {
+    /** It stands in the space, wherever that is turned to. */
+    SPACE,
+
+    /** It stays before the viewer, and comes along once the head has turned to something else. */
+    SHELL,
+
+    /** It never leaves the view. */
+    VIEW,
+}
+
 /**
- * One thing standing in the spatial desktop: a window, the dock, the home view.
+ * One thing standing in the spatial desktop: a screen, a window, the dock, the home view.
  *
- * [yaw] and [pitch] are the direction of its centre in radians, right and up positive. A plane
- * that is [attached] keeps its direction before the viewer however the space is turned; the
- * others belong to the space. [scale] enlarges it as seen, without giving it more pixels.
+ * [yaw] and [pitch] are the direction of its centre in radians, right and up positive, counted
+ * from what it [hold]s on to. [scale] enlarges it as seen, without giving it more pixels.
  */
 data class SpacePlane(
     /** Stays the same for the same thing from one layout to the next. */
@@ -25,17 +38,22 @@ data class SpacePlane(
     val yaw: Double,
     val pitch: Double,
     val scale: Double = 1.0,
-    val attached: Boolean = false,
+    val hold: Hold = Hold.SPACE,
+    /** How far away it is, as a share of the distance things have by default. It only shows in depth. */
+    val near: Double = 1.0,
     /** The cursor may go there. */
     val reachable: Boolean = true,
     /** How solid it is drawn: 0 not at all. */
     val alpha: Float = 1f,
-)
+) {
+    val attached: Boolean get() = hold != Hold.SPACE
+}
 
 /**
- * The spatial desktop at one moment: every window on a plane of its own that faces the viewer,
- * and the shell's planes among them. [frontYaw] is where the space is turned to, i.e. which of
- * its directions lies straight ahead of a head at rest.
+ * The desktop in space at one moment: flat planes that face the viewer, each of which is also a
+ * rectangle of its own on one flat canvas. Drawing, touches and the cursor live on the canvas, and
+ * every plane is shown through the matrix of its place in space. [frontYaw] is where the space is
+ * turned to, i.e. which of its directions lies straight ahead of a head at rest.
  */
 class SpaceLayout(
     val planes: List<SpacePlane>,
@@ -43,14 +61,18 @@ class SpaceLayout(
     val focal: Double,
     view: Size,
     val frontYaw: Double,
-) : PlaneLayout {
-    override val count: Int get() = planes.size
+) {
+    val count: Int get() = planes.size
 
-    /** How far the attached planes have followed the head from the front. */
+    /** How far the shell's planes have followed the head from the front. */
     var shellYaw = 0.0
 
+    /** Where the view points, for what never leaves it. */
+    var viewYaw = 0.0
+    var viewPitch = 0.0
+
     private val rects: List<IRect>
-    override val canvas: Size
+    val canvas: Size
 
     init {
         // Side by side in rows of a few, so that nothing overlaps for touches; where they lie on
@@ -75,22 +97,37 @@ class SpaceLayout(
         canvas = Size(max(width, view.width), max(y + rowHeight, view.height))
     }
 
-    override fun rect(index: Int): IRect = rects[index]
+    /** Plane [index] on the canvas. */
+    fun rect(index: Int): IRect = rects[index]
 
     fun indexOf(key: Int): Int = planes.indexOfFirst { it.key == key }
 
     /** Direction of plane [index]'s centre against the front. */
-    fun relativeYaw(index: Int): Double = planes[index].let { if (it.attached) it.yaw + shellYaw else it.yaw - frontYaw }
+    fun relativeYaw(index: Int): Double = turn(index) + aside(index)
 
-    fun relativePitch(index: Int): Double = planes[index].pitch
+    /** Its height against eye level. */
+    fun relativePitch(index: Int): Double = planes[index].let { if (it.hold == Hold.VIEW) it.pitch + viewPitch else it.pitch }
 
-    // Where the canvas lies straight ahead of plane [index]'s own direction, and how far away.
-    private fun planeFocal(index: Int): Double = focal / planes[index].scale
-    private fun turn(index: Int): Double = planes[index].let { if (it.attached) shellYaw else it.yaw - frontYaw }
-    private fun aheadX(index: Int): Double = planes[index].let { plane ->
-        val rect = rects[index]
-        (rect.left + rect.right) / 2.0 - if (plane.attached) tan(plane.yaw) * planeFocal(index) else 0.0
+    /**
+     * Which way the wall that plane [index] lies on is turned. Windows stand around the viewer,
+     * each on a wall of its own; what belongs to the shell or to the view lies on one flat wall
+     * before the eyes, so that it is as sharp and as straight as on a monitor.
+     */
+    fun turn(index: Int): Double = planes[index].let {
+        when (it.hold) {
+            Hold.SPACE -> it.yaw - frontYaw
+            Hold.SHELL -> shellYaw
+            Hold.VIEW -> viewYaw
+        }
     }
+
+    /** How far to the side its middle is on that wall, as an angle. */
+    fun aside(index: Int): Double = planes[index].let { if (it.attached) it.yaw else 0.0 }
+
+    // Where the canvas lies straight ahead of plane [index]'s wall, and how far away.
+    private fun planeFocal(index: Int): Double = focal / planes[index].scale
+    private fun aheadX(index: Int): Double =
+        rects[index].let { (it.left + it.right) / 2.0 } - tan(aside(index)) * planeFocal(index)
     private fun aheadY(index: Int): Double =
         rects[index].let { (it.top + it.bottom) / 2.0 } + tan(planes[index].pitch) * planeFocal(index)
 
@@ -99,6 +136,13 @@ class SpaceLayout(
         val away = planeFocal(index)
         val aside = (x - aheadX(index)) / away
         val above = (aheadY(index) - y) / away
+        if (planes[index].hold == Hold.VIEW) {
+            // The view's own wall does not stand upright, it nods with the head.
+            val c = cos(viewPitch)
+            val s = sin(viewPitch)
+            val ahead = c - above * s
+            return Heading(viewYaw + atan2(aside, ahead), (above * c + s) / hypot(aside, ahead))
+        }
         return Heading(turn(index) + atan(aside), above / hypot(1.0, aside))
     }
 
@@ -107,8 +151,19 @@ class SpaceLayout(
         val around = heading.around - turn(index)
         if (abs(around) > MAX_SLANT) return null
         val away = planeFocal(index)
-        val aside = tan(around)
-        val above = heading.rise * hypot(1.0, aside)
+        val aside: Double
+        val above: Double
+        if (planes[index].hold == Hold.VIEW) {
+            val c = cos(viewPitch)
+            val s = sin(viewPitch)
+            val ahead = cos(around) * c + heading.rise * s
+            if (ahead < MIN_FORWARD) return null
+            aside = sin(around) / ahead
+            above = (heading.rise * c - cos(around) * s) / ahead
+        } else {
+            aside = tan(around)
+            above = heading.rise * hypot(1.0, aside)
+        }
         return (aheadX(index) + aside * away).toFloat() to (aheadY(index) - above * away).toFloat()
     }
 
@@ -124,10 +179,12 @@ class SpaceLayout(
 
     fun halfHeight(index: Int): Double = planes[index].let { atan(it.size.height * it.scale / 2 / focal) }
 
-    override fun screenAt(x: Float, y: Float): Int =
+    /** The plane at ([x], [y]) of the canvas that the cursor may be on, or -1. */
+    fun screenAt(x: Float, y: Float): Int =
         planes.indices.firstOrNull { planes[it].reachable && rects[it].contains(x, y) } ?: -1
 
-    override fun nearest(x: Float, y: Float): Int {
+    /** The plane nearest to ([x], [y]) that the cursor may be on. */
+    fun nearest(x: Float, y: Float): Int {
         val open = planes.indices.filter { planes[it].reachable }
         if (open.isEmpty()) return 0
         return open.minBy {
@@ -141,7 +198,7 @@ class SpaceLayout(
      * plane that lies there in space, however far apart the two are on the canvas; where there
      * is none it stays at the edge.
      */
-    override fun transport(from: Int, x: Float, y: Float): Pair<Float, Float> {
+    fun transport(from: Int, x: Float, y: Float): Pair<Float, Float> {
         val here = rects[from]
         if (here.contains(x, y)) return x to y
         val edgeX = x.coerceIn(here.left.toFloat(), here.right - 1f)
@@ -201,13 +258,17 @@ class SpaceLayout(
     /** The angle of a point [pixels] away from the middle of plane [index]. */
     private fun offsetAngle(index: Int, pixels: Double): Double = atan(pixels * planes[index].scale / focal)
 
-    private companion object {
-        const val PER_ROW = 4
-        const val SPACING = 32
-        val MIN_AHEAD = Math.toRadians(0.5)
-        val MAX_JUMP = Math.toRadians(75.0)
-        val MAX_ASIDE = Math.toRadians(25.0)
-        val MAX_SLANT = Math.toRadians(80.0)
+    companion object {
+        /** The most planes any layout has. */
+        const val MAX_PLANES = 32
+
+        private const val PER_ROW = 4
+        private const val SPACING = 32
+        private val MIN_AHEAD = Math.toRadians(0.5)
+        private val MAX_JUMP = Math.toRadians(75.0)
+        private val MAX_ASIDE = Math.toRadians(25.0)
+        private val MAX_SLANT = Math.toRadians(80.0)
+        private const val MIN_FORWARD = 0.17
     }
 }
 
@@ -285,25 +346,4 @@ object SpaceArranger {
     }
 
     private const val MAX_OVERVIEW_SCALE = 0.62
-}
-
-/** A value on a critically damped spring: quick to start, soft to land, never beyond its target. */
-class Spring(var value: Double) {
-    private var velocity = 0.0
-
-    /** Moves for [dt] seconds towards [target]; [response] is about how long the way takes. */
-    fun step(target: Double, dt: Double, response: Double): Double {
-        val stiffness = 2 * Math.PI / response
-        val offset = value - target
-        val pull = (velocity + stiffness * offset) * dt
-        val decay = exp(-stiffness * dt)
-        velocity = (velocity - stiffness * pull) * decay
-        value = target + (offset + pull) * decay
-        return value
-    }
-
-    fun snap(target: Double) {
-        value = target
-        velocity = 0.0
-    }
 }

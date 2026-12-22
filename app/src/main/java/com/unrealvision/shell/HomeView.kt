@@ -13,12 +13,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.OverScroller
 import com.unrealvision.R
-import com.unrealvision.WindowMode
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.MultiDisplayPanel
+import com.unrealvision.ui.ScreensPanel
 import com.unrealvision.ui.PageDots
 import com.unrealvision.ui.SettingsPanel
 import com.unrealvision.ui.Touch
@@ -36,7 +35,7 @@ import kotlin.math.roundToInt
  * the room stays visible between them.
  */
 @SuppressLint("ViewConstructor")
-class HomeView(context: Context, private val ui: Ui, private val floating: Boolean) : FrameLayout(context) {
+class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
     enum class Tab(val title: String, val icon: Int) {
         APPS("Приложения", R.drawable.uv_apps),
         RUNNING("Открытые", R.drawable.uv_tasks),
@@ -55,7 +54,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
     private val appsPage = ui.column()
     private val empty = ui.label("Собираю приложения…", D.BODY, ui.p.TEXT_DIM)
     private var settings: SettingsPanel? = null
-    private var screens: MultiDisplayPanel? = null
+    private var screens: ScreensPanel? = null
     private var scenery: View? = null
     private var running: RunningView? = null
     private var tab = lastTab
@@ -74,7 +73,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
 
     init {
         // A click between the icons puts Home away, once there is something behind it.
-        setOnClickListener { if (VisionSession.canHideLauncher) VisionSession.setLauncherVisible(false) }
+        setOnClickListener { VisionSession.desktop.showHome(false) }
 
         ui.pad(tabs, D.DENSE)
         tabs.background = ui.glass(D.CAPSULE, 0.4f)
@@ -102,10 +101,6 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
 
         addView(body, LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(tabs, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START or Gravity.CENTER_VERTICAL))
-        if (!floating) {
-            background = ui.glass(D.WINDOW)
-            isClickable = true
-        }
         select(tab)
         load()
     }
@@ -115,7 +110,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
         val small = h < ui.dp(400)
         clock.visibility = if (small) View.GONE else View.VISIBLE
         val side = ui.dp(D.HIT + 2 * D.DENSE)
-        val edge = ui.dp(if (floating) D.SECTION else D.SPACE)
+        val edge = ui.dp(D.SECTION)
         (tabs.layoutParams as LayoutParams).leftMargin = edge
         val inner = body.layoutParams as LayoutParams
         inner.leftMargin = edge + side + ui.dp(D.SPACE)
@@ -163,6 +158,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
         }
         (scenery as? SceneryPicker)?.refresh()
         if (tab == Tab.RUNNING) running?.refresh(apps)
+        if (tab == Tab.SCREENS) screens?.refresh()
     }
 
     private fun select(next: Tab) {
@@ -175,7 +171,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
             button.setImageDrawable(ui.glyph(entry.icon, if (entry == next) ui.p.TEXT else ui.p.TEXT_DIM))
         }
         fun panel(content: View): View = FrameLayout(context).also { frame ->
-            frame.background = if (floating) ui.glass(D.WINDOW) else null
+            frame.background = ui.glass(D.WINDOW)
             frame.isClickable = true
             ui.pad(frame, D.SECTION, D.GUTTER)
             frame.addView(content, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -186,7 +182,7 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
             running?.refresh(apps)
         }
         if (next == Tab.SCREENS && screens == null) {
-            screens = MultiDisplayPanel(context, ui, VisionSession.prefs).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
+            screens = ScreensPanel(context, ui).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
         }
         if (next == Tab.SETTINGS && settings == null) {
             settings = SettingsPanel(context, ui, VisionSession.prefs).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
@@ -215,16 +211,6 @@ class HomeView(context: Context, private val ui: Ui, private val floating: Boole
             pendingTab = tab
             lastTab = tab
         }
-
-        /** The window modes in the order they are offered, with their names. */
-        val MODE_TITLES: List<Pair<WindowMode, String>> = listOf(
-            WindowMode.SPACE to "Пространство",
-            WindowMode.VIRTUAL to "Один экран",
-            WindowMode.DESKTOPS to "Мониторы",
-            WindowMode.SPLIT to "Две половины",
-            WindowMode.MONO to "Мини-окно",
-            WindowMode.NATIVE to "Прямой вывод",
-        )
     }
 }
 

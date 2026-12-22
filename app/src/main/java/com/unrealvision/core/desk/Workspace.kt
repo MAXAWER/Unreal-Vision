@@ -8,12 +8,14 @@ data class SavedWindow(
     /** The app's activity, as `package/class`. */
     val app: String,
     val title: String = "",
+    /** The number in its display's name, by which a display that was kept for it is found. 0: none. */
+    val key: Int = 0,
+    /** The task that ran in it; never trusted without the package. */
+    val task: Int = -1,
     /** Its picture's size, pixels. */
     val width: Int = 0,
     val height: Int = 0,
-    /** Its place in the row of free windows. */
-    val order: Int = 0,
-    /** Where a free window was put by hand; null: wherever the row has it. */
+    /** Where a free window stands; the height is null at eye level. */
     val yaw: Double? = null,
     val pitch: Double? = null,
     val zoom: Double = 1.0,
@@ -25,6 +27,8 @@ data class SavedWindow(
     val zone: Zone? = null,
     val loose: IRect? = null,
     val minimized: Boolean = false,
+    /** It never leaves the view; [yaw] and [pitch] count from where that points. */
+    val pinned: Boolean = false,
 ) {
     val packageName: String get() = app.substringBefore('/')
 }
@@ -38,6 +42,8 @@ data class Workspace(
     val focused: Int = -1,
     /** The direction of the desktop that lay straight ahead. */
     val front: Double = 0.0,
+    /** How often the phone had been started when this was written: tells a restart from a crash. */
+    val boot: Int = -1,
 ) {
     val isEmpty: Boolean get() = screens.isEmpty() && windows.isEmpty()
 
@@ -46,7 +52,9 @@ data class Workspace(
      * not know and lines it cannot read, so an older app opens what a newer one wrote.
      */
     fun format(): String = buildString {
-        append("desk v=").append(VERSION).append(" front=").append(number(front)).append('\n')
+        append("desk v=").append(VERSION).append(" front=").append(number(front))
+        if (boot >= 0) append(" boot=").append(boot)
+        append('\n')
         for (screen in screens) {
             append("screen id=").append(screen.id).append(" w=").append(screen.width).append(" h=").append(screen.height)
             append(" yaw=").append(number(screen.yaw)).append(" pitch=").append(number(screen.pitch))
@@ -56,7 +64,9 @@ data class Workspace(
         windows.forEachIndexed { index, window ->
             append("window app=").append(escape(window.app))
             if (window.title.isNotEmpty()) append(" title=").append(escape(window.title))
-            append(" w=").append(window.width).append(" h=").append(window.height).append(" order=").append(window.order)
+            if (window.key > 0) append(" key=").append(window.key)
+            if (window.task >= 0) append(" task=").append(window.task)
+            append(" w=").append(window.width).append(" h=").append(window.height)
             window.yaw?.let { append(" yaw=").append(number(it)) }
             window.pitch?.let { append(" pitch=").append(number(it)) }
             if (window.zoom != 1.0) append(" zoom=").append(number(window.zoom))
@@ -65,6 +75,7 @@ data class Workspace(
             window.zone?.let { append(" zone=").append(it.left).append(',').append(it.top).append(',').append(it.right).append(',').append(it.bottom) }
             window.loose?.let { append(" loose=").append(it.left).append(',').append(it.top).append(',').append(it.right).append(',').append(it.bottom) }
             if (window.minimized) append(" min=1")
+            if (window.pinned) append(" pin=1")
             if (index == focused) append(" focus=1")
             append('\n')
         }
@@ -75,6 +86,7 @@ data class Workspace(
 
         /** More than the desktop ever holds: a damaged file must not open windows without end. */
         private const val MAX_WINDOWS = 24
+        private val APP = Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")
 
         /** Reads what [format] wrote; null when [text] is not a workspace at all. */
         fun parse(text: String?): Workspace? {
@@ -93,13 +105,15 @@ data class Workspace(
                     "window" -> window(values)?.let { window ->
                         if (windows.size >= MAX_WINDOWS) return@let
                         if (values["focus"] == "1") focused = windows.size
-                        windows += window
+                        // Two windows cannot have one display.
+                        windows += if (window.key > 0 && windows.any { it.key == window.key }) window.copy(key = 0) else window
                     }
                 }
             }
             // A window whose screen is gone stands on its own.
             val placed = windows.map { if (it.screen != 0 && screens.none { s -> s.id == it.screen }) it.copy(screen = 0, zone = null, loose = null) else it }
-            return Workspace(screens, placed, focused, values(head)["front"].angle() ?: 0.0)
+            val first = values(head)
+            return Workspace(screens, placed, focused, first["front"].angle() ?: 0.0, first["boot"]?.toIntOrNull()?.coerceAtLeast(-1) ?: -1)
         }
 
         private fun screen(v: Map<String, String>): DeskScreen? {
@@ -110,7 +124,8 @@ data class Workspace(
         }
 
         private fun window(v: Map<String, String>): SavedWindow? {
-            val app = v["app"]?.let { unescape(it) }?.takeIf { it.indexOf('/') > 0 } ?: return null
+            // It ends up in a command of the shell: nothing but what such a name is made of.
+            val app = v["app"]?.let { unescape(it) }?.takeIf { APP.matches(it) } ?: return null
             val zone = numbers(v["zone"], 4)?.let { (l, t, r, b) ->
                 try {
                     Zone(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat())
@@ -121,9 +136,10 @@ data class Workspace(
             return SavedWindow(
                 app = app,
                 title = v["title"]?.let { unescape(it) }.orEmpty(),
+                key = v["key"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                task = v["task"]?.toIntOrNull()?.coerceAtLeast(-1) ?: -1,
                 width = v["w"]?.toIntOrNull()?.coerceIn(0, 8192) ?: 0,
                 height = v["h"]?.toIntOrNull()?.coerceIn(0, 8192) ?: 0,
-                order = v["order"]?.toIntOrNull() ?: 0,
                 yaw = v["yaw"].angle(),
                 pitch = v["pitch"].angle(),
                 zoom = v["zoom"].zoom(),
@@ -132,6 +148,7 @@ data class Workspace(
                 zone = zone,
                 loose = numbers(v["loose"], 4)?.let { (l, t, r, b) -> IRect(l.toInt(), t.toInt(), r.toInt(), b.toInt()) }?.takeIf { !it.isEmpty },
                 minimized = v["min"] == "1",
+                pinned = v["pin"] == "1",
             )
         }
 

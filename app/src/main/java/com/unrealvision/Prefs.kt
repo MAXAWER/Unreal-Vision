@@ -2,39 +2,23 @@ package com.unrealvision
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.unrealvision.core.layout.Anchor
-import com.unrealvision.core.layout.Arrangement
-import com.unrealvision.core.layout.Eye
-import com.unrealvision.core.layout.ScreenLayout
-import com.unrealvision.core.layout.ScreenSpec
+import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.layout.Video3d
 import com.unrealvision.core.tracking.ViewGeometry
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
 /** How apps are shown on the glasses. */
-enum class WindowMode(val needsPrivileges: Boolean) {
+enum class WindowMode {
     /** Apps run directly on the glasses' display: native refresh rate, protected video works. */
-    NATIVE(false),
+    NATIVE,
 
-    /** One virtual screen with a freely chosen resolution, size and position. */
-    VIRTUAL(true),
-
-    /** Movable, resizable windows over a black (see-through) background. */
-    FLOATING(true),
-
-    /** Two apps side by side. */
-    SPLIT(true),
-
-    /** One small window shown to a single eye. */
-    MONO(true),
-
-    /** Several virtual screens standing around the user, with windows and a taskbar on each. */
-    DESKTOPS(true),
-
-    /** The spatial desktop: every window stands on its own around the user, with a dock below. */
-    SPACE(true),
+    /** The desktop: screens and windows standing in space around the user, with a dock below. */
+    SPACE,
 }
+
+/** Who sees a window that is pinned to the view. */
+enum class PinnedEye { BOTH, LEFT, RIGHT }
 
 /** What surrounds the windows of the spatial desktop; the room is what the glasses let through. */
 enum class Scenery { ROOM, DUSK, AURORA, NIGHT, STUDIO }
@@ -87,18 +71,39 @@ class Prefs(context: Context) {
         migrate()
     }
 
-    // Display
-    /** «Пространство» by default: every app in a window of its own around the user, stabilised. */
+    // The desktop
     var windowMode: WindowMode by enumPref("window_mode", WindowMode.SPACE)
 
-    // The spatial desktop.
-    /** Width of a new window, pixels; its height follows from [spaceWindowHeight]. */
+    /** Size of a new window, pixels. */
     var spaceWindowWidth: Int by intPref("space_window_width", 1392)
     var spaceWindowHeight: Int by intPref("space_window_height", 784)
+
+    /** Density of the apps in windows: how large their text is. */
     var spaceWindowDpi: Int by intPref("space_window_dpi", 200)
 
-    /** Angle between neighbouring windows, degrees. */
+    /** Angle between things that stand side by side, degrees. */
     var spaceGap: Int by intPref("space_gap", 2)
+
+    /** How large everything on the desktop looks; 1 is pixel for pixel. */
+    var windowSize: Float by floatPref("window_size", 1f)
+
+    /**
+     * How far away windows are, centimetres. It never changes how large they look: it shows when the
+     * head moves, and in the difference between the eyes.
+     */
+    var windowDistanceCm: Int by intPref("window_distance_cm", DEFAULT_WINDOW_DISTANCE_CM)
+
+    /** Who sees the window that stays before the eyes; one eye only leaves the other free. */
+    var pinnedEye: PinnedEye by enumPref("pinned_eye", PinnedEye.BOTH)
+
+    /** The windows and screens are put back at the next start, their apps with them. */
+    var restoreDesk: Boolean by boolPref("restore_desk", true)
+
+    /** The desktop starts by itself when the glasses are plugged in. */
+    var autoStart: Boolean by boolPref("auto_start", true)
+
+    /** A camera watches the head move: the phone stands on the desk and looks at the user. */
+    var followHead: Boolean by boolPref("follow_head", false)
 
     /** What surrounds the windows. */
     var scenery: Scenery by enumPref("scenery", Scenery.ROOM)
@@ -115,20 +120,11 @@ class Prefs(context: Context) {
     var refreshRate: Int by intPref("refresh_rate", 120)
     var nativeDpi: Int by intPref("native_dpi", 0)
 
-    // Virtual screen
-    var virtualWidth: Int by intPref("virtual_width", 1920)
-    var virtualHeight: Int by intPref("virtual_height", 1080)
-    var virtualDpi: Int by intPref("virtual_dpi", 240)
-    var screenScale: Int by intPref("screen_scale", 100)
-    var screenOffsetX: Int by intPref("screen_offset_x", 0)
-    var screenOffsetY: Int by intPref("screen_offset_y", 0)
-
-    // Screen in space (head tracking through the glasses' IMU)
+    // Head tracking through the glasses' IMU
     var stabilization: Stabilization by enumPref("stabilization", Stabilization.FOLLOW)
     var stabFollowTime: Float by floatPref("stab_follow_time", 0.3f)
     var stabDeadZone: Int by intPref("stab_dead_zone", 6)
     var stabHorizonLock: Boolean by boolPref("stab_horizon_lock", true)
-    var stabAutoRecenter: Boolean by boolPref("stab_auto_recenter", true)
 
     /** Milliseconds the head pose is predicted ahead; 0 picks a value from the refresh rate. */
     var stabPredictionMs: Int by intPref("stab_prediction_ms", 0)
@@ -147,14 +143,14 @@ class Prefs(context: Context) {
     var stabInvertPitch: Boolean by boolPref("stab_invert_pitch", false)
     var stabInvertRoll: Boolean by boolPref("stab_invert_roll", false)
 
-    // The screen as a real object: its diagonal and how far away it is.
-    /** Diagonal of the screen in space, inches. */
+    // The screen of the VR player's cinema, as a real object.
+    /** Its diagonal, inches. */
     var screenDiagonal: Int by intPref("screen_diagonal", DEFAULT_DIAGONAL)
 
-    /** Distance of the screen in space, centimetres. */
+    /** How far away it is, centimetres. */
     var screenDistanceCm: Int by intPref("screen_distance_cm", DEFAULT_DISTANCE_CM)
 
-    /** Each eye gets its own picture, so the screen is seen at [screenDistanceCm]. */
+    /** Each eye gets its own picture, so that things are seen at their distance. */
     var stereoDepth: Boolean by boolPref("stereo_depth", false)
 
     /** Distance between the pupils, millimetres. */
@@ -173,10 +169,6 @@ class Prefs(context: Context) {
     var video3d: Video3d by enumPref("video_3d", Video3d.OFF)
     var video3dSwap: Boolean by boolPref("video_3d_swap", false)
 
-    /** How much larger than the glasses' own picture the screen looks; 1 = pixel for pixel. */
-    val screenSizeFactor: Double
-        get() = ViewGeometry.sizeFactor(screenDiagonal.toFloat(), screenDistanceCm / 100f, glassesFov.toFloat())
-
     /** Both eyes get their own picture: for depth, or for a 3D video. */
     val stereoWanted: Boolean get() = stereoDepth || video3d != Video3d.OFF
 
@@ -192,56 +184,6 @@ class Prefs(context: Context) {
 
     /** The PC connected to last, by its host id. */
     var pcLastHost: String by stringPref("pc_last_host", "")
-
-    // Multi-display: several virtual screens around the user, with windows on them.
-    var desktopCount: Int by intPref("desktop_count", 3)
-    var desktopArrangement: Arrangement by enumPref("desktop_arrangement", Arrangement.ARC)
-
-    /** Shape and size of each screen, as ScreenSpec.formatList writes it. */
-    var desktopScreensText: String by stringPref("desktop_screens", "WIDE@100,WIDE@100,WIDE@100")
-
-    /** Angle between neighbouring screens, degrees. */
-    var desktopGap: Int by intPref("desktop_gap", 3)
-
-    /** The screen that stands straight ahead after centring (-1: the middle one). */
-    var desktopPrimary: Int by intPref("desktop_primary", -1)
-    var desktopTaskbar: Boolean by boolPref("desktop_taskbar", true)
-
-    /** Choosing an app on a screen out of view turns the screens until it is in front. */
-    var desktopBringToFront: Boolean by boolPref("desktop_bring_to_front", true)
-
-    /** The mode to go back to when the multi-display mode is switched off. */
-    var desktopPreviousMode: WindowMode by enumPref("desktop_previous_mode", WindowMode.VIRTUAL)
-
-    /** The screens' shapes, exactly [desktopCount] of them. */
-    var desktopScreens: List<ScreenSpec>
-        get() = ScreenSpec.fit(ScreenSpec.parseList(desktopScreensText), desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS))
-        set(value) {
-            desktopScreensText = ScreenSpec.formatList(value)
-        }
-
-    /** Not a setting: the screen that was in front last. */
-    var desktopCurrent: Int
-        get() = store.getInt("desktop_current", 0)
-        set(value) {
-            store.edit().putInt("desktop_current", value).apply()
-        }
-
-    // Floating windows
-    var floatWidth: Int by intPref("float_width", 1000)
-    var floatHeight: Int by intPref("float_height", 640)
-    var floatDpi: Int by intPref("float_dpi", 240)
-
-    // Split screen
-    var splitRatio: Int by intPref("split_ratio", 50)
-    var splitDpi: Int by intPref("split_dpi", 240)
-
-    // Single-eye mini window
-    var monoEye: Eye by enumPref("mono_eye", Eye.RIGHT)
-    var monoAnchor: Anchor by enumPref("mono_anchor", Anchor.BOTTOM_RIGHT)
-    var monoWidth: Int by intPref("mono_width", 480)
-    var monoHeight: Int by intPref("mono_height", 860)
-    var monoDpi: Int by intPref("mono_dpi", 200)
 
     // Pointer
     var controlMode: ControlMode by enumPref("control_mode", ControlMode.TOUCHPAD)
@@ -329,18 +271,52 @@ class Prefs(context: Context) {
             changed()
         }
 
+    /** Not a setting: the screens to set up while no desktop has been kept yet. */
+    var firstScreens: DeskPreset by enumPref("first_screens", DeskPreset.ONE)
+
+    /** Not a setting: the user has been shown the choice of screens. */
+    var screensOffered: Boolean by boolPref("screens_offered", false)
+
+    /** Not a setting: a session was running and was not ended by the user. */
+    var sessionWanted: Boolean
+        get() = store.getBoolean("session_wanted", false)
+        set(value) {
+            store.edit().putBoolean("session_wanted", value).apply()
+        }
+
     /**
-     * Settings written by an older version that the defaults of a newer one replace, once.
-     * 7 (0.6.0): direct mode and the single screen give way to «Пространство», where apps are
-     * stabilised and each has a window of its own.
+     * Settings written by an older version that a newer one replaces, once.
+     * 7 (0.6.0): direct mode and the single screen give way to the desktop in space.
+     * 8 (0.7.0): one desktop instead of six modes. Monitors become its screens, the size of the
+     * picture becomes the size of the windows, and their distance a thing of its own.
      */
     private fun migrate() {
         val version = store.getInt("defaults_version", 0)
         if (version >= DEFAULTS_VERSION) return
         val editor = store.edit()
         val mode = store.getString("window_mode", null)
-        if (version < 7 && (mode == WindowMode.NATIVE.name || mode == WindowMode.VIRTUAL.name)) {
+        if (version < 7 && mode == WindowMode.NATIVE.name || mode != null && mode != WindowMode.NATIVE.name) {
             editor.putString("window_mode", WindowMode.SPACE.name)
+        }
+        if (version in 1..7) {
+            editor.putString(
+                "first_screens",
+                when {
+                    mode == "DESKTOPS" -> when (store.getInt("desktop_count", 3)) {
+                        1 -> DeskPreset.ONE
+                        2 -> DeskPreset.TWO
+                        3 -> DeskPreset.THREE
+                        else -> DeskPreset.FOUR
+                    }
+                    mode == null || mode == WindowMode.SPACE.name -> DeskPreset.FREE
+                    else -> DeskPreset.ONE
+                }.name,
+            )
+            val diagonal = store.getInt("screen_diagonal", DEFAULT_DIAGONAL)
+            val distance = store.getInt("screen_distance_cm", DEFAULT_DISTANCE_CM)
+            val size = ViewGeometry.sizeFactor(diagonal.toFloat(), distance / 100f, store.getInt("glasses_fov", 46).toFloat()).toFloat()
+            if (diagonal != DEFAULT_DIAGONAL || distance != DEFAULT_DISTANCE_CM) editor.putFloat("window_size", size.coerceIn(MIN_WINDOW_SIZE, MAX_WINDOW_SIZE))
+            if (distance != DEFAULT_DISTANCE_CM) editor.putInt("window_distance_cm", distance.coerceIn(70, 400))
         }
         editor.putInt("defaults_version", DEFAULTS_VERSION).apply()
     }
@@ -442,10 +418,15 @@ class Prefs(context: Context) {
 
     companion object {
         private const val MAX_RECENT = 12
-        private const val DEFAULTS_VERSION = 7
+        private const val DEFAULTS_VERSION = 8
 
         /** 100″ at 3 m: the size at which the glasses show their picture pixel for pixel. */
         const val DEFAULT_DIAGONAL = 100
         const val DEFAULT_DISTANCE_CM = 300
+
+        /** An arm's length and a half: near enough for leaning over to be felt. */
+        const val DEFAULT_WINDOW_DISTANCE_CM = 150
+        const val MIN_WINDOW_SIZE = 0.5f
+        const val MAX_WINDOW_SIZE = 2f
     }
 }

@@ -1,9 +1,5 @@
 package com.unrealvision.ui
 
-import android.animation.AnimatorSet
-import android.animation.ObjectAnimator
-import android.animation.StateListAnimator
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -18,20 +14,35 @@ import kotlin.math.roundToInt
 
 /** The way things answer the pointer: they come a little closer under it and give under a press. */
 object Touch {
-    fun lively(view: View, hover: Float = Design.HOVER_SCALE, press: Float = Design.PRESS_SCALE) {
-        fun to(scale: Float, time: Long) = AnimatorSet().apply {
-            playTogether(
-                ObjectAnimator.ofFloat(view, View.SCALE_X, scale),
-                ObjectAnimator.ofFloat(view, View.SCALE_Y, scale),
-            )
-            duration = time
-            interpolator = if (scale == press) Design.easing else Design.settle
+    fun lively(view: View, hover: Float = Design.HOVER_SCALE, press: Float = Design.PRESS_SCALE) =
+        Squish(view, hover.toDouble(), press.toDouble()).follow()
+}
+
+/** A place between 0 and some whole number that slides on a spring and keeps its speed when sent elsewhere. */
+internal class Glide(private val view: View, private val moved: (Float) -> Unit) : Motion.Moving {
+    private val spring = com.unrealvision.core.motion.Spring(0.0)
+    private var target = 0.0
+
+    /** Units a second, for a thumb that bulges while it flies. */
+    val speed: Float get() = spring.velocity.toFloat()
+
+    fun to(place: Float, jump: Boolean) {
+        target = place.toDouble()
+        if (jump || Motion.still) {
+            spring.snap(target)
+            moved(place)
+        } else {
+            Motion.start(this)
         }
-        view.stateListAnimator = StateListAnimator().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), to(press, Design.FEEDBACK))
-            addState(intArrayOf(android.R.attr.state_hovered), to(hover, Design.SETTLE))
-            addState(intArrayOf(), to(1f, Design.SETTLE))
-        }
+    }
+
+    override fun step(dt: Double): Boolean {
+        val feel = com.unrealvision.core.motion.Feel.SLIDE
+        spring.step(target, dt, feel.response, feel.damping)
+        val rests = spring.rests(target, 0.001) || !view.isAttachedToWindow
+        if (rests) spring.snap(target)
+        moved(spring.value.toFloat())
+        return !rests
     }
 }
 
@@ -41,7 +52,10 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val box = RectF()
     private var position = if (initial) 1f else 0f
-    private var mover: ValueAnimator? = null
+    private val glide = Glide(this) {
+        position = it
+        invalidate()
+    }
 
     var isOn = initial
         private set
@@ -49,6 +63,7 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
     init {
         isFocusable = true
         minimumHeight = ui.dp(Design.HIT)
+        glide.to(position, jump = true)
         setOnClickListener {
             ui.feedback(this)
             change(!isOn)
@@ -58,22 +73,7 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
     fun set(on: Boolean) {
         if (on == isOn) return
         isOn = on
-        mover?.cancel()
-        val target = if (on) 1f else 0f
-        if (!isShown || !isLaidOut || !ValueAnimator.areAnimatorsEnabled()) {
-            position = target
-            invalidate()
-            return
-        }
-        mover = ValueAnimator.ofFloat(position, target).apply {
-            duration = 260L
-            interpolator = Design.settle
-            addUpdateListener {
-                position = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
+        glide.to(if (on) 1f else 0f, jump = !isShown || !isLaidOut)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
@@ -87,9 +87,12 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
         canvas.drawRoundRect(box, track / 2, track / 2, paint)
         val inset = ui.dp(2f).toFloat()
         val knob = track - 2 * inset
-        val x = inset + (width - knob - 2 * inset) * position
+        // In flight the knob is drawn out a little along its way.
+        val stretch = (kotlin.math.abs(glide.speed) * 0.02f).coerceAtMost(0.22f) * knob
+        val room = width - knob - stretch - 2 * inset
+        val x = inset + room * position.coerceIn(0f, 1f)
         paint.color = Palette.WHITE
-        canvas.drawOval(x, top + inset, x + knob, top + inset + knob, paint)
+        canvas.drawRoundRect(x, top + inset, x + knob + stretch, top + inset + knob, knob / 2, knob / 2, paint)
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -240,7 +243,10 @@ class Segments(private val ui: Ui, private val titles: List<String>, private val
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val labels = ArrayList<TextView>()
     private var thumb = -1f
-    private var mover: ValueAnimator? = null
+    private val glide = Glide(this) {
+        thumb = it
+        invalidate()
+    }
 
     var selected = -1
         private set
@@ -269,21 +275,7 @@ class Segments(private val ui: Ui, private val titles: List<String>, private val
             label.isSelected = i == index
             label.setTextColor(if (i == index) ui.p.TEXT else ui.p.TEXT_DIM)
         }
-        mover?.cancel()
-        if (first || index < 0 || !isShown || !ValueAnimator.areAnimatorsEnabled()) {
-            thumb = index.toFloat()
-            invalidate()
-            return
-        }
-        mover = ValueAnimator.ofFloat(thumb, index.toFloat()).apply {
-            duration = Design.SETTLE
-            interpolator = Design.settle
-            addUpdateListener {
-                thumb = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
+        glide.to(index.toFloat(), jump = first || index < 0 || !isShown)
     }
 
     override fun onDraw(canvas: Canvas) {

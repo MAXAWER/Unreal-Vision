@@ -2,6 +2,7 @@ package com.unrealvision.core.layout
 
 import com.unrealvision.core.Size
 import com.unrealvision.core.tracking.ScreenProjection
+import com.unrealvision.core.motion.Spring
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +17,7 @@ class SpaceLayoutTest {
 
     private fun row(count: Int, front: Double = 0.0): SpaceLayout {
         val yaws = SpaceArranger.row(List(count) { SpaceArranger.angle(1440.0, focal) }, GAP)
-        val dock = SpacePlane(1, Size(900, 96), 0.0, -0.17, attached = true)
+        val dock = SpacePlane(1, Size(900, 96), 0.0, -0.17, hold = Hold.SHELL)
         val planes = listOf(dock) + yaws.mapIndexed { i, yaw -> SpacePlane(10 + i, window, yaw, 0.02) }
         return SpaceLayout(planes, focal, view, front)
     }
@@ -163,7 +164,7 @@ class SpaceLayoutTest {
             listOf(
                 SpacePlane(1, Size(1600, 900), -0.4, 0.05),
                 SpacePlane(2, Size(900, 700), 0.35, -0.02, scale = 1.3),
-                SpacePlane(3, Size(700, 100), 0.1, -0.17, attached = true),
+                SpacePlane(3, Size(700, 100), 0.1, -0.17, hold = Hold.SHELL),
             ),
             2595.0, Size(1920, 1080), 0.1,
         )

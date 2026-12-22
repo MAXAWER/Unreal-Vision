@@ -41,13 +41,6 @@ class ScreenAnchor {
     /** Keep the screen level with the horizon instead of tilting it with the head. */
     var horizonLock = true
 
-    /** FIXED only: re-centre by itself after the view left the screen for this long; 0 = never. */
-    var autoRecenterSeconds = 2.5
-
-    /** Half the screen's angular size, for deciding that the view has left it. */
-    var screenHalfX = Math.toRadians(20.0)
-    var screenHalfY = Math.toRadians(12.0)
-
     /** Where the screen centre is relative to the view centre, radians; positive is right / up. */
     var offsetX = 0.0
         private set
@@ -67,7 +60,6 @@ class ScreenAnchor {
     private val scratch = Quat()
     private val direction = DoubleArray(3)
     private var placed = false
-    private var awaySeconds = 0.0
 
     init {
         rel.toMatrix(relative)
@@ -76,11 +68,6 @@ class ScreenAnchor {
     /** Puts the screen straight ahead at the next [update]. */
     fun recenter() {
         placed = false
-    }
-
-    /** Glides the screen back to the centre of the view instead of jumping there. */
-    fun recenterSmoothly() {
-        if (placed) catchingUp = true
     }
 
     /** Advances by [dt] seconds with the head at [head] (head-to-world). */
@@ -116,29 +103,10 @@ class ScreenAnchor {
                     targetY = edgeY + (offsetY - edgeY) * keep
                 }
             }
-            Mode.FIXED -> {
-                val away = abs(offsetX) > screenHalfX + AWAY_MARGIN || abs(offsetY) > screenHalfY + AWAY_MARGIN ||
-                    direction[2] > -0.05
-                awaySeconds = if (away) awaySeconds + step else 0.0
-                if (autoRecenterSeconds > 0.0 && awaySeconds > autoRecenterSeconds) catchingUp = true
-                if (catchingUp) {
-                    if (direction[2] > -0.05) {
-                        place(head)
-                        rel.setProduct(inverseHead, anchor)
-                        readOffsets()
-                        targetX = 0.0
-                        targetY = 0.0
-                    } else {
-                        val keep = exp(-step / followTime)
-                        targetX = offsetX * keep
-                        targetY = offsetY * keep
-                    }
-                }
-            }
+            Mode.FIXED -> Unit
         }
         if (catchingUp && hypot(targetX, targetY) < ARRIVED) {
             catchingUp = false
-            awaySeconds = 0.0
         }
 
         if (targetX != offsetX || targetY != offsetY) {
@@ -152,7 +120,7 @@ class ScreenAnchor {
         }
 
         if (horizonLock) {
-            if (mode == Mode.FOLLOW || catchingUp) {
+            if (mode == Mode.FOLLOW) {
                 // Level against the world. Looking nearly straight up or down there is no horizon
                 // to level against; there the screen eases upright relative to the head instead.
                 val certainty = level(anchor, 1.0)
@@ -177,7 +145,6 @@ class ScreenAnchor {
         if (horizonLock) level(anchor, 1.0)
         placed = true
         catchingUp = false
-        awaySeconds = 0.0
     }
 
     /** Reads the direction of the screen centre in the head frame out of [rel]. */

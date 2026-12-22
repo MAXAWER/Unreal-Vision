@@ -6,7 +6,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.unrealvision.R
-import com.unrealvision.WindowMode
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
@@ -39,27 +38,14 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
     /** The app switcher: windows (or desktops) that are open, then the apps used lately. */
     private fun build() {
         val controller = VisionSession.windows
-        val nextModel = listOf(controller.mode, controller.activeDesktop, controller.desktopCount,
-            controller.windows.map { listOf(it.key, it.title, it.slot, it.spaceOrder) }, controller.focused?.key,
+        val nextModel = listOf(controller.windows.map { listOf(it.key, it.title, it.minimized) }, controller.focused?.key,
             VisionSession.canCloseApps, VisionSession.prefs.recentApps, apps, width)
         if (windowModel == nextModel) return
         windowModel = nextModel
         windowsColumn.removeAllViews()
-        val virtual = VisionSession.windows.mode.needsPrivileges
-        if (virtual) {
-            sectionTitle(if (controller.mode == WindowMode.DESKTOPS) "Рабочие столы" else "Окна")
-            if (controller.mode == WindowMode.DESKTOPS) buildDesktopList() else buildOpenWindows()
-        }
-        buildRecentApps(virtual)
-    }
-
-    private fun addRunningRow(row: LinearLayout, params: LinearLayout.LayoutParams) {
-        if (width in 1 until ui.dp(D.LOW)) {
-            row.minimumWidth = ui.dp(D.LOW)
-            windowsColumn.addView(ui.rail(row), params)
-        } else {
-            windowsColumn.addView(row, params)
-        }
+        sectionTitle("Окна")
+        buildOpenWindows()
+        buildRecentApps()
     }
 
     private fun sectionTitle(text: String) {
@@ -75,10 +61,10 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
             )
             return
         }
-        for (window in controller.row.ifEmpty { controller.windows.toList() }) {
-            val note = if (window === controller.focused) "Впереди" else null
+        for (window in controller.desk.row + controller.windows.filter { it.minimized }) {
+            val note = if (window === controller.focused) "Впереди" else if (window.minimized) "Свёрнуто" else null
             addApp(window.packageName?.let { AppRepository.find(it) }, window.title.ifEmpty { "Окно ${window.key}" }, note,
-                { VisionSession.activateWindow(window) }) { controller.close(window) }
+                { VisionSession.desktop.activate(window) }) { controller.close(window) }
         }
         if (controller.windows.size > 1) {
             windowsColumn.addView(ui.button("Закрыть все", size = D.SMALL) { controller.closeAll() }, ui.lp(top = D.TINY, bottom = D.DENSE))
@@ -104,50 +90,14 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
         windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
     }
 
-    /** Every screen, with the windows on it; the one with the cursor is marked. */
-    private fun buildDesktopList() {
-        val controller = VisionSession.windows
-        for (index in 0 until controller.desktopCount) {
-            val onScreen = controller.windowsOn(index)
-            val row = ui.row()
-            val current = index == controller.activeDesktop
-            row.background = ui.rounded(if (current) ui.p.FILL_PRESSED else ui.p.CARD, D.CONTROL)
-            row.setPadding(ui.dp(D.OFFSET), ui.dp(D.GAP), ui.dp(D.GAP), ui.dp(D.GAP))
-            val name = "Экран ${index + 1}" + if (current) " · курсор здесь" else ""
-            val text = ui.column()
-            text.addView(ui.singleLine(ui.label(name, D.BODY)))
-            text.addView(
-                ui.label(onScreen.joinToString(" · ") { it.title.ifEmpty { "Окно" } }.ifEmpty { "пусто" }, D.CAPTION, ui.p.TEXT_DIM),
-                ui.lp(top = D.TINY),
-            )
-            row.addView(text, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-            row.addView(
-                ui.button("Показать", size = D.CAPTION) {
-                    VisionSession.visitDesktop(index)
-                },
-                ui.lp(right = D.GAP),
-            )
-            row.addView(ui.button("Открыть здесь", size = D.CAPTION) { VisionSession.visitDesktop(index, apps = true) })
-            addRunningRow(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
-            for (window in onScreen) {
-                val item = ui.row()
-                item.setPadding(ui.dp(D.INDENT), ui.dp(D.FINE), ui.dp(D.GAP), ui.dp(D.FINE))
-                item.addView(ui.singleLine(ui.label(window.title.ifEmpty { "Окно" }, D.SMALL)), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-                item.addView(ui.button("Перейти", size = D.MICRO) { VisionSession.activateWindow(window) }, ui.lp(right = D.DENSE))
-                item.addView(ui.button("Закрыть", size = D.MICRO) { controller.close(window) })
-                addRunningRow(item, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.TINY))
-            }
-        }
-    }
-
     /** Apps launched lately, to go back to or to close. */
-    private fun buildRecentApps(virtual: Boolean) {
+    private fun buildRecentApps() {
         val open = VisionSession.windows.windows.mapNotNull { it.packageName }.toSet()
         val recent = VisionSession.prefs.recentApps
             .filter { it !in open }
             .mapNotNull { AppRepository.find(it) }
             .take(MAX_RECENT_SHOWN)
-        sectionTitle(if (virtual) "Недавние" else "Запущенные и недавние")
+        sectionTitle("Недавние")
         if (recent.isEmpty()) {
             windowsColumn.addView(
                 ui.label("Здесь появятся приложения, открытые через Unreal Vision.", D.SMALL, ui.p.TEXT_DIM),

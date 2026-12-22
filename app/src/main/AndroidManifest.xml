@@ -75,7 +75,7 @@
             android:exported="false" />
 
         <activity
-            android:name=".phone.MultiDisplayActivity"
+            android:name=".phone.ScreensActivity"
             android:exported="false" />
 
         <activity
@@ -101,13 +101,15 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Lives on the glasses' display, in a task of its own. -->
+        <!-- Lives on the glasses' display, in a task of its own. The helper (shell) may start it,
+             which works from the background too; no other app holds the permission. -->
         <activity
             android:name=".scene.GlassesActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|colorMode|locale|layoutDirection"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTask"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
             android:resizeableActivity="true"
             android:taskAffinity="com.unrealvision.glasses"
             android:theme="@style/Theme.UnrealVision.Glasses" />
@@ -122,7 +124,8 @@
 
         <service
             android:name=".session.VisionService"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

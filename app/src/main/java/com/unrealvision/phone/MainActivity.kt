@@ -19,6 +19,7 @@ import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
+import com.unrealvision.ui.title
 import kotlin.math.roundToInt
 
 /**
@@ -58,8 +59,17 @@ class MainActivity : Activity() {
         PrivilegedClient.ensureStarted()
         // Attaching the glasses may have opened this activity, which grants access to them.
         if (VisionSession.usb.hasPermission()) VisionSession.usb.connect()
+        if (intent?.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            intent.action = null
+            VisionSession.onGlassesPlugged()
+        }
 
         rebuild()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     override fun onStop() {
@@ -93,7 +103,7 @@ class MainActivity : Activity() {
 
         section("Ещё")
         addVrItem()
-        addMultiDisplayItem()
+        addScreensItem()
 
         section("Готовность")
         addAccessItem()
@@ -197,15 +207,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun addMultiDisplayItem() {
-        val prefs = VisionSession.prefs
-        val on = prefs.windowMode == com.unrealvision.WindowMode.DESKTOPS
+    private fun addScreensItem() {
+        val preset = VisionSession.windows.desk.preset
         item(
-            if (on) Level.OK else Level.INFO, "Мониторы",
-            if (on) "Включены: ${prefs.desktopCount}, ${prefs.desktopArrangement.label.lowercase()}"
-            else "До шести виртуальных экранов с панелью задач — вместо «Пространства».",
-            "Экраны",
-        ) { startActivity(Intent(this, MultiDisplayActivity::class.java)) }
+            Level.INFO, "Экраны",
+            if (VisionSession.active) "Сейчас: ${preset?.title?.lowercase() ?: "своя расстановка"}"
+            else "До шести экранов вокруг вас, и окна между ними.",
+            "Выбрать",
+        ) { startActivity(Intent(this, ScreensActivity::class.java)) }
     }
 
     private fun addVrItem() {
@@ -339,7 +348,7 @@ class MainActivity : Activity() {
         /** The symbol and colour each row is known by. */
         val BADGES = mapOf(
             "VR-плеер" to (R.drawable.uv_headset to 0xFFE0457B.toInt()),
-            "Мониторы" to (R.drawable.uv_displays to 0xFF4B7BFF.toInt()),
+            "Экраны" to (R.drawable.uv_displays to 0xFF4B7BFF.toInt()),
             ACCESS_TITLE to (R.drawable.uv_shield to 0xFF2BB673.toInt()),
             "Связь с очками" to (R.drawable.uv_plug to 0xFFFF8A34.toInt()),
             "Специальные возможности" to (R.drawable.uv_air to 0xFF7A6BF2.toInt()),

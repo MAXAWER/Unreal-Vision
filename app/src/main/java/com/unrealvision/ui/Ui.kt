@@ -85,6 +85,16 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
     fun glass(radius: Float = Design.PLATE, body: Float = 1f): Drawable =
         if (phone) rounded(p.CARD, radius) else Glass(radius * density, density.coerceAtLeast(1f), body)
 
+    /** Glass over a page of the phone, in a [GlassFrame]; where nothing can be blurred, nearly solid. */
+    fun floating(radius: Float = Design.PLATE): Drawable {
+        if (!phone) return glass(radius)
+        val day = p === Palette.day
+        return Glass(
+            radius * density, density.coerceAtLeast(1f), tint = if (day) 0xFFF6F6F9.toInt() else 0xFF1B1C1F.toInt(),
+            ground = if (day) 0x99FFFFFF.toInt() else 0x5C141519,
+        )
+    }
+
     fun feedback(v: View) {
         if (phone && VisionSession.prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }

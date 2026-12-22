@@ -25,8 +25,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.unrealvision.ControlMode
-import com.unrealvision.R
 import com.unrealvision.WindowMode
+import com.unrealvision.R
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
@@ -257,46 +257,20 @@ class ControllerActivity : Activity() {
 
     private fun updateDesktops() {
         val windows = VisionSession.windows
-        val live = VisionSession.canNavigateDesktops && (!windows.spatial || windows.windows.isNotEmpty())
-        desktops.visibility = if (live) View.VISIBLE else View.GONE
-        if (!live) return
-        if (windows.spatial) {
-            // The open windows, to be brought to the front with a tap.
-            val names = windows.row.map { it.key to it.title.ifEmpty { "Окно" } }
-            val front = windows.focused?.key?.takeIf { !VisionSession.launcherVisible } ?: -1
-            if (names == shownWindows && front == shownDesktop) return
-            shownWindows = names
-            shownDesktop = front
-            desktopItems.removeAllViews()
-            for ((index, name) in names.withIndex()) {
-                val button = ui.chip(name.second, false, D.CAPTION) { VisionSession.visitDesktop(index) }
-                button.minimumHeight = ui.dp(D.ICON_SMALL)
-                ui.setChipSelected(button, name.first == front)
-                desktopItems.addView(button, ui.lp(right = D.DENSE))
-            }
-            return
-        }
-        shownWindows = emptyList()
-        if (desktopItems.childCount != windows.desktopCount) {
-            desktopItems.removeAllViews()
-            shownDesktop = -1
-            for (i in 0 until windows.desktopCount) {
-                val button = ui.chip("${i + 1}", false) { VisionSession.visitDesktop(i) }
-                button.contentDescription = "Экран ${i + 1}"
-                desktopItems.addView(button, ui.lp(right = D.TINY))
-            }
-        }
-        val active = windows.activeDesktop
-        if (active == shownDesktop) return
-        shownDesktop = active
-        for (i in 0 until desktopItems.childCount) {
-            val button = desktopItems.getChildAt(i) as TextView
-            ui.selectTab(button, active == i)
-            if (active == i) button.post {
-                if (button.parent !== desktopItems || shownDesktop != i) return@post
-                val x = (button.left - desktops.width / 2 + button.width / 2).coerceAtLeast(0)
-                if (android.animation.ValueAnimator.areAnimatorsEnabled()) desktops.smoothScrollTo(x, 0) else desktops.scrollTo(x, 0)
-            }
+        // The open windows, to be brought to the front with a tap.
+        val shown = if (VisionSession.active) windows.desk.row + windows.windows.filter { it.minimized } else emptyList()
+        desktops.visibility = if (shown.isNotEmpty()) View.VISIBLE else View.GONE
+        val names = shown.map { it.key to it.title.ifEmpty { "Окно" } }
+        val front = windows.focused?.key?.takeIf { !VisionSession.desktop.homeShown } ?: -1
+        if (names == shownWindows && front == shownDesktop) return
+        shownWindows = names
+        shownDesktop = front
+        desktopItems.removeAllViews()
+        for (window in shown) {
+            val button = ui.chip(window.title.ifEmpty { "Окно" }, false, D.CAPTION) { VisionSession.desktop.activate(window) }
+            button.minimumHeight = ui.dp(D.ICON_SMALL)
+            ui.setChipSelected(button, window.key == front)
+            desktopItems.addView(button, ui.lp(right = D.DENSE))
         }
     }
 
@@ -331,8 +305,8 @@ class ControllerActivity : Activity() {
         lines += VisionSession.statusLine()
         if (VisionSession.glassesDisplay != null && !VisionSession.canControlApps) {
             lines += "Нет способа управлять приложениями: настройте встроенный доступ или включите службу специальных возможностей."
-        } else if (prefs.windowMode != VisionSession.effectiveMode) {
-            lines += "Выбранный режим ждёт встроенный доступ — пока работает прямой вывод."
+        } else if (prefs.windowMode == WindowMode.SPACE && !VisionSession.windows.hosting) {
+            lines += "Окна ждут встроенный доступ. Пока приложения открываются поверх рабочего стола."
         }
         statusDetail = lines.joinToString("\n")
         if (status.text.toString() != lines.last()) status.text = lines.last()
