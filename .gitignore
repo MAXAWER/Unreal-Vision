@@ -8,3 +8,5 @@ captures/
 .cxx/
 *.apk
 *.aab
+# Working copies of the repository made by helper agents.
+.claude/worktrees/
