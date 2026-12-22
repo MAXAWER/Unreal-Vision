@@ -71,6 +71,10 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // The UVLink test vectors (docs/uvlink/vectors.json) are read by the stream package's unit
+    // tests from the test classpath, so the phone and the PC program check the same bytes.
+    sourceSets["test"].resources.srcDir(rootProject.file("docs/uvlink"))
 }
 
 kotlin {
