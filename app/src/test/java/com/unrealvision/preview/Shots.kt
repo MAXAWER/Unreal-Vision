@@ -51,7 +51,11 @@ class Shots {
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
     }
 
-    private fun idle(ms: Long = 1200) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    /** Lets [ms] go by frame by frame: in one leap only the last of the frames would be drawn. */
+    private fun idle(ms: Long = 1200) {
+        val looper = shadowOf(Looper.getMainLooper())
+        for (i in 0 until (ms / 16).coerceAtLeast(1)) looper.idleFor(Duration.ofMillis(16))
+    }
 
     private fun save(activity: Activity, name: String) {
         val decor = activity.window.decorView
@@ -169,7 +173,7 @@ class Shots {
             Thread.sleep(150)
             idle(300)
         }
-        idle(2500)
+        idle(1500)
         for (view in all(scene)) if (view is VdWindowView) {
             val content = view.getChildAt(0)
             val image = ImageView(activity)
@@ -202,6 +206,89 @@ class Shots {
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun glassesOverview() = glasses("g-overview", listOf("notes", "youtube", "code", "photos", "browser"), Scenery.NIGHT) { VisionSession.toggleOverview() }
 
+    // ------------------------------------------------------------ the pointer at work
+
+    private val engine get() = VisionSession.engine
+    private val space get() = VisionSession.windows.space
+    private fun plane() = space.planes.getOrNull(space.screenAt(engine.x, engine.y))?.key ?: -1
+    private fun window(id: String) = VisionSession.windows.windows.first { it.packageName == "demo.$id" }
+    private fun keyOf(id: String) = com.unrealvision.scene.WindowController.WINDOWS + window(id).key
+
+    /** Pushes the pointer until it is on another plane. */
+    private fun push(dx: Float, dy: Float): Int {
+        val from = plane()
+        repeat(200) {
+            engine.moveBy(dx, dy)
+            idle(16)
+            if (plane() != from) return plane()
+        }
+        return plane()
+    }
+
+    /** Clicks the control of the shell called [title]. */
+    private fun click(scene: GlassesScene, title: String) {
+        val view = all(scene).first { it.isShown && it.isClickable && (it.contentDescription?.toString() == title || (it as? android.widget.TextView)?.text?.toString() == title) }
+        val at = IntArray(2)
+        view.getLocationInWindow(at)
+        val origin = IntArray(2)
+        scene.getLocationInWindow(origin)
+        engine.placeAt(at[0] - origin[0] + view.width / 2f, at[1] - origin[1] + view.height / 2f)
+        idle(50)
+        engine.click()
+        idle(900)
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesPointer() = glasses("g-pointer", listOf("notes", "youtube", "code"), Scenery.DUSK) { scene ->
+        val front = VisionSession.windows.focused!!
+        check(front.packageName == "demo.youtube") { "in front: ${front.packageName}" }
+        check(plane() == keyOf("youtube")) { "the pointer starts on ${plane()}" }
+        check(push(0f, 30f) == com.unrealvision.scene.WindowController.DOCK) { "down from a window: ${plane()}" }
+        check(push(0f, -30f) == keyOf("youtube")) { "up from the dock: ${plane()}" }
+        check(push(40f, 0f) == keyOf("code")) { "right: ${plane()}" }
+        check(push(-40f, 0f) == keyOf("youtube")) { "back left: ${plane()}" }
+        check(push(-40f, 0f) == keyOf("notes")) { "left: ${plane()}" }
+        click(scene, "Домой")
+        check(VisionSession.launcherVisible) { "Home did not open" }
+        check(plane() == com.unrealvision.scene.WindowController.HOME) { "at Home: ${plane()}" }
+        check(push(0f, 30f) == com.unrealvision.scene.WindowController.DOCK) { "down from Home: ${plane()}" }
+        click(scene, "Домой")
+        check(!VisionSession.launcherVisible) { "Home did not close; the pointer is on ${plane()} at ${engine.x}, ${engine.y}, dock ${space.rect(space.indexOf(2))}" }
+        click(scene, "Все окна")
+        check(VisionSession.overviewShown) { "the overview did not open" }
+        click(scene, "Все окна")
+        check(!VisionSession.overviewShown) { "the overview did not close" }
+        VisionSession.activateWindow(window("youtube"))
+        idle(1500)
+        push(0f, 30f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesMenu() = glasses("g-menu", listOf("notes", "youtube", "code"), Scenery.NIGHT) { VisionSession.openWindowMenu(window("youtube")) }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesFill() = glasses("g-fill", listOf("youtube"), Scenery.ROOM) { VisionSession.toggleFill(window("youtube")) }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesCarried() = glasses("g-carried", listOf("browser", "notes", "code"), Scenery.AURORA) {
+        val window = window("notes")
+        VisionSession.windows.resizeInSpace(window, -500f, -220f)
+        VisionSession.windows.moveInSpace(window, 260f, 60f)
+        VisionSession.windows.relayout()
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesMonitors() = glasses("g-monitors") { VisionSession.openHome(HomeView.Tab.SCREENS) }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesRunning() = glasses("g-running", listOf("notes", "youtube", "code")) { VisionSession.openHome(HomeView.Tab.RUNNING) }
+
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun glassesScenery() = glasses("g-scenery") { VisionSession.openHome(HomeView.Tab.SCENERY) }
@@ -217,7 +304,7 @@ class Shots {
         val controller = Robolectric.buildActivity(type).setup()
         idle()
         setup(controller.get())
-        repeat(60) { idle(16) }
+        idle(1000)
         save(controller.get(), name)
     }
 

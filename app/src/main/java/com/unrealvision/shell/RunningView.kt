@@ -5,6 +5,7 @@ import android.content.Context
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.unrealvision.R
 import com.unrealvision.WindowMode
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
@@ -39,7 +40,7 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
     private fun build() {
         val controller = VisionSession.windows
         val nextModel = listOf(controller.mode, controller.activeDesktop, controller.desktopCount,
-            controller.windows.map { listOf(it.key, it.title, it.slot, it.contentWidth, it.contentHeight, it.dpi) },
+            controller.windows.map { listOf(it.key, it.title, it.slot, it.spaceOrder) }, controller.focused?.key,
             VisionSession.canCloseApps, VisionSession.prefs.recentApps, apps, width)
         if (windowModel == nextModel) return
         windowModel = nextModel
@@ -74,27 +75,33 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
             )
             return
         }
-        for (window in ArrayList(controller.windows)) {
-            val row = ui.row()
-            row.background = ui.rounded(ui.p.CARD, D.PLATE)
-            row.setPadding(ui.dp(D.OFFSET), ui.dp(D.GAP), ui.dp(D.GAP), ui.dp(D.GAP))
-            val title = if (window.title.isEmpty()) "Окно ${window.key}" else window.title
-            val details = "${window.contentWidth}×${window.contentHeight}, ${window.dpi} dpi"
-            val text = ui.column()
-            text.addView(ui.singleLine(ui.label(title, D.BODY)))
-            text.addView(ui.label(details, D.CAPTION, ui.p.TEXT_DIM), ui.lp(top = D.TINY))
-            row.addView(text, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-            row.addView(
-                ui.button("Показать", size = D.CAPTION) {
-                    controller.focus(window)
-                    VisionSession.setLauncherVisible(false)
-                },
-                ui.lp(right = D.GAP),
-            )
-            row.addView(ui.button("Закрыть", size = D.CAPTION) { controller.close(window) })
-            addRunningRow(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
+        for (window in controller.row.ifEmpty { controller.windows.toList() }) {
+            val note = if (window === controller.focused) "Впереди" else null
+            addApp(window.packageName?.let { AppRepository.find(it) }, window.title.ifEmpty { "Окно ${window.key}" }, note,
+                { VisionSession.activateWindow(window) }) { controller.close(window) }
         }
-        windowsColumn.addView(ui.button("Закрыть все окна") { controller.closeAll() }, ui.lp(top = D.TINY, bottom = D.DENSE))
+        if (controller.windows.size > 1) {
+            windowsColumn.addView(ui.button("Закрыть все", size = D.SMALL) { controller.closeAll() }, ui.lp(top = D.TINY, bottom = D.DENSE))
+        }
+    }
+
+    /** One app: the whole row goes to it, the cross at its end closes it. */
+    private fun addApp(entry: AppEntry?, title: String, note: String?, go: () -> Unit, close: (() -> Unit)?) {
+        val row = ui.row()
+        row.background = ui.pressable(ui.p.CARD, ui.p.CARD_PRESSED, D.PLATE)
+        ui.pad(row, D.COMPACT, D.DENSE)
+        ui.action(row, go)
+        row.contentDescription = title
+        val icon = ImageView(context)
+        val picture = entry?.icon
+        if (picture != null) icon.setImageBitmap(picture) else icon.setImageDrawable(ui.glyph(R.drawable.uv_window, ui.p.TEXT_DIM, D.ICON_SMALL))
+        row.addView(icon, ui.lp(D.ICON_SMALL, D.ICON_SMALL))
+        row.addView(ui.singleLine(ui.label(title, D.BODY)), ui.lp(0, Ui.WRAP, 1f, left = D.INSET, right = D.INSET))
+        if (note != null) row.addView(ui.label(note, D.CAPTION, ui.p.TEXT_DIM), ui.lp(right = D.INSET))
+        if (close != null) row.addView(ui.icon(R.drawable.uv_close, "Закрыть $title", run = close).also {
+            it.setImageDrawable(ui.glyph(R.drawable.uv_close, ui.p.TEXT, 14))
+        }, ui.lp(D.ICON_SMALL, D.ICON_SMALL))
+        windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
     }
 
     /** Every screen, with the windows on it; the one with the cursor is marked. */
@@ -140,7 +147,7 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
             .filter { it !in open }
             .mapNotNull { AppRepository.find(it) }
             .take(MAX_RECENT_SHOWN)
-        sectionTitle(if (virtual) "Недавние приложения" else "Запущенные и недавние")
+        sectionTitle(if (virtual) "Недавние" else "Запущенные и недавние")
         if (recent.isEmpty()) {
             windowsColumn.addView(
                 ui.label("Здесь появятся приложения, открытые через Unreal Vision.", D.SMALL, ui.p.TEXT_DIM),
@@ -150,18 +157,8 @@ class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
         }
         val canClose = VisionSession.canCloseApps
         for (entry in recent) {
-            val row = ui.row()
-            row.background = ui.rounded(ui.p.CARD, D.PLATE)
-            row.setPadding(ui.dp(D.COMPACT), ui.dp(D.DENSE), ui.dp(D.GAP), ui.dp(D.DENSE))
-            val icon = ImageView(context)
-            icon.setImageBitmap(entry.icon)
-            row.addView(icon, LinearLayout.LayoutParams(ui.dp(D.ICON_SMALL), ui.dp(D.ICON_SMALL)))
-            row.addView(ui.singleLine(ui.label(entry.label, D.BODY)), LinearLayout.LayoutParams(0, Ui.WRAP, 1f).also {
-                it.leftMargin = ui.dp(D.INSET)
-            })
-            row.addView(ui.button("Открыть", size = D.CAPTION) { VisionSession.launchApp(entry) }, ui.lp(right = D.GAP))
-            if (canClose) row.addView(ui.button("Закрыть", size = D.CAPTION) { VisionSession.closeApp(entry.packageName) })
-            addRunningRow(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
+            addApp(entry, entry.label, null, { VisionSession.launchApp(entry) },
+                if (canClose) ({ VisionSession.closeApp(entry.packageName) }) else null)
         }
         if (!canClose) {
             windowsColumn.addView(

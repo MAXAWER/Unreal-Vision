@@ -226,7 +226,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         com.unrealvision.vr.VrPlayback.onChanged = { onVrChanged() }
         PcLink.init(context)
         windows.remoteHost = PcLink
-        windows.onSpaceChanged = ::followPlane
+        windows.onSpaceChanged = { before, after ->
+            followPlane(before, after)
+            // Drawn with the new canvas from the very next frame, whoever changed it.
+            configureSpace()
+        }
         handsFree = HandsFree(engine, handsFreeActions)
         sensors = app.getSystemService(SensorManager::class.java)
         displayManager = app.getSystemService(DisplayManager::class.java)
@@ -958,11 +962,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // The spatial desktop's canvas changes with every window and is laid out along with it.
         val resized = size != appliedSceneSize && !windows.spatial
         appliedSceneSize = size
-        space.configure(
-            size, windows.displaySize, headPointing,
-            if (desktopsShown && !windows.spatial) windows.screens else null, windows.screenGapAngle,
-            spaceLayout = if (windows.spatial) windows.space else null,
-        )
+        configureSpace()
         syncCursorSpace()
         syncTicker()
         return resized
@@ -1009,6 +1009,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Several desktops stand around the user (the multi-desktop mode, on a 2D frame). */
     private val desktopsShown: Boolean get() = windows.planar
+
+    private fun configureSpace() = space.configure(
+        windows.sceneSize, windows.displaySize, headPointing,
+        if (desktopsShown && !windows.spatial) windows.screens else null, windows.screenGapAngle,
+        spaceLayout = if (windows.spatial) windows.space else null,
+    )
 
     private fun syncSpaceAndLayout() {
         if (!syncSpace()) return
