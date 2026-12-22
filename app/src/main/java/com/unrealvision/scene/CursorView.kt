@@ -9,9 +9,10 @@ import android.view.View
 import com.unrealvision.ui.Palette
 
 /**
- * The pointer arrow, with a ring around its tip that fills up while a dwell click is pending.
+ * The pointer: a soft dot, or an arrow for those who prefer one, with a ring around it that
+ * fills up while a dwell click is pending.
  *
- * The tip sits [hotSpotInset] pixels in from the view's top-left corner, leaving room for the
+ * What it points at sits [hotSpotInset] pixels in from the view's top-left corner, leaving room for the
  * ring: place the view at the cursor position minus that inset.
  */
 class CursorView(context: Context) : View(context) {
@@ -24,7 +25,15 @@ class CursorView(context: Context) : View(context) {
     private var pressed = false
     private var progress = 0f
 
-    /** Distance from the view's corner to the arrow's tip, on both axes. */
+    /** An arrow instead of the dot. */
+    var arrowShape = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /** Distance from the view's corner to the point that is clicked, on both axes. */
     var hotSpotInset = 0
         private set
 
@@ -89,8 +98,22 @@ class CursorView(context: Context) : View(context) {
             ring.color = Palette.ACCENT
             canvas.drawArc(ringBox, -90f, 360f * progress, false, ring)
         }
+        if (!arrowShape) {
+            // The rim is dark, for pages as white as the dot itself.
+            val radius = sizePx * if (pressed) 0.2f else 0.27f
+            fill.color = RIM
+            canvas.drawCircle(0f, 0f, radius + outline.strokeWidth * 0.7f, fill)
+            fill.color = if (pressed) Palette.WHITE else DOT
+            canvas.drawCircle(0f, 0f, radius, fill)
+            return
+        }
         fill.color = if (pressed) Palette.ACCENT else Palette.WHITE
         canvas.drawPath(arrow, fill)
         canvas.drawPath(arrow, outline)
+    }
+
+    private companion object {
+        const val DOT = 0xE6FFFFFF.toInt()
+        const val RIM = 0x73202126
     }
 }

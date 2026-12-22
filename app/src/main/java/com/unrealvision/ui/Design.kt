@@ -1,47 +1,111 @@
 package com.unrealvision.ui
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.os.Build
 import android.view.animation.PathInterpolator
 
 /**
- * Parallax. The phone and the optical compositor can be on screen at the same
- * time. Never switch a process-wide colour table on a configuration change.
+ * The look of the app: calm neutral surfaces, one accent, generous corners, type that does the
+ * work. On the glasses black is see-through, so surfaces there are lit glass rather than paint.
+ *
+ * The phone and the glasses are on screen at the same time and never share a colour table that
+ * changes under them.
  */
 class Scheme(
     val PANEL: Int, val CARD: Int, val CARD_PRESSED: Int, val STROKE: Int,
     val TEXT: Int, val TEXT_DIM: Int, val ACCENT: Int, val OK: Int,
     val WARN: Int, val DANGER: Int, val KEY: Int, val DOWN: Int, val INK: Int,
     val GRID: Int, val RIM: Int,
+    /** Quiet fill of controls lying on a card: buttons, tracks, segment backgrounds. */
+    val FILL: Int, val FILL_PRESSED: Int,
+    val TEXT_FAINT: Int,
+    /** The raised part of a segmented control. */
+    val RAISED: Int,
 )
 
 object Palette {
-    // The uninterrupted black area around windows is transparent on the waveguide.
+    /** Nothing: on the glasses the world shows through. */
     const val BLACK = 0xFF000000.toInt()
-    const val PANEL = 0xFF0A1417.toInt()
-    const val CARD = 0xFF142328.toInt()
-    const val CARD_PRESSED = 0xFF253D40.toInt()
-    const val STROKE = 0xFF344B4F.toInt()
-    const val TEXT = 0xFFF1F7F4.toInt()
-    const val TEXT_DIM = 0xFFADC2C4.toInt()
-    const val ACCENT = 0xFFC6F66B.toInt()
-    const val INK = 0xFF122113.toInt()
-    const val SCRIM = 0xC0000000.toInt()
-    const val HANDLE = 0xCCC6F66B.toInt()
-    const val BACKDROP = 0xF00A1417.toInt()
-    const val FRAME = 0xFF071013.toInt()
-    const val TRACK = 0x99628186.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
-    val night = Scheme(PANEL, CARD, CARD_PRESSED, STROKE, TEXT, TEXT_DIM, ACCENT,
-        0xFF7AE5C6.toInt(), 0xFFFFC378.toInt(), 0xFFFFA39B.toInt(), ACCENT,
-        0xFFA7DA4B.toInt(), INK, 0xFF243537.toInt(), 0xFF7E999E.toInt())
-    val day = Scheme(0xFFF1F5F0.toInt(), WHITE, 0xFFDCECE3.toInt(), 0xFFC2D3CA.toInt(),
-        0xFF102825.toInt(), 0xFF435C57.toInt(), 0xFF255D41.toInt(), 0xFF006549.toInt(),
-        0xFF804400.toInt(), 0xFFA32330.toInt(), 0xFF173F35.toInt(), 0xFF255D41.toInt(),
-        0xFFF5FFED.toInt(), 0xFFD9E5DD.toInt(), 0xFF607D72.toInt())
+
+    // Glass surfaces and what lies on them.
+    const val PANEL = 0xF21C1D21.toInt()
+    const val CARD = 0x1AFFFFFF
+    const val CARD_PRESSED = 0x38FFFFFF
+    const val STROKE = 0x1FFFFFFF
+    const val TEXT = 0xFFFFFFFF.toInt()
+    const val TEXT_DIM = 0xA8FFFFFF.toInt()
+    const val TEXT_FAINT = 0x70FFFFFF
+    const val ACCENT = 0xFF2E8BFF.toInt()
+    const val INK = 0xFFFFFFFF.toInt()
+    const val SCRIM = 0x00000000
+    const val HANDLE = 0xB3FFFFFF.toInt()
+    const val BACKDROP = 0xEB232428.toInt()
+    const val FRAME = 0x0DFFFFFF
+    const val TRACK = 0x40FFFFFF
+
+    /** Solid versions for places that must cover what is behind them (the phone at night). */
+    val night = Scheme(
+        PANEL = 0xFF000000.toInt(), CARD = 0xFF1B1C1F.toInt(), CARD_PRESSED = 0xFF2B2C30.toInt(), STROKE = 0x26FFFFFF,
+        TEXT = WHITE, TEXT_DIM = 0xFF9A9BA2.toInt(), ACCENT = 0xFF3B93FF.toInt(), OK = 0xFF30D26B.toInt(),
+        WARN = 0xFFFFA63D.toInt(), DANGER = 0xFFFF5A52.toInt(), KEY = 0xFF2E8BFF.toInt(), DOWN = 0xFF1F6FD8.toInt(), INK = WHITE,
+        GRID = 0xFF2A2B2F.toInt(), RIM = 0xFF3B93FF.toInt(),
+        FILL = 0xFF2B2C30.toInt(), FILL_PRESSED = 0xFF3C3D43.toInt(), TEXT_FAINT = 0xFF6C6D74.toInt(), RAISED = 0xFF5E5F66.toInt(),
+    )
+    val day = Scheme(
+        PANEL = 0xFFF3F3F7.toInt(), CARD = WHITE, CARD_PRESSED = 0xFFE4E4EA.toInt(), STROKE = 0x1F1B1C1F,
+        TEXT = 0xFF141518.toInt(), TEXT_DIM = 0xFF6B6C74.toInt(), ACCENT = 0xFF0A6CEB.toInt(), OK = 0xFF1E9E4A.toInt(),
+        WARN = 0xFFB86200.toInt(), DANGER = 0xFFD9342B.toInt(), KEY = 0xFF0A6CEB.toInt(), DOWN = 0xFF0855BC.toInt(), INK = WHITE,
+        GRID = 0xFFE0E0E6.toInt(), RIM = 0xFF0A6CEB.toInt(),
+        FILL = 0xFFEBEBF0.toInt(), FILL_PRESSED = 0xFFDADAE1.toInt(), TEXT_FAINT = 0xFF9A9BA3.toInt(), RAISED = WHITE,
+    )
+
+    /** The glasses: glass, whatever the phone's theme. */
+    val glass = Scheme(
+        PANEL, CARD, CARD_PRESSED, STROKE, TEXT, TEXT_DIM, 0xFF6DB1FF.toInt(), 0xFF3DDC7C.toInt(),
+        0xFFFFB454.toInt(), 0xFFFF6B63.toInt(), ACCENT, 0xFF1F6FD8.toInt(), INK, 0x24FFFFFF, WHITE,
+        FILL = 0x24FFFFFF, FILL_PRESSED = 0x47FFFFFF, TEXT_FAINT = TEXT_FAINT, RAISED = 0x66FFFFFF,
+    )
 
     fun phone(config: Configuration) =
         if ((config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) night else day
+}
+
+/**
+ * Inter (SIL OFL), cut for its size: the optical size axis gives large titles their tight,
+ * high-contrast shapes and small text its open ones.
+ */
+object Fonts {
+    private const val FILE = "fonts/Inter.ttf"
+    private val cache = HashMap<Int, Typeface>()
+    @Volatile private var context: Context? = null
+
+    fun init(from: Context) {
+        if (context == null) context = from.applicationContext
+    }
+
+    /** [weight] 400 regular, 500 medium, 600 semibold, 700 bold; [size] picks the optical cut. */
+    fun get(weight: Int, size: Float): Typeface {
+        val optical = if (size >= Design.HEAD) 32 else 14
+        val key = weight * 100 + optical
+        cache[key]?.let { return it }
+        val assets = context?.assets
+        val made = try {
+            assets?.let {
+                Typeface.Builder(it, FILE)
+                    .setFontVariationSettings("'wght' $weight, 'opsz' $optical")
+                    .setWeight(weight)
+                    .setFallback("sans-serif")
+                    .build()
+            }
+        } catch (e: RuntimeException) {
+            null
+        } ?: Typeface.create(Typeface.DEFAULT, weight, false)
+        cache[key] = made
+        return made
+    }
 }
 
 object Design {
@@ -55,14 +119,14 @@ object Design {
     const val INDENT = 28
     const val ICON_SMALL = 36
     const val APP_ICON = 40
-    const val TILE_ICON = 54
+    const val TILE_ICON = 64
     const val TILE = 112
     const val TASK_MAX = 170
-    const val SWITCH = 72
-    const val HERO = 156
-    const val HERO_LOW = 104
+    const val SWITCH = 51
+    const val HERO = 188
+    const val HERO_LOW = 116
     const val DIALOG = 520
-    const val PAD_SPACE = 0.43f
+    const val PAD_SPACE = 0.46f
     const val PAD_SPLIT = 0.9f
     const val LIST_SPACE = 0.52f
     const val MAP_DASH = 5f
@@ -72,15 +136,16 @@ object Design {
     const val INSET = 12
     const val SPACE = 16
     const val GUTTER = 20
-    const val SECTION = 24
+    const val SECTION = 28
     const val END = 32
-    const val HIT = 48
-    const val ACTION = 56
-    const val ICON = 22
+    const val HIT = 44
+    const val ACTION = 52
+    const val ICON = 20
     const val CONTROL = 14f
-    const val PLATE = 24f
-    const val CUT = 8f
-    const val WINDOW = 18f
+    const val PLATE = 22f
+    const val CUT = 10f
+    const val WINDOW = 28f
+    const val CAPSULE = 999f
     const val FLOAT = 8f
     const val MAP = 176
     const val READING = 720
@@ -90,25 +155,30 @@ object Design {
     const val OPTICAL_HEIGHT = 300f
     const val NARROW = 360
     const val LOW = 520
-    const val TITLE = 28f
-    const val HEAD = 20f
+    const val TITLE = 32f
+    const val HEAD = 22f
     const val LEAD = 17f
-    const val BODY = 15f
-    const val SMALL = 14f
+    const val BODY = 16f
+    const val SMALL = 15f
     const val CAPTION = 13f
     const val MICRO = 12f
-    const val BADGE = 10f
+    const val BADGE = 11f
     const val BAR = 48f
     const val TASKBAR = 56f
     const val FEEDBACK = 110L
-    const val REVEAL = 210L
-    const val SETTLE = 280L
-    const val DAMPING = 0.86f
-    const val RESPONSE = 7.5f
-    val easing = PathInterpolator(0.18f, 0.82f, 0.22f, 1f)
-    val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    val display: Typeface = Typeface.create(Typeface.DEFAULT, 700, false)
-    val digits: Typeface = Typeface.MONOSPACE
+    const val REVEAL = 320L
+    const val SETTLE = 380L
+    const val DAMPING = 0.82f
+    const val RESPONSE = 8.5f
+
+    /** Grown by this much under the pointer, shrunk by this much under a press. */
+    const val HOVER_SCALE = 1.06f
+    const val PRESS_SCALE = 0.94f
+
+    val easing = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    val medium: Typeface get() = Fonts.get(600, BODY)
+    val display: Typeface get() = Fonts.get(700, TITLE)
+    val digits: Typeface get() = Fonts.get(500, BODY)
 
     // Lightly damped, single settling motion for a user-initiated selection.
     val settle = android.animation.TimeInterpolator { fraction ->
@@ -118,4 +188,6 @@ object Design {
             1f - kotlin.math.exp(-DAMPING * t) * (kotlin.math.cos(w * t) + DAMPING / w * kotlin.math.sin(w * t))
         }
     }
+
+    val variableFonts: Boolean get() = Build.VERSION.SDK_INT >= 26
 }

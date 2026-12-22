@@ -3,10 +3,8 @@ package com.unrealvision.ui
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -26,7 +24,11 @@ import com.unrealvision.session.VisionSession
 
 /** One set of primitives, with independent metrics for the phone and the optical viewport. */
 class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
-    val p = if (phone) Palette.phone(context.resources.configuration) else Palette.night
+    init {
+        Fonts.init(context)
+    }
+
+    val p = if (phone) Palette.phone(context.resources.configuration) else Palette.glass
     private val config = context.resources.configuration
     val compact = phone && (config.screenWidthDp < Design.NARROW || config.fontScale > 1.25f)
     val landscape = phone && (config.screenWidthDp >= Design.WIDE ||
@@ -44,12 +46,16 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(size))
         view.setTextColor(color)
         view.includeFontPadding = false
-        view.setLineSpacing(0f, if (size < Design.HEAD) 1.12f else 1.03f)
-        if (bold) view.typeface = if (size >= Design.HEAD) Design.display else Design.medium
-        if (size >= Design.HEAD) {
-            view.letterSpacing = -0.025f
-            view.isAccessibilityHeading = true
+        view.setLineSpacing(0f, if (size < Design.HEAD) 1.16f else 1.05f)
+        view.typeface = Fonts.get(if (!bold) 400 else if (size >= Design.HEAD) 700 else 600, size)
+        // Inter is drawn for these sizes with its letters set a little tighter than by default.
+        view.letterSpacing = when {
+            size >= Design.TITLE -> -0.012f
+            size >= Design.HEAD -> -0.012f
+            size >= Design.BODY -> -0.011f
+            else -> 0f
         }
+        if (size >= Design.HEAD) view.isAccessibilityHeading = true
         return view
     }
 
@@ -67,14 +73,17 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
 
     fun pressable(normal: Int, pressed: Int, radius: Float = Design.CONTROL, stroke: Int = 0): Drawable {
         val states = StateListDrawable()
-        states.addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radius, stroke))
-        states.addState(intArrayOf(android.R.attr.state_focused), rounded(normal, radius, p.RIM, 2f))
-        states.addState(intArrayOf(android.R.attr.state_hovered), rounded(normal, radius, p.RIM))
+        states.setEnterFadeDuration(0)
+        states.setExitFadeDuration(180)
+        states.addState(intArrayOf(android.R.attr.state_pressed), rounded(pressed, radius))
+        states.addState(intArrayOf(android.R.attr.state_hovered), rounded(if (normal == p.KEY) p.KEY else pressed, radius))
         states.addState(intArrayOf(), rounded(normal, radius, stroke))
-        if (!phone) return states
-        val ink = if (normal == p.KEY) p.INK else p.TEXT
-        return RippleDrawable(ColorStateList.valueOf((ink and 0xFFFFFF) or 0x20000000), states, rounded(Palette.WHITE, radius))
+        return states
     }
+
+    /** A pane of glass (on the phone: a card). */
+    fun glass(radius: Float = Design.PLATE, body: Float = 1f): Drawable =
+        if (phone) rounded(p.CARD, radius) else Glass(radius * density, density.coerceAtLeast(1f), body)
 
     fun feedback(v: View) {
         if (phone && VisionSession.prefs.haptics) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -94,31 +103,47 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
     }
 
     fun button(text: CharSequence, accent: Boolean = false, size: Float = Design.BODY, onClick: () -> Unit): TextView {
-        val view = label(text, size, if (accent) p.INK else p.TEXT, bold = true)
+        val view = label(text, size, if (accent) p.INK else if (phone) p.ACCENT else p.TEXT, bold = true)
         view.gravity = Gravity.CENTER
-        pad(view, Design.INSET, Design.GAP)
+        pad(view, Design.SPACE, Design.GAP)
         action(view, onClick)
-        view.background = if (accent) pressable(p.KEY, p.DOWN) else pressable(p.CARD, p.CARD_PRESSED, stroke = p.STROKE)
+        view.background = if (accent) pressable(p.KEY, p.DOWN, Design.CAPSULE) else pressable(p.FILL, p.FILL_PRESSED, Design.CAPSULE)
         if (accent) view.minimumHeight = dp(Design.ACTION)
+        Touch.lively(view, hover = 1.03f)
         return view
     }
 
+    /** The symbol [id], [size] high, whatever the display's own density says. */
     fun glyph(id: Int, color: Int = p.TEXT, size: Int = Design.ICON): Drawable =
-        requireNotNull(context.getDrawable(id)).mutate().apply {
-            setTint(color)
-            setBounds(0, 0, dp(size), dp(size))
+        Sized(requireNotNull(context.getDrawable(id)).mutate(), dp(size)).apply { setTint(color) }
+
+    private class Sized(inner: Drawable, private val side: Int) : android.graphics.drawable.DrawableWrapper(inner) {
+        init {
+            setBounds(0, 0, side, side)
         }
+
+        override fun getIntrinsicWidth() = side
+        override fun getIntrinsicHeight() = side
+    }
 
     fun icon(id: Int, title: String, color: Int = p.TEXT, run: () -> Unit): android.widget.ImageButton =
         android.widget.ImageButton(context).also { button ->
-            button.background = pressable(p.CARD, p.CARD_PRESSED)
+            button.background = pressable(p.FILL, p.FILL_PRESSED, Design.CAPSULE)
             button.setImageDrawable(glyph(id, color))
+            Touch.lively(button)
             button.scaleType = android.widget.ImageView.ScaleType.CENTER
             button.setPadding(0, 0, 0, 0)
             button.contentDescription = title
             button.tooltipText = title
             action(button, run)
         }
+
+    /** The coloured square a topic is known by. */
+    fun badge(icon: Int, tint: Int): android.widget.ImageView = android.widget.ImageView(context).also {
+        it.scaleType = android.widget.ImageView.ScaleType.CENTER
+        it.background = rounded(tint, 8f)
+        it.setImageDrawable(glyph(icon, Palette.WHITE, 18))
+    }
 
     fun chip(text: CharSequence, selected: Boolean, size: Float = Design.SMALL, onClick: () -> Unit): TextView {
         val view = label(text, size, bold = true)
@@ -134,7 +159,7 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         view.tag = selected
         val animate = selected && view.isShown && view.isLaidOut && ValueAnimator.areAnimatorsEnabled()
         view.isSelected = selected
-        view.background = if (selected) pressable(p.KEY, p.DOWN) else pressable(p.CARD, p.CARD_PRESSED, stroke = p.STROKE)
+        view.background = if (selected) pressable(p.KEY, p.DOWN, Design.CAPSULE) else pressable(p.FILL, p.FILL_PRESSED, Design.CAPSULE)
         view.setTextColor(if (selected) p.INK else p.TEXT)
         if (animate) {
             view.scaleX = 0.95f
@@ -149,15 +174,8 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         if (view.tag == state) return
         view.tag = state
         view.isSelected = selected
-        view.setTextColor(if (selected) p.ACCENT else p.TEXT_DIM)
-        val base = pressable(0, p.CARD_PRESSED, Design.CUT)
-        if (selected) {
-            val layers = android.graphics.drawable.LayerDrawable(arrayOf<Drawable>(base, rounded(p.ACCENT, Design.CUT)))
-            layers.setLayerHeight(1, dp(Design.FINE))
-            layers.setLayerGravity(1, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
-            layers.setLayerInset(1, dp(Design.INSET), 0, dp(Design.INSET), dp(Design.TINY))
-            view.background = layers
-        } else view.background = base
+        view.setTextColor(if (selected) p.TEXT else p.TEXT_DIM)
+        view.background = pressable(if (selected) p.FILL_PRESSED else 0, p.FILL_PRESSED, Design.CAPSULE)
     }
 
     fun field(hint: String): EditText = EditText(context).also {
@@ -166,7 +184,8 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         it.setTextColor(p.TEXT)
         it.setHintTextColor(p.TEXT_DIM)
         it.setTextSize(TypedValue.COMPLEX_UNIT_PX, sp(Design.LEAD))
-        it.background = pressable(p.CARD, p.CARD_PRESSED, stroke = p.RIM)
+        it.typeface = Fonts.get(400, Design.LEAD)
+        it.background = rounded(p.FILL, Design.CONTROL)
         pad(it, Design.SPACE, Design.INSET)
     }
 
@@ -197,23 +216,24 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
 
     fun switchRow(title: String, initial: Boolean, change: (Boolean) -> Unit): LinearLayout {
         val group = row()
-        val toggle = chip(if (initial) "Вкл" else "Выкл", initial) { change(!initial) }
-        toggle.contentDescription = "$title, ${toggle.text}"
-        group.addView(label(title, Design.SMALL), lp(0, WRAP, 1f, right = Design.INSET))
+        val toggle = Toggle(this, initial, change)
+        toggle.contentDescription = title
+        group.addView(label(title, Design.BODY), lp(0, WRAP, 1f, right = Design.INSET))
         group.addView(toggle)
         return group
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun heading(title: String, index: Int): LinearLayout = row().apply {
-        val number = label(index.toString().padStart(2, '0'), Design.CAPTION, p.ACCENT)
-        number.typeface = Design.digits
-        addView(number)
-        addView(label(title, Design.HEAD, bold = true), lp(0, WRAP, 1f, left = Design.INSET))
+        addView(label(title, Design.HEAD, bold = true), lp(0, WRAP, 1f))
     }
 
     fun header(title: String, done: () -> Unit): LinearLayout = row().apply {
         addView(label(title, if (compact || title.length > 14) Design.HEAD else Design.TITLE, bold = true), lp(0, WRAP, 1f))
-        addView(button("Готово", size = Design.SMALL, onClick = done), lp(left = Design.GAP))
+        val close = label("Готово", Design.LEAD, p.ACCENT, bold = true)
+        close.gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        action(close, done)
+        addView(close, lp(left = Design.GAP))
     }
 
     fun flow(maxColumns: Int = Int.MAX_VALUE, equal: Boolean = false) =

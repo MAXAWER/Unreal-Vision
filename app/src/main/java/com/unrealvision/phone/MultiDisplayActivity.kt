@@ -16,10 +16,10 @@ class MultiDisplayActivity : Activity() {
         VisionSession.init(this)
         val ui = Ui.forPhone(this)
         val root = ui.column()
-        root.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), 0)
-        val header = ui.header("Экраны") { finishAfterTransition() }
+        root.setPadding(ui.dp(D.SPACE), ui.dp(D.INSET), ui.dp(D.SPACE), 0)
+        val header = ui.header("Мониторы") { finishAfterTransition() }
         header.getChildAt(0).transitionName = "panelTitle"
-        root.addView(header, ui.lp(Ui.MATCH, bottom = D.INSET))
+        root.addView(header, ui.lp(Ui.MATCH, left = D.TINY, right = D.TINY, bottom = D.SPACE))
         panel = MultiDisplayPanel(this, ui, VisionSession.prefs)
         panel.selected = savedInstanceState?.getInt("selection", panel.selected) ?: panel.selected
         panel.id = android.R.id.list

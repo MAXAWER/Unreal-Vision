@@ -53,6 +53,14 @@ class VdWindowView(
     private var remoteY = 0
     private var remoteVisible = false
 
+    // The spatial desktop: what a window is held by, below it.
+    private val handle = SpaceHandle(context, ui, window)
+    private var builtSpace = false
+
+    /** What the pointer can press at ([x], [y]) of this view, outside of the picture. */
+    fun controlAt(x: Float, y: Float): View? =
+        if (builtSpace && y >= content.bottom) handle.partAt(x, y - handle.top) else null
+
     init {
         clipChildren = true
         addView(content)
@@ -101,6 +109,11 @@ class VdWindowView(
 
     /** Brings the view in line with the window's state and the controller's mode. */
     fun sync() {
+        if (controller.spatial != builtSpace) buildSpace(controller.spatial)
+        if (builtSpace) {
+            syncSpace()
+            return
+        }
         val barHeight = controller.titleBarHeight
         val floatingNow = controller.mode == WindowMode.DESKTOPS && window.state == WindowState.FLOATING
         val move = controller.mode == WindowMode.DESKTOPS && controller.desktopCount > 1
@@ -145,6 +158,63 @@ class VdWindowView(
     }
 
     fun syncBufferSize() = content.syncBufferSize()
+
+    private fun buildSpace(on: Boolean) {
+        builtSpace = on
+        clipChildren = !on
+        content.clipToOutline = on
+        content.outlineProvider = if (!on) null else object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) =
+                outline.setRoundRect(0, 0, view.width, view.height, ui.dp(if (window.spaceRestore != null) D.CUT else D.PLATE).toFloat())
+        }
+        if (on) {
+            titleBar?.let { removeView(it) }
+            grip?.let { removeView(it) }
+            titleBar = null
+            titleLabel = null
+            maximizeButton = null
+            grip = null
+            builtForMode = null
+            addView(handle, LayoutParams(LayoutParams.MATCH_PARENT, controller.spaceBar, Gravity.BOTTOM))
+        } else {
+            removeView(handle)
+        }
+    }
+
+    private fun syncSpace() {
+        val inner = content.layoutParams as LayoutParams
+        if (inner.topMargin != 0 || inner.bottomMargin != controller.spaceBar) {
+            inner.width = LayoutParams.MATCH_PARENT
+            inner.height = LayoutParams.MATCH_PARENT
+            inner.topMargin = 0
+            inner.bottomMargin = controller.spaceBar
+            content.layoutParams = inner
+        }
+        val bounds = window.bounds
+        val params = layoutParams as? LayoutParams ?: LayoutParams(0, 0)
+        if (params.width != bounds.width || params.height != bounds.height || params.leftMargin != bounds.left || params.topMargin != bounds.top) {
+            params.width = bounds.width
+            params.height = bounds.height
+            params.leftMargin = bounds.left
+            params.topMargin = bounds.top
+            params.gravity = Gravity.TOP or Gravity.START
+            layoutParams = params
+        }
+        handle.sync(focused = controller.focused === window, plain = controller.overview)
+        content.invalidateOutline()
+        content.syncBufferSize()
+        if (window.remote) placeRemoteCursor()
+    }
+
+    /** With all windows shown at once a click picks one instead of reaching into it. */
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = controller.spatial && controller.overview
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!controller.spatial || !controller.overview) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) VisionSession.activateWindow(window)
+        return true
+    }
 
     private fun buildChrome(barHeight: Int) {
         builtForMode = controller.mode
@@ -360,6 +430,143 @@ class VdWindowView(
             }
             return true
         }
+    }
+}
+
+/**
+ * The strip under a window of the spatial desktop: a bar to take the window by and carry it
+ * around, a button to close it, one for its menu, and the corner to pull it larger.
+ */
+@SuppressLint("ViewConstructor")
+private class SpaceHandle(context: Context, private val ui: Ui, private val window: VdWindow) : FrameLayout(context) {
+    private val grab = GrabBar(context, ui)
+    private val close = ui.icon(R.drawable.uv_close, "Закрыть") { VisionSession.windows.close(window) }
+    private val more = ui.icon(R.drawable.uv_more, "Меню окна") { VisionSession.openWindowMenu(window) }
+    private val corner = Corner(context, ui)
+
+    /** The window's title, large enough to read while all windows are shown small. */
+    private val name = ui.singleLine(ui.label("", 23f, bold = true))
+
+    init {
+        val size = ui.dp(SIZE)
+        for ((button, icon) in listOf(close to R.drawable.uv_close, more to R.drawable.uv_more)) {
+            button.minimumWidth = 0
+            button.minimumHeight = 0
+            button.setImageDrawable(ui.glyph(icon, ui.p.TEXT, 12))
+            button.background = ui.pressable(0xD9393A40.toInt(), 0xFF6A6B73.toInt(), D.CAPSULE)
+        }
+        addView(grab, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        clipChildren = false
+        val beside = ui.dp(BAR / 2 + 26)
+        addView(close, LayoutParams(size, size, Gravity.CENTER).also { it.rightMargin = beside })
+        addView(more, LayoutParams(size, size, Gravity.CENTER).also { it.leftMargin = beside })
+        name.gravity = Gravity.CENTER
+        name.translationY = ui.dp(9).toFloat()
+        addView(name, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(corner, LayoutParams(ui.dp(40), LayoutParams.MATCH_PARENT, Gravity.END))
+        grab.setOnTouchListener(Hold(resize = false))
+        corner.setOnTouchListener(Hold(resize = true))
+    }
+
+    fun partAt(x: Float, y: Float): View {
+        for (part in arrayOf<View>(close, more, corner)) {
+            if (part.visibility == View.VISIBLE && x >= part.left - ui.dp(4) && x < part.right + ui.dp(4)) return part
+        }
+        return grab
+    }
+
+    fun sync(focused: Boolean, plain: Boolean) {
+        val shown = if (plain) View.INVISIBLE else View.VISIBLE
+        for (part in arrayOf<View>(close, more, grab)) if (part.visibility != shown) part.visibility = shown
+        corner.visibility = if (plain || window.remote || window.spaceRestore != null) View.INVISIBLE else View.VISIBLE
+        name.visibility = if (plain) View.VISIBLE else View.GONE
+        if (plain && name.text.toString() != window.title) name.text = window.title
+        val strength = if (focused) 1f else 0.55f
+        for (part in arrayOf<View>(close, more, grab, corner)) if (part.alpha != strength) part.alpha = strength
+    }
+
+    /** While it is held the window itself moves (or grows) under the pointer. */
+    private inner class Hold(private val resize: Boolean) : OnTouchListener {
+        private var lastTap = 0L
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.isPressed = true
+                    VisionSession.windows.focus(window)
+                    VisionSession.holdWindow(window, resize)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    val moved = VisionSession.dropWindow()
+                    if (moved || resize || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                        lastTap = 0L
+                    } else if (event.eventTime - lastTap < 350L) {
+                        lastTap = 0L
+                        VisionSession.toggleFill(window)
+                    } else {
+                        lastTap = event.eventTime
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    private class GrabBar(context: Context, private val ui: Ui) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Переместить окно"
+        }
+
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val live = isHovered || isPressed
+            val w = ui.dp(if (live) BAR + 12 else BAR) / 2f
+            val h = ui.dp(if (live) 7f else 5f) / 2f
+            paint.color = if (isPressed) 0xFFFFFFFF.toInt() else if (live) 0xF2FFFFFF.toInt() else 0xB8D4D5DC.toInt()
+            canvas.drawRoundRect(width / 2f - w, height / 2f - h, width / 2f + w, height / 2f + h, h, h, paint)
+        }
+    }
+
+    private class Corner(context: Context, private val ui: Ui) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Изменить размер"
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun drawableStateChanged() {
+            super.drawableStateChanged()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val live = isHovered || isPressed
+            paint.color = if (live) 0xFFFFFFFF.toInt() else 0xB8D4D5DC.toInt()
+            paint.strokeWidth = ui.dp(if (live) 5f else 4f).toFloat()
+            // A piece of an arc around the window's own corner, just outside of it.
+            val corner = ui.dp(D.PLATE).toFloat()
+            val r = corner + ui.dp(7f)
+            canvas.drawArc(width - corner - r, -corner - r, width - corner + r, -corner + r, 47f, 34f, false, paint)
+        }
+    }
+
+    private companion object {
+        const val SIZE = 22
+        const val BAR = 112
     }
 }
 

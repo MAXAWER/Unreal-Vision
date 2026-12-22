@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Windows standing around the viewer, with the dock below them. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillType="evenOdd" android:fillColor="@color/signal" android:pathData="M23 38L51 41V47H57V41L85 38L83 61Q82 67 76 68L57 71V55H51V71L32 68Q26 67 25 61Z M31 47L33 60L43 62V48Z M65 48V62L75 60L77 47Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41 39H67Q71 39 71 43V58Q71 62 67 62H41Q37 62 37 58V43Q37 39 41 39Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62" android:pathData="M26.4 36.2L31.6 38.4Q34 39.4 34 42V59Q34 61.6 31.6 62.6L26.4 64.8Q23 66 23 62.4V38.6Q23 35 26.4 36.2Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62" android:pathData="M81.6 36.2L76.4 38.4Q74 39.4 74 42V59Q74 61.6 76.4 62.6L81.6 64.8Q85 66 85 62.4V38.6Q85 35 81.6 36.2Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.85" android:pathData="M46 68H62A2.5 2.5 0 0 1 62 73H46A2.5 2.5 0 0 1 46 68Z" />
 </vector>

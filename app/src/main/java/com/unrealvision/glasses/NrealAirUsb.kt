@@ -158,6 +158,19 @@ class NrealAirUsb(context: Context) {
         }
     }
 
+    /** Sets the panels' [level], 0 (dim) to [MAX_BRIGHTNESS]. */
+    fun setBrightness(level: Int) {
+        val wanted = level.coerceIn(0, MAX_BRIGHTNESS)
+        if (brightness == wanted) return
+        brightness = wanted
+        worker.post {
+            // Only the newest of a slider's values is worth sending.
+            if (connection == null || brightness != wanted) return@post
+            val reply = mcuCommand(NrealProtocol.MCU_W_BRIGHTNESS, byteArrayOf(wanted.toByte()))
+            if (reply?.isOk != true) Log.w(TAG, "glasses refused brightness $wanted")
+        }
+    }
+
     /** Starts streaming head motion from the glasses' IMU to [listener]. */
     fun startHeadTracking(listener: HeadMotionListener) {
         headListener = listener
@@ -470,19 +483,22 @@ class NrealAirUsb(context: Context) {
         mainHandler.post { listener?.onGlassesChanged() }
     }
 
-    private companion object {
-        const val TAG = "UnrealVisionUsb"
-        const val COMMAND_TIMEOUT_MS = 1000L
-        const val READ_TIMEOUT_MS = 200
-        const val WRITE_TIMEOUT_MS = 500
-        const val HID_SET_REPORT_REQUEST_TYPE = 0x21
-        const val HID_SET_REPORT = 0x09
-        const val HID_OUTPUT_REPORT = 0x0200
+    companion object {
+        /** The brightest of the glasses' steps. */
+        const val MAX_BRIGHTNESS = 7
+
+        private const val TAG = "UnrealVisionUsb"
+        private const val COMMAND_TIMEOUT_MS = 1000L
+        private const val READ_TIMEOUT_MS = 200
+        private const val WRITE_TIMEOUT_MS = 500
+        private const val HID_SET_REPORT_REQUEST_TYPE = 0x21
+        private const val HID_SET_REPORT = 0x09
+        private const val HID_OUTPUT_REPORT = 0x0200
 
         /** rad/s; below this the head counts as resting for offset learning. */
-        const val STILL_RATE = 0.035f
-        const val STILL_SAMPLES = 300
-        const val BIAS_GAIN = 0.002f
-        const val HEAD_REPORT_INTERVAL = 0.005f
+        private const val STILL_RATE = 0.035f
+        private const val STILL_SAMPLES = 300
+        private const val BIAS_GAIN = 0.002f
+        private const val HEAD_REPORT_INTERVAL = 0.005f
     }
 }

@@ -4,7 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
@@ -83,6 +89,32 @@ object AppRepository {
         return recent + all.filter { it !in recent }
     }
 
+    /** Every icon as a disc, whatever shape the phone's own launcher gives them. */
+    private fun round(drawable: Drawable): Bitmap {
+        val square = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(square)
+        val layers = (drawable as? AdaptiveIconDrawable)?.let { listOfNotNull(it.background, it.foreground) }.orEmpty()
+        if (layers.isNotEmpty()) {
+            // The layers reach a quarter beyond what is shown of them, on every side.
+            val spare = (ICON_SIZE * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
+            for (layer in layers) {
+                layer.setBounds(-spare, -spare, ICON_SIZE + spare, ICON_SIZE + spare)
+                layer.draw(canvas)
+            }
+        } else {
+            canvas.drawColor(Color.WHITE)
+            val margin = ICON_SIZE / 6
+            drawable.setBounds(margin, margin, ICON_SIZE - margin, ICON_SIZE - margin)
+            drawable.draw(canvas)
+        }
+        val disc = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        Canvas(disc).drawCircle(ICON_SIZE / 2f, ICON_SIZE / 2f, ICON_SIZE / 2f - 0.5f, paint)
+        square.recycle()
+        return disc
+    }
+
     private fun query(context: Context): List<AppEntry> {
         val packageManager = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -97,11 +129,7 @@ object AppRepository {
             }
             val entry = AppEntry(label, ComponentName(activity.packageName, activity.name))
             entry.icon = try {
-                val drawable = info.loadIcon(packageManager)
-                val bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
-                drawable.setBounds(0, 0, ICON_SIZE, ICON_SIZE)
-                drawable.draw(Canvas(bitmap))
-                bitmap
+                round(info.loadIcon(packageManager))
             } catch (t: Throwable) {
                 null
             }

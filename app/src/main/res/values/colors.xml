@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="panel">#F1F5F0</color>
+    <color name="panel">#F3F3F7</color>
     <color name="black">#000000</color>
-    <color name="accent">#255D41</color>
-    <color name="icon_background">#0A1417</color>
-    <color name="signal">#C6F66B</color>
+    <color name="accent">#0A6CEB</color>
     <color name="alert">#FFFFFF</color>
+    <!-- Behind the symbol on the launch screen. -->
+    <color name="icon_background">#3A5BE8</color>
 </resources>

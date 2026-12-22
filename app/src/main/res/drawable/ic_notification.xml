@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF" android:pathData="M23 38L51 41V47H57V41L85 38L83 61Q82 67 76 68L57 71V55H51V71L32 68Q26 67 25 61Z M31 47L33 60L43 62V48Z M65 48V62L75 60L77 47Z" />
+<!-- The launcher symbol, cropped to its own size. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="66" android:viewportHeight="66">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M20 18H46Q50 18 50 22V37Q50 41 46 41H20Q16 41 16 37V22Q16 18 20 18Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62" android:pathData="M5.4 15.2L10.6 17.4Q13 18.4 13 21V38Q13 40.6 10.6 41.6L5.4 43.8Q2 45 2 41.4V17.6Q2 14 5.4 15.2Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.62" android:pathData="M60.6 15.2L55.4 17.4Q53 18.4 53 21V38Q53 40.6 55.4 41.6L60.6 43.8Q64 45 64 41.4V17.6Q64 14 60.6 15.2Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.85" android:pathData="M25 47H41A2.5 2.5 0 0 1 41 52H25A2.5 2.5 0 0 1 25 47Z" />
 </vector>

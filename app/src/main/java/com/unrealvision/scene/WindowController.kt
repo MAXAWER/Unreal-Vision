@@ -8,8 +8,12 @@ import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.alignDown
 import com.unrealvision.core.clamp
+import com.unrealvision.core.layout.PlaneLayout
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.core.layout.ScreenLayout
+import com.unrealvision.core.layout.SpaceArranger
+import com.unrealvision.core.layout.SpaceLayout
+import com.unrealvision.core.layout.SpacePlane
 import com.unrealvision.core.tracking.ScreenProjection
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.privileged.PrivilegedService
@@ -61,6 +65,20 @@ class VdWindow(val key: Int) {
 
     /** The window's display belongs to the virtual device that carries the glasses' sensors. */
     @Volatile var headSensors = false
+
+    // The spatial desktop: the picture's own size, where it was put (null: in the row, wherever
+    // that has it), and how much larger than its pixels it is seen.
+    var spaceWidth = 0
+    var spaceHeight = 0
+    var spaceYaw: Double? = null
+    var spacePitch: Double? = null
+    var spaceZoom = 1.0
+
+    /** The size to go back to when the window no longer fills the view. */
+    var spaceRestore: Size? = null
+
+    /** Its place in the row, by the order windows were opened in. */
+    var spaceOrder = 0
 
     /** A computer's screen streamed over the network, not a virtual display of this phone. */
     var remote = false
@@ -129,12 +147,12 @@ class WindowController(private val prefs: Prefs) {
     val canHangInSpace: Boolean
         get() = !isSideBySide && (
             mode == WindowMode.VIRTUAL || mode == WindowMode.FLOATING || mode == WindowMode.SPLIT ||
-                mode == WindowMode.DESKTOPS
+                mode == WindowMode.DESKTOPS || mode == WindowMode.SPACE
             )
 
     /** Size of the scene in percent of the display: above 100 only while that can be seen. */
     val sceneScale: Int
-        get() = if (oversizeAllowed && canHangInSpace && mode != WindowMode.DESKTOPS) {
+        get() = if (oversizeAllowed && canHangInSpace && mode != WindowMode.DESKTOPS && mode != WindowMode.SPACE) {
             prefs.screenScale.clamp(100, MAX_SCENE_SCALE)
         } else {
             100
@@ -144,14 +162,234 @@ class WindowController(private val prefs: Prefs) {
     val sceneSize: Size
         get() {
             if (mode == WindowMode.DESKTOPS && !isSideBySide) return screens.canvas
+            if (spatial) return space.canvas
             val scale = sceneScale
             if (scale == 100) return displaySize
             return Size((displaySize.width * scale / 100).alignDown(2), (displaySize.height * scale / 100).alignDown(2))
         }
 
+    // ------------------------------------------------------------ the spatial desktop
+
+    /** Every window stands on its own around the user. */
+    val spatial: Boolean get() = mode == WindowMode.SPACE && !isSideBySide
+
+    /** Things stand on planes of their own: windows of the spatial desktop, or several screens. */
+    val planar: Boolean get() = spatial || (mode == WindowMode.DESKTOPS && !isSideBySide)
+
+    /** The planes of either kind. */
+    val planes: PlaneLayout get() = if (spatial) space else screens
+
+    /** What the shell shows; set by the session, followed by [relayout]. */
+    var homeShown = true
+    var panelShown = false
+    var overview = false
+
+    /** Sizes of the shell's own pieces, in pixels, as their views measured them. */
+    var dockSize = Size(720, 104)
+    var panelSize = Size(620, 700)
+    var toastSize = Size(600, 80)
+    var toastShown = false
+
+    /** The dock steps back while a window fills the view, until the pointer looks for it. */
+    var dockHidden = false
+
+    /** Which direction of the space lies straight ahead. */
+    var frontYaw = 0.0
+
+    /** How far the shell's planes follow the head around the space. */
+    var shellYaw = 0.0
+        set(value) {
+            field = value
+            spaceNow?.shellYaw = value
+        }
+
+    private var spaceNow: SpaceLayout? = null
+
+    /** The planes as they stand now. */
+    val space: SpaceLayout get() = spaceNow ?: buildSpace().also { spaceNow = it }
+
+    /** The layout was replaced: whoever keeps canvas positions has to move them along. */
+    var onSpaceChanged: ((SpaceLayout, SpaceLayout) -> Unit)? = null
+
+    /** The windows from left to right. */
+    val row: List<VdWindow> get() = windows.sortedBy { it.spaceOrder }
+
+    private val displayFocal: Double
+        get() = ScreenProjection.focalLength(displaySize.width, displaySize.height, prefs.glassesFov.toFloat())
+
+    /** Height of the strip under a window that it is held by. */
+    val spaceBar: Int get() = (SPACE_BAR_DP * uiDensity).toInt().alignDown(2)
+
+    private fun buildSpace(): SpaceLayout {
+        val focal = displayFocal
+        val view = displaySize
+        val margin = SHELL_MARGIN_DP * uiDensity
+        val dockZone = dockSize.height + 2 * margin
+        // Everything that shares the view with the dock is centred in what the dock leaves.
+        val lift = kotlin.math.atan(dockZone / 2 / focal)
+        val planes = ArrayList<SpacePlane>()
+        planes += SpacePlane(
+            HOME, Size(view.width, (view.height - dockZone).toInt().alignDown(2)), 0.0, lift, attached = true,
+            reachable = homeShown, alpha = if (homeShown) 1f else 0f,
+        )
+        val dockPitch = -kotlin.math.atan((view.height / 2.0 - margin - dockSize.height / 2.0) / focal)
+        planes += SpacePlane(
+            DOCK, dockSize, 0.0, if (dockHidden) dockPitch - lift else dockPitch, attached = true,
+            alpha = if (dockHidden) 0f else 1f,
+        )
+        val panelY = view.height / 2.0 - dockZone - panelSize.height / 2.0
+        planes += SpacePlane(
+            PANEL, panelSize, 0.0, -kotlin.math.atan(panelY / focal), attached = true,
+            reachable = panelShown, alpha = if (panelShown) 1f else 0f, scale = if (panelShown) 1.0 else 0.94,
+        )
+        planes += SpacePlane(
+            TOAST, toastSize, 0.0, kotlin.math.atan((view.height / 2.0 - margin - toastSize.height / 2.0) / focal),
+            attached = true, reachable = false, alpha = if (toastShown) 1f else 0f,
+        )
+        val ordered = row
+        val seen = prefs.screenSizeFactor
+        val sizes = ordered.map { Size(it.spaceWidth, it.spaceHeight + spaceBar) }
+        val open = !homeShown && !overview
+        val small = if (overview && !homeShown) {
+            SpaceArranger.overview(sizes, view.width - 4.0 * margin, view.height - dockZone - 2.0 * margin, focal)
+        } else {
+            null
+        }
+        val yaws = SpaceArranger.row(
+            ordered.map { SpaceArranger.angle(it.spaceWidth * it.spaceZoom * seen, focal) },
+            Math.toRadians(prefs.spaceGap.coerceIn(0, 15).toDouble()),
+        )
+        ordered.forEachIndexed { index, window ->
+            val place = small?.get(index)
+            planes += if (place != null) {
+                SpacePlane(WINDOWS + window.key, sizes[index], place.yaw, place.pitch + lift, place.scale, attached = true)
+            } else {
+                val fills = window.spaceRestore != null
+                SpacePlane(
+                    WINDOWS + window.key, sizes[index], window.spaceYaw ?: yaws[index],
+                    window.spacePitch ?: if (fills) -kotlin.math.atan(spaceBar / 2.0 / focal) else lift,
+                    window.spaceZoom * seen * if (homeShown) 0.92 else 1.0,
+                    reachable = open, alpha = if (homeShown) 0f else 1f,
+                )
+            }
+        }
+        return SpaceLayout(planes, focal, view, frontYaw).also { it.shellYaw = shellYaw }
+    }
+
+    /** Where window [window] is among the planes. */
+    fun planeOf(window: VdWindow): Int = space.indexOf(WINDOWS + window.key)
+
+    /** The window on plane [index], if that is a window's. */
+    fun windowOnPlane(index: Int): VdWindow? {
+        val key = space.planes.getOrNull(index)?.key ?: return null
+        return windows.firstOrNull { WINDOWS + it.key == key }
+    }
+
+    /** The plane the shell's piece [key] is on. */
+    fun shellPlane(key: Int): Int = space.indexOf(key)
+
+    /** Computes the planes anew after something about them changed. */
+    fun rebuildSpace() {
+        val before = spaceNow
+        val next = buildSpace()
+        spaceNow = next
+        for (window in windows) window.slot = next.indexOf(WINDOWS + window.key).coerceAtLeast(0)
+        if (activeDesktop >= next.count) activeDesktop = next.count - 1
+        if (before != null) onSpaceChanged?.invoke(before, next)
+    }
+
+    /** Fixes every window where it is now, so that moving one leaves the others alone. */
+    private fun freezeRow() {
+        val layout = space
+        for (window in windows) {
+            if (window.spaceYaw != null) continue
+            val plane = layout.planes.getOrNull(layout.indexOf(WINDOWS + window.key)) ?: continue
+            window.spaceYaw = plane.yaw
+            window.spacePitch = plane.pitch
+        }
+    }
+
+    /** Puts the windows back in a row, side by side. */
+    fun tidySpace() {
+        for (window in windows) {
+            window.spaceYaw = null
+            window.spacePitch = null
+        }
+        relayout()
+    }
+
+    /** Moves [window] by ([dx], [dy]) pixels as seen. */
+    fun moveInSpace(window: VdWindow, dx: Float, dy: Float) {
+        if (window !in windows || !spatial) return
+        freezeRow()
+        val scale = window.spaceZoom * prefs.screenSizeFactor / displayFocal
+        window.spaceYaw = ((window.spaceYaw ?: 0.0) + dx * scale).coerceIn(-MAX_YAW, MAX_YAW)
+        window.spacePitch = ((window.spacePitch ?: 0.0) - dy * scale).coerceIn(-MAX_PITCH, MAX_PITCH)
+        relayout(commit = false)
+    }
+
+    /** Pulls [window]'s lower right corner by ([dx], [dy]) pixels; the upper left one stays. */
+    fun resizeInSpace(window: VdWindow, dx: Float, dy: Float) {
+        if (window !in windows || !spatial) return
+        freezeRow()
+        val width = (window.spaceWidth + dx.toInt()).coerceIn(MIN_SPACE_WIDTH, MAX_SPACE_WIDTH)
+        val height = (window.spaceHeight + dy.toInt()).coerceIn(MIN_SPACE_HEIGHT, MAX_SPACE_HEIGHT)
+        val scale = window.spaceZoom * prefs.screenSizeFactor / displayFocal / 2
+        window.spaceYaw = (window.spaceYaw ?: 0.0) + (width - window.spaceWidth) * scale
+        window.spacePitch = (window.spacePitch ?: 0.0) - (height - window.spaceHeight) * scale
+        window.spaceWidth = width
+        window.spaceHeight = height
+        window.spaceRestore = null
+        relayout(commit = false)
+    }
+
+    /** Gives [window] a picture of [width] × [height], seen [zoom] times larger. */
+    fun setSpaceSize(window: VdWindow, width: Int, height: Int, zoom: Double = 1.0) {
+        if (window !in windows || !spatial) return
+        window.spaceRestore = null
+        if (!window.remote) {
+            window.spaceWidth = width.coerceIn(MIN_SPACE_WIDTH, MAX_SPACE_WIDTH).alignDown(2)
+            window.spaceHeight = height.coerceIn(MIN_SPACE_HEIGHT, MAX_SPACE_HEIGHT).alignDown(2)
+        }
+        window.spaceZoom = zoom
+        relayout()
+    }
+
+    /** [window] fills the view, or goes back to the size it had. */
+    fun toggleFill(window: VdWindow) {
+        if (window !in windows || !spatial) return
+        val restore = window.spaceRestore
+        if (restore != null) {
+            window.spaceRestore = null
+            window.spaceWidth = restore.width
+            window.spaceHeight = restore.height
+            window.spaceZoom = 1.0
+            window.spacePitch = null
+        } else {
+            val before = Size(window.spaceWidth, window.spaceHeight)
+            if (window.remote) {
+                window.spaceZoom = minOf(displaySize.width / window.spaceWidth.toDouble(), displaySize.height / window.spaceHeight.toDouble())
+            } else {
+                window.spaceZoom = 1.0
+                window.spaceWidth = displaySize.width.alignDown(2)
+                window.spaceHeight = displaySize.height.alignDown(2)
+            }
+            window.spacePitch = null
+            window.spaceRestore = before
+        }
+        relayout()
+    }
+
+    /** The picture's part of [window]'s frame. */
+    fun contentRect(window: VdWindow): IRect = window.bounds.let {
+        if (spatial) IRect(it.left, it.top, it.right, it.bottom - spaceBar)
+        else IRect(it.left, it.top + titleBarHeight, it.right, it.bottom)
+    }
+
     // ------------------------------------------------------------ multi-display
 
-    val desktopCount: Int get() = prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
+    val desktopCount: Int
+        get() = if (spatial) space.count else prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
 
     /** Angle between neighbouring screens. */
     val screenGapAngle: Double get() = Math.toRadians(prefs.desktopGap.coerceIn(0, 15).toDouble())
@@ -194,7 +432,7 @@ class WindowController(private val prefs: Prefs) {
             val next = value.coerceIn(0, desktopCount - 1)
             if (field == next) return
             field = next
-            prefs.desktopCurrent = next
+            if (!spatial) prefs.desktopCurrent = next
         }
 
     /** The screen the launcher is shown on. */
@@ -205,16 +443,17 @@ class WindowController(private val prefs: Prefs) {
 
     /** The screen that stands straight ahead after centring. */
     val primaryScreen: Int
-        get() = prefs.desktopPrimary.takeIf { it in 0 until desktopCount } ?: ((desktopCount - 1) / 2)
+        get() = if (spatial) 0 else prefs.desktopPrimary.takeIf { it in 0 until desktopCount } ?: ((desktopCount - 1) / 2)
 
     /** Height of the taskbar at the bottom of every screen; 0 without one. */
     val taskbarHeight: Int
         get() = if (mode == WindowMode.DESKTOPS && prefs.desktopTaskbar) (TASKBAR_DP * uiDensity).toInt() else 0
 
-    fun desktopRect(index: Int): IRect = screens.rect(index.coerceIn(0, desktopCount - 1))
+    fun desktopRect(index: Int): IRect = planes.rect(index.coerceIn(0, desktopCount - 1))
 
     /** Screen [index] without its taskbar: where its windows go. */
-    fun usableRect(index: Int): IRect = screens.usable(index.coerceIn(0, desktopCount - 1), taskbarHeight)
+    fun usableRect(index: Int): IRect =
+        if (spatial) desktopRect(index) else screens.usable(index.coerceIn(0, desktopCount - 1), taskbarHeight)
 
     fun windowsOn(index: Int): List<VdWindow> = windows.filter { it.slot == index }
 
@@ -336,7 +575,12 @@ class WindowController(private val prefs: Prefs) {
     /** The display-sized middle of the viewport: what is in view while the head faces the scene. */
     val homeArea: IRect
         get() {
-            if (mode == WindowMode.DESKTOPS && !isSideBySide) return usableRect(activeDesktop)
+            if (spatial) {
+                val at = space.planes.getOrNull(activeDesktop)?.key ?: HOME
+                if (at >= WINDOWS || at == HOME) return desktopRect(activeDesktop)
+                return focused?.takeIf { !homeShown }?.bounds ?: desktopRect(0)
+            }
+            if (planar) return usableRect(activeDesktop)
             val area = viewport
             val physical = physicalViewport
             if (area.width <= physical.width && area.height <= physical.height) return area
@@ -350,12 +594,12 @@ class WindowController(private val prefs: Prefs) {
 
     /** Where the launcher goes: in view by default, or on its screen. */
     val launcherArea: IRect
-        get() = if (mode == WindowMode.DESKTOPS && !isSideBySide) usableRect(launcherScreen) else homeArea
+        get() = if (spatial) desktopRect(0) else if (planar) usableRect(launcherScreen) else homeArea
 
     /** The viewport after the user's "screen size" and "screen position" settings. */
     val workspace: IRect
         get() = when (mode) {
-            WindowMode.NATIVE, WindowMode.MONO, WindowMode.DESKTOPS -> viewport
+            WindowMode.NATIVE, WindowMode.MONO, WindowMode.DESKTOPS, WindowMode.SPACE -> viewport
             else -> SceneLayout.workspace(viewport, prefs.screenScale, prefs.screenOffsetX, prefs.screenOffsetY)
         }
 
@@ -384,7 +628,7 @@ class WindowController(private val prefs: Prefs) {
             WindowMode.VIRTUAL, WindowMode.MONO -> 1
             WindowMode.SPLIT -> 2
             WindowMode.FLOATING -> MAX_FLOATING
-            WindowMode.DESKTOPS -> MAX_DESKTOP_WINDOWS
+            WindowMode.DESKTOPS, WindowMode.SPACE -> MAX_DESKTOP_WINDOWS
         }
         val ordered = listOfNotNull(focused) + windows.filter { it !== focused }
         for (extra in ordered.drop(capacity)) release(extra)
@@ -398,6 +642,11 @@ class WindowController(private val prefs: Prefs) {
             }
             activeDesktop = front
             launcherScreen = front
+        }
+        if (newMode == WindowMode.SPACE) {
+            frontYaw = 0.0
+            shellYaw = 0.0
+            for (window in windows) fitForSpace(window)
         }
         windows.forEachIndexed { index, window ->
             if (newMode != WindowMode.DESKTOPS) window.slot = index.coerceAtMost(1)
@@ -415,6 +664,10 @@ class WindowController(private val prefs: Prefs) {
      * without it only the frames move (used while dragging, where the picture is stretched).
      */
     fun relayout(commit: Boolean = true) {
+        if (mode == WindowMode.SPACE) {
+            relayoutSpace(commit)
+            return
+        }
         val area = workspace
         val chrome = titleBarHeight
         val scene = sceneSize
@@ -484,8 +737,41 @@ class WindowController(private val prefs: Prefs) {
                 window.bounds = SceneLayout.anchored(viewport, prefs.monoWidth, prefs.monoHeight, prefs.monoAnchor, margin)
                 if (commit) setContent(window, prefs.monoWidth, prefs.monoHeight, prefs.monoDpi)
             }
+            WindowMode.SPACE -> {}
         }
         listener?.onWindowsChanged()
+    }
+
+    private fun relayoutSpace(commit: Boolean) {
+        for (window in windows) if (window.spaceWidth <= 0 || window.spaceHeight <= 0) fitForSpace(window)
+        rebuildSpace()
+        val layout = space
+        for (window in windows) {
+            window.bounds = layout.rect(window.slot)
+            if (commit) setContent(window, window.spaceWidth, window.spaceHeight, prefs.spaceWindowDpi)
+        }
+        listener?.onWindowsChanged()
+    }
+
+    /** Gives a window that comes to the spatial desktop its first size and its place at the end. */
+    private fun fitForSpace(window: VdWindow) {
+        if (window.spaceOrder == 0) window.spaceOrder = (windows.maxOfOrNull { it.spaceOrder } ?: 0) + 1
+        if (window.remote) {
+            window.spaceWidth = window.contentWidth
+            window.spaceHeight = window.contentHeight
+            window.spaceZoom = minOf(1.0, prefs.spaceWindowWidth / window.contentWidth.coerceAtLeast(1).toDouble())
+        } else if (window.spaceWidth <= 0) {
+            window.spaceWidth = prefs.spaceWindowWidth
+            window.spaceHeight = prefs.spaceWindowHeight
+        }
+        // Where windows were put by hand, a new one goes beside the last.
+        val placed = windows.filter { it !== window && it.spaceYaw != null }
+        if (placed.isNotEmpty() && window.spaceYaw == null) {
+            val focal = displayFocal
+            fun half(w: VdWindow) = SpaceArranger.angle(w.spaceWidth * w.spaceZoom * prefs.screenSizeFactor, focal) / 2
+            val last = placed.maxBy { it.spaceYaw!! + half(it) }
+            window.spaceYaw = last.spaceYaw!! + half(last) + half(window) + Math.toRadians(prefs.spaceGap.toDouble())
+        }
     }
 
     /** Where the split divider sits, or null when there is nothing to divide. */
@@ -533,6 +819,7 @@ class WindowController(private val prefs: Prefs) {
             WindowMode.FLOATING -> if (windows.size < MAX_FLOATING) createWindow(0) else focused ?: windows.last()
             // An app opens in a window of its own on the screen the launcher is on, filling it.
             WindowMode.DESKTOPS -> if (windows.size < MAX_DESKTOP_WINDOWS) createWindow(launcherScreen) else focused ?: windows.last()
+            WindowMode.SPACE -> if (windows.size < MAX_DESKTOP_WINDOWS) createWindow(0) else focused ?: windows.last()
         }
     }
 
@@ -543,6 +830,7 @@ class WindowController(private val prefs: Prefs) {
             window.bounds =
                 SceneLayout.cascade(workspace, windows.size, prefs.floatWidth, prefs.floatHeight + titleBarHeight)
         }
+        if (mode == WindowMode.SPACE) placeAfterFocused(window)
         windows += window
         focused = window
         relayout()
@@ -614,7 +902,7 @@ class WindowController(private val prefs: Prefs) {
 
     fun focus(window: VdWindow) {
         if (window !in windows) return
-        val raise = (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) && windows.last() !== window
+        val raise = (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS || mode == WindowMode.SPACE) && windows.last() !== window
         if (focused === window && !raise) return
         focused = window
         if (raise) {
@@ -629,7 +917,7 @@ class WindowController(private val prefs: Prefs) {
         if (windows.size < 2) return
         // Floating windows are kept in stacking order, and focusing moves a window to the top:
         // taking the bottom one each time goes through all of them.
-        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) {
+        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS || mode == WindowMode.SPACE) {
             windows.first()
         } else {
             windows[(windows.indexOf(focused) + 1).mod(windows.size)]
@@ -641,7 +929,7 @@ class WindowController(private val prefs: Prefs) {
     fun focusPrevious() {
         if (windows.size < 2) return
         // The window under the focused one in stacking order, which focusing raises.
-        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS) {
+        val next = if (mode == WindowMode.FLOATING || mode == WindowMode.DESKTOPS || mode == WindowMode.SPACE) {
             windows[windows.size - 2]
         } else {
             windows[(windows.indexOf(focused) - 1).mod(windows.size)]
@@ -768,10 +1056,19 @@ class WindowController(private val prefs: Prefs) {
         if (mode == WindowMode.FLOATING) {
             window.bounds = SceneLayout.cascade(workspace, windows.size, prefs.floatWidth, prefs.floatHeight + titleBarHeight)
         }
+        if (mode == WindowMode.SPACE) placeAfterFocused(window)
         windows += window
         focused = window
         relayout()
         return window
+    }
+
+    /** A new window goes into the row right after the one in use. */
+    private fun placeAfterFocused(window: VdWindow) {
+        val after = focused?.spaceOrder ?: row.lastOrNull()?.spaceOrder ?: 0
+        for (other in windows) if (other.spaceOrder > after) other.spaceOrder++
+        window.spaceOrder = after + 1
+        fitForSpace(window)
     }
 
     /** The computer sends another picture size. */
@@ -779,6 +1076,7 @@ class WindowController(private val prefs: Prefs) {
         if (!window.remote || (window.contentWidth == width && window.contentHeight == height)) return
         window.contentWidth = width.alignDown(2)
         window.contentHeight = height.alignDown(2)
+        if (spatial) fitForSpace(window)
         listener?.onWindowContentResized(window)
         relayout()
     }
@@ -850,6 +1148,22 @@ class WindowController(private val prefs: Prefs) {
         private const val SPLIT_GAP_DP = 8f
         private const val MONO_MARGIN_DP = 12f
         private const val MIN_CONTENT_EDGE = 200
+
+        // Keys of the shell's planes, and where those of windows begin.
+        const val HOME = 1
+        const val DOCK = 2
+        const val PANEL = 3
+        const val TOAST = 4
+        const val WINDOWS = 100
+
+        private const val SPACE_BAR_DP = 26f
+        private const val SHELL_MARGIN_DP = 12f
+        private const val MIN_SPACE_WIDTH = 480
+        private const val MAX_SPACE_WIDTH = 3200
+        private const val MIN_SPACE_HEIGHT = 360
+        private const val MAX_SPACE_HEIGHT = 1800
+        private val MAX_YAW = Math.toRadians(170.0)
+        private val MAX_PITCH = Math.toRadians(60.0)
         private const val MIN_DPI = 80
         private const val MAX_DPI = 640
     }

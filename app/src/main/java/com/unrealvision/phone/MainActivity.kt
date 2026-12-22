@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.unrealvision.R
@@ -36,9 +38,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui.forPhone(this)
         column = ui.column()
-        column.setPadding(ui.dp(D.GUTTER), ui.dp(D.SPACE), ui.dp(D.GUTTER), ui.dp(D.END))
+        column.setPadding(ui.dp(D.SPACE), ui.dp(D.INSET), ui.dp(D.SPACE), ui.dp(D.END))
         val scroll = ScrollView(this)
         scroll.id = android.R.id.list
+        scroll.isVerticalScrollBarEnabled = false
         scroll.addView(column)
         ui.install(this, scroll)
     }
@@ -72,45 +75,47 @@ class MainActivity : Activity() {
 
     private fun rebuild() {
         column.removeAllViews()
+        list = null
         val running = VisionSession.active
         val mast = ui.row()
         mast.addView(ui.label("Unreal Vision", D.TITLE, bold = true), ui.lp(0, Ui.WRAP, 1f))
         mast.addView(ui.icon(R.drawable.uv_settings, "Настройки") {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
-        column.addView(mast, ui.lp(Ui.MATCH))
-        val subtitle = ui.label("Экран, окна и управление для очков Nreal / XREAL Air", D.SMALL, ui.p.TEXT_DIM)
-        subtitle.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
-        column.addView(subtitle,
-            ui.lp(Ui.MATCH, bottom = D.SPACE, top = D.TINY))
+        column.addView(mast, ui.lp(Ui.MATCH, left = D.TINY, bottom = D.SPACE))
         addGlassesItem()
-        val launch = ui.button(if (running) "Открыть пульт" else "Запустить", true, D.LEAD) { openController() }
-        launch.setCompoundDrawables(null, null, ui.glyph(R.drawable.uv_play, ui.p.INK), null)
-        launch.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
-        ui.pad(launch, D.GUTTER, D.INSET)
-        val controls = if (ui.compact) ui.column() else ui.row()
-        controls.addView(launch, if (ui.compact) ui.lp(Ui.MATCH) else ui.lp(0, Ui.WRAP, 1f))
-        if (running) controls.addView(ui.button("Остановить") { VisionSession.stop() }.apply {
-            setTextColor(ui.p.DANGER)
-        }, if (ui.compact) ui.lp(Ui.MATCH, top = D.GAP) else ui.lp(left = D.GAP))
-        column.addView(controls, ui.lp(Ui.MATCH, top = D.GAP, bottom = D.SPACE))
-        addMultiDisplayItem()
+
+        val launch = ui.button(if (running) "Открыть пульт" else "Начать", true, D.LEAD) { openController() }
+        column.addView(launch, ui.lp(Ui.MATCH, top = D.SPACE))
+        if (running) {
+            column.addView(ui.button("Остановить") { VisionSession.stop() }.apply { setTextColor(ui.p.DANGER) }, ui.lp(Ui.MATCH, top = D.GAP))
+        }
+
+        section("Ещё")
         addVrItem()
-        addPcItem()
+        addMultiDisplayItem()
+
+        section("Готовность")
         addAccessItem()
         addUsbItem()
         addAccessibilityItem()
         addOverlayItem()
         addNotificationItem()
-
         column.addView(
             ui.label(
-                "Минимум для работы — подключённые очки и один из способов управления: встроенный доступ (все режимы, " +
-                    "выключение панели телефона) или служба специальных возможностей (прямой режим).",
+                "Чтобы начать, хватит очков и встроенного доступа. Остальное добавляет удобства.",
                 D.CAPTION, ui.p.TEXT_DIM,
             ),
-            ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT),
+            ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT, left = D.SPACE, right = D.SPACE),
         )
+    }
+
+    /** The card the next rows go on. */
+    private var list: LinearLayout? = null
+
+    private fun section(title: String) {
+        list = null
+        column.addView(ui.label(title, D.HEAD, bold = true), ui.lp(Ui.MATCH, left = D.TINY, top = D.SECTION, bottom = D.INSET))
     }
 
     private fun openController() {
@@ -123,14 +128,14 @@ class MainActivity : Activity() {
         val display = VisionSession.glassesDisplay
         if (display == null) {
             item(
-                Level.MISSING, "Очки",
-                "Не найдены. Подключите очки к USB-C; порт телефона должен уметь выводить видео (DisplayPort Alt Mode).",
+                Level.MISSING, GLASSES,
+                "Вставьте кабель очков в USB-C телефона. Подойдёт порт, который умеет выводить видео.",
             )
         } else {
             val size = VisionSession.displaySize
             item(
-                Level.OK, "Очки",
-                "Экран ${size.width}×${size.height}, ${VisionSession.displayRefreshRate.roundToInt()} Гц",
+                Level.OK, GLASSES,
+                "${size.width}×${size.height}, ${VisionSession.displayRefreshRate.roundToInt()} Гц",
             )
         }
     }
@@ -144,18 +149,18 @@ class MainActivity : Activity() {
                     usb.firmware?.takeIf { it.isNotEmpty() }?.let { "прошивка $it" },
                     usb.displayMode?.let { "${it.width}×${it.height} @ ${it.refreshRate} Гц" },
                 )
-                item(Level.OK, "Управление очками по USB", details.joinToString(", "))
+                item(Level.OK, "Связь с очками", details.joinToString(", "))
             }
             !usb.isPresent -> item(
-                Level.INFO, "Управление очками по USB",
-                "Очки не видны как USB-устройство. Нужно для переключения 120 Гц, 3D-режима и гироскопа очков.",
+                Level.INFO, "Связь с очками",
+                "Появится, когда очки подключены: 120 Гц, объём и повороты головы.",
             )
-            usb.hasPermission() -> item(Level.OPTIONAL, "Управление очками по USB", "Доступ есть, подключение…", "Подключить") {
+            usb.hasPermission() -> item(Level.OPTIONAL, "Связь с очками", "Доступ есть, подключение…", "Подключить") {
                 usb.connect()
             }
             else -> item(
-                Level.OPTIONAL, "Управление очками по USB",
-                "Разрешите доступ, чтобы приложение переключало 120 Гц и 3D-режим.", "Разрешить",
+                Level.OPTIONAL, "Связь с очками",
+                "Для 120 Гц, объёма и поворотов головы.", "Разрешить",
             ) { usb.requestPermission() }
         }
     }
@@ -167,28 +172,26 @@ class MainActivity : Activity() {
             PrivilegedClient.State.READY -> if (PrivilegedClient.isUsbDebuggingOn) {
                 item(
                     Level.OK, title,
-                    "Работает: виртуальные экраны, окна, стабилизация, ввод в любые приложения, выключение панели телефона.",
+                    "Работает.",
                     "Подробнее", open,
                 )
             } else {
                 item(
                     Level.OPTIONAL, title,
-                    "Работает, но «Отладка по USB» выключена: доступ пропадёт, как только телефон потеряет Wi‑Fi.",
+                    "Работает, но без «Отладки по USB» пропадёт вместе с Wi‑Fi.",
                     "Исправить", open,
                 )
             }
             PrivilegedClient.State.STARTING -> item(Level.OPTIONAL, title, "Запуск служебного процесса…", "Журнал", open)
             PrivilegedClient.State.STOPPED -> item(
                 Level.OPTIONAL, title,
-                (PrivilegedClient.lastError ?: "Настроен, но служебный процесс не запущен (так бывает после перезагрузки).") +
-                    "\nЗапуск и журнал — на экране доступа.",
+                PrivilegedClient.lastError ?: "Настроен, но не запущен. Так бывает после перезагрузки.",
                 "Открыть", open,
             )
             PrivilegedClient.State.UNPAIRED -> item(
                 Level.OPTIONAL, title,
                 PrivilegedClient.lastError
-                    ?: ("Нужен для виртуальных экранов, окон, сплита, мини-окна, стабилизации и настоящего выключения " +
-                        "экрана телефона. Настраивается один раз, прямо здесь — без компьютера и других приложений."),
+                    ?: "Открывает приложения в окнах. Настраивается один раз, без компьютера.",
                 "Настроить", open,
             )
         }
@@ -198,9 +201,9 @@ class MainActivity : Activity() {
         val prefs = VisionSession.prefs
         val on = prefs.windowMode == com.unrealvision.WindowMode.DESKTOPS
         item(
-            if (on) Level.OK else Level.OPTIONAL, "Мультидисплей",
-            if (on) "Включён: ${prefs.desktopCount} экр., ${prefs.desktopArrangement.label.lowercase()}. Окна, панель задач, курсор между экранами."
-            else "Несколько виртуальных экранов вокруг вас, как мониторы у компьютера. Выберите их число, расположение и форму.",
+            if (on) Level.OK else Level.INFO, "Мониторы",
+            if (on) "Включены: ${prefs.desktopCount}, ${prefs.desktopArrangement.label.lowercase()}"
+            else "До шести виртуальных экранов с панелью задач — вместо «Пространства».",
             "Экраны",
         ) { startActivity(Intent(this, MultiDisplayActivity::class.java)) }
     }
@@ -208,37 +211,23 @@ class MainActivity : Activity() {
     private fun addVrItem() {
         val playing = com.unrealvision.vr.VrPlayback.active
         item(
-            if (playing) Level.OK else Level.OPTIONAL, "VR-плеер",
+            if (playing) Level.OK else Level.INFO, "VR-плеер",
             if (playing) "Играет: ${com.unrealvision.vr.VrPlayback.title}"
-            else "3D-фильмы (SBS, верх-низ), видео 360° и VR180 с поворотом головы — из файлов на телефоне или по ссылке.",
+            else "3D-фильмы, видео 360° и VR180 — оглядывайтесь.",
             if (playing) "Пульт" else "Открыть",
         ) { startActivity(Intent(this, VrPlayerActivity::class.java)) }
-    }
-
-    private fun addPcItem() {
-        val link = com.unrealvision.session.PcLink
-        val on = link.connected
-        item(
-            if (on) Level.OK else Level.OPTIONAL, "Компьютер",
-            if (on) "Подключён: ${link.host?.name ?: ""}${if (link.steamVr) " (SteamVR)" else ""}."
-            else "Очки как монитор для Windows-ПК — дополнительный или основной, по Wi‑Fi или кабелю, со звуком и мышью. И первый шаг к SteamVR.",
-            if (on) "Управление" else "Подключить",
-        ) { startActivity(Intent(this, PcActivity::class.java)) }
     }
 
     private fun addAccessibilityItem() {
         if (VisionAccessibilityService.instance != null) {
             item(
-                Level.OK, "Служба специальных возможностей",
-                "Включена: курсор поверх приложений, кнопки громкости, Bluetooth-мышь, жесты без встроенного доступа.",
+                Level.OK, "Специальные возможности",
+                "Кнопки громкости и мышь управляют курсором.",
             )
         } else {
             item(
-                Level.OPTIONAL, "Служба специальных возможностей",
-                "Курсор поверх приложений, кнопки громкости как кнопки мыши, Bluetooth-мышь для очков и запасной способ " +
-                    "управления без встроенного доступа. " +
-                    "Если Android пишет «Настройка с ограниченным доступом»: откройте «О приложении» → ⋮ → " +
-                    "«Разрешить настройки с ограниченным доступом» и включите службу ещё раз.",
+                Level.OPTIONAL, "Специальные возможности",
+                "Для мыши и кнопок громкости. Если Android не даёт включить: «О приложении» → ⋮ → разрешить настройки с ограниченным доступом.",
                 "Включить",
             ) { startSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
@@ -246,11 +235,11 @@ class MainActivity : Activity() {
 
     private fun addOverlayItem() {
         if (Settings.canDrawOverlays(this)) {
-            item(Level.OK, "Поверх других приложений", "Разрешено: курсор виден над приложениями в прямом режиме.")
+            item(Level.OK, "Поверх приложений", "Курсор виден и в прямом выводе.")
         } else {
             item(
-                Level.OPTIONAL, "Поверх других приложений",
-                "Нужно, чтобы рисовать курсор над приложениями, если служба специальных возможностей выключена.",
+                Level.OPTIONAL, "Поверх приложений",
+                "Чтобы курсор был виден в прямом выводе.",
                 "Разрешить",
             ) {
                 startSafely(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -263,66 +252,74 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
         item(
             Level.OPTIONAL, "Уведомления",
-            "Через уведомление можно вернуться к пульту, включить экран и остановить вывод.", "Разрешить",
+            "Быстрый возврат к пульту и включение экрана.", "Разрешить",
         ) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
     }
 
+    /**
+     * A row: what it is, how it stands, and what a tap on it does. Things that are in place are
+     * only ticked off; whatever wants doing says so on the right.
+     */
     private fun item(level: Level, title: String, text: String, actionText: String? = null, action: (() -> Unit)? = null) {
-        val color = when (level) {
-            Level.OK -> ui.p.OK
-            Level.MISSING -> ui.p.DANGER
-            Level.OPTIONAL -> ui.p.WARN
-            Level.INFO -> ui.p.TEXT_DIM
-        }
-        val symbol = when (level) {
-            Level.OK -> R.drawable.uv_check
-            Level.MISSING -> R.drawable.uv_warning
-            Level.OPTIONAL, Level.INFO -> R.drawable.uv_info
-        }
-        if (title == "Очки") {
-            val plate = ui.column()
-            plate.background = ui.rounded(Palette.PANEL, D.PLATE, Palette.STROKE)
-            val portrait = android.widget.ImageView(this)
-            portrait.setImageResource(R.drawable.uv_air)
-            portrait.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            portrait.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            plate.addView(portrait, ui.lp(Ui.MATCH, if (ui.short) D.HERO_LOW else D.HERO))
-            val connected = level == Level.OK
-            val headline = ui.label(title, D.LEAD, Palette.TEXT, bold = true)
-            headline.setCompoundDrawables(ui.glyph(symbol, if (connected) Palette.night.OK else Palette.night.WARN), null, null, null)
-            headline.compoundDrawablePadding = ui.dp(D.GAP)
-            plate.addView(headline, ui.lp(Ui.MATCH, left = D.GUTTER, right = D.GUTTER))
-            val detail = ui.label(text, D.SMALL, Palette.TEXT_DIM)
-            if (connected) detail.typeface = D.digits
-            plate.addView(detail, ui.lp(Ui.MATCH, top = D.TINY, left = D.GUTTER, right = D.GUTTER, bottom = D.GUTTER))
-            column.addView(plate, ui.lp(Ui.MATCH))
+        if (title == GLASSES) {
+            addHero(level == Level.OK, text)
             return
         }
-
-        val block = ui.column()
-        val header = ui.label(title, D.LEAD, bold = true)
-        header.setCompoundDrawables(ui.glyph(if (title == "Мультидисплей") R.drawable.uv_displays else symbol, color), null, null, null)
-        header.compoundDrawablePadding = ui.dp(D.INSET)
-        block.addView(header, ui.lp(Ui.MATCH))
-        block.addView(ui.label(text, D.SMALL, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.GAP, left = D.END))
-        if (actionText != null && action != null) {
-            val button = ui.button(actionText, size = D.SMALL, onClick = action)
-            button.setTextColor(ui.p.ACCENT)
-            if (title == "Мультидисплей" || title == ACCESS_TITLE) {
-                val shared = if (title == ACCESS_TITLE) AccessSetupActivity::class.java else MultiDisplayActivity::class.java
-                val target = if (title == ACCESS_TITLE) header else button
-                target.transitionName = if (title == ACCESS_TITLE) "accessTitle" else "panelTitle"
-                button.setOnClickListener {
-                    ui.feedback(it)
-                    val options = android.app.ActivityOptions.makeSceneTransitionAnimation(this, target, target.transitionName)
-                    startActivity(Intent(this, shared), options.toBundle())
-                }
-                block.setOnClickListener { button.performClick() }
-            }
-            block.addView(button, ui.lp(top = D.GAP, left = D.END))
+        val card = list ?: ui.column().also {
+            it.background = ui.rounded(ui.p.CARD, D.PLATE)
+            column.addView(it, ui.lp(Ui.MATCH))
+            list = it
         }
-        column.addView(block, ui.lp(Ui.MATCH, top = D.SPACE, bottom = D.SPACE))
-        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP))
+        if (card.childCount > 0) card.addView(ui.rule(), LinearLayout.LayoutParams(Ui.MATCH, 1).also { it.leftMargin = ui.dp(62) })
+        val row = ui.row()
+        ui.pad(row, D.SPACE, D.INSET)
+        val (icon, tint) = BADGES[title] ?: (R.drawable.uv_info to 0xFF6C7486.toInt())
+        row.addView(ui.badge(icon, tint), ui.lp(32, 32))
+        val words = ui.column()
+        words.addView(ui.label(title, D.BODY, bold = true))
+        // What is in order needs no explanation.
+        val settled = level == Level.OK && title != ACCESS_TITLE
+        words.addView(ui.label(text, D.CAPTION, ui.p.TEXT_DIM).also { if (settled) it.maxLines = 2 }, ui.lp(Ui.MATCH, top = D.FINE))
+        row.addView(words, ui.lp(0, Ui.WRAP, 1f, left = D.OFFSET, right = D.GAP))
+        if (level == Level.OK || action == null) {
+            val mark = ImageView(this)
+            val (symbol, color) = when (level) {
+                Level.OK -> R.drawable.uv_check to ui.p.OK
+                Level.MISSING -> R.drawable.uv_warning to ui.p.DANGER
+                else -> R.drawable.uv_minus to ui.p.TEXT_FAINT
+            }
+            mark.setImageDrawable(ui.glyph(symbol, color, 18))
+            row.addView(mark)
+        } else if (level == Level.INFO) {
+            val arrow = ImageView(this)
+            arrow.setImageDrawable(ui.glyph(R.drawable.uv_forward, ui.p.TEXT_FAINT, 14))
+            row.addView(arrow)
+        } else {
+            row.addView(ui.label(actionText ?: "", D.SMALL, ui.p.ACCENT, bold = true))
+        }
+        if (action != null) {
+            row.contentDescription = "$title. $text"
+            row.background = ui.pressable(0, ui.p.CARD_PRESSED, D.PLATE)
+            ui.action(row, action)
+        }
+        card.addView(row, ui.lp(Ui.MATCH))
+    }
+
+    private fun addHero(connected: Boolean, text: String) {
+        val plate = FrameLayout(this)
+        plate.clipToOutline = true
+        plate.background = ui.rounded(0xFF0E0B18.toInt(), D.WINDOW)
+        val hero = ui.dp(if (ui.short) D.HERO_LOW else D.HERO)
+        plate.addView(HeroView(this, ui), FrameLayout.LayoutParams(Ui.MATCH, hero + ui.dp(104)))
+        val words = ui.column()
+        ui.pad(words, D.GUTTER, D.SPACE)
+        val headline = ui.label(if (connected) "Очки подключены" else "Подключите очки", D.LEAD, Palette.WHITE, bold = true)
+        headline.setCompoundDrawables(ui.glyph(if (connected) R.drawable.uv_check else R.drawable.uv_glasses, if (connected) Palette.night.OK else Palette.WHITE, 20), null, null, null)
+        headline.compoundDrawablePadding = ui.dp(D.GAP)
+        words.addView(headline)
+        words.addView(ui.label(text, D.SMALL, 0xCCFFFFFF.toInt()), ui.lp(Ui.MATCH, top = D.TINY))
+        plate.addView(words, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, android.view.Gravity.BOTTOM))
+        column.addView(plate, ui.lp(Ui.MATCH))
     }
 
     private fun openUrl(url: String) = startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -337,5 +334,17 @@ class MainActivity : Activity() {
 
     private companion object {
         const val ACCESS_TITLE = "Встроенный доступ"
+        const val GLASSES = "Очки"
+
+        /** The symbol and colour each row is known by. */
+        val BADGES = mapOf(
+            "VR-плеер" to (R.drawable.uv_headset to 0xFFE0457B.toInt()),
+            "Мониторы" to (R.drawable.uv_displays to 0xFF4B7BFF.toInt()),
+            ACCESS_TITLE to (R.drawable.uv_shield to 0xFF2BB673.toInt()),
+            "Связь с очками" to (R.drawable.uv_plug to 0xFFFF8A34.toInt()),
+            "Специальные возможности" to (R.drawable.uv_air to 0xFF7A6BF2.toInt()),
+            "Поверх приложений" to (R.drawable.uv_stack to 0xFF14A8C4.toInt()),
+            "Уведомления" to (R.drawable.uv_info to 0xFFE5534B.toInt()),
+        )
     }
 }

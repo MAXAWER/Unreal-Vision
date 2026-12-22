@@ -55,7 +55,22 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
     }
 
     /** True while the scene's warp is drawn here rather than by the scene itself. */
-    val takesWarp: Boolean get() = split != Video3d.OFF && !content.isEmpty
+    val takesWarp: Boolean get() = splitting && !onPlane
+
+    private val splitting: Boolean get() = split != Video3d.OFF && !content.isEmpty
+
+    /** The split window hangs on a plane of its own, drawn through [plane] by the scene. */
+    private var onPlane = false
+    private val plane = Matrix()
+    private val unplane = Matrix()
+    private val outline = android.graphics.Path()
+
+    /** Where the split window's plane is this frame: canvas pixels to display pixels. */
+    fun setPlane(values: FloatArray) {
+        if (!onPlane || !splitting) return
+        plane.setValues(values)
+        invalidate()
+    }
 
     init {
         setBackgroundColor(Palette.BLACK)
@@ -77,10 +92,12 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
      * Shows the window part [rect] (scene pixels; null for none) as a [format] 3D video, the
      * eyes swapped with [swapEyes].
      */
-    fun setSplit(format: Video3d, swapEyes: Boolean, rect: RectF?) {
+    fun setSplit(format: Video3d, swapEyes: Boolean, rect: RectF?, planar: Boolean = false) {
         val before = takesWarp
+        val planeBefore = onPlane
+        onPlane = planar
         val target = if (format == Video3d.OFF || rect == null || rect.isEmpty) Video3d.OFF else format
-        if (target == split && swapEyes == swap && (rect == null || rect == content)) return
+        if (target == split && swapEyes == swap && planeBefore == planar && (rect == null || rect == content)) return
         split = target
         swap = swapEyes
         if (rect == null || target == Video3d.OFF) content.setEmpty() else content.set(rect)
@@ -136,7 +153,7 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (immersive != null || (!stereo && !takesWarp)) {
+        if (immersive != null || (!stereo && !splitting)) {
             super.dispatchDraw(canvas)
             return
         }
@@ -156,9 +173,45 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
         }
     }
 
+    /**
+     * The window on its plane again, showing only this eye's half of the picture. The scene draws
+     * a point p of the canvas at M·p, M being the plane's matrix; the half is wanted at M·S·p, S
+     * stretching it over the window. So the whole scene is drawn once more through M·S·M⁻¹, and
+     * only where the window is.
+     */
+    private fun drawPlaneSplit(canvas: Canvas, eye: Int) {
+        if (!plane.invert(unplane)) return
+        eyeSplit(eye)
+        outline.reset()
+        outline.addRect(content, android.graphics.Path.Direction.CW)
+        outline.transform(plane)
+        val save = canvas.save()
+        canvas.translate(-location[0].toFloat(), -location[1].toFloat())
+        canvas.clipPath(outline)
+        canvas.concat(plane)
+        canvas.concat(splitMatrix)
+        canvas.concat(unplane)
+        canvas.translate(location[0].toFloat(), location[1].toFloat())
+        drawChild(canvas, scene, drawingTime)
+        canvas.restoreToCount(save)
+    }
+
+    /** Sets [splitMatrix] to stretch [eye]'s part of the window over all of it. */
+    private fun eyeSplit(eye: Int) {
+        val part = Stereo3d.sourceRect(split, eye, swap)
+        source.set(
+            content.left + part[0] * content.width(),
+            content.top + part[1] * content.height(),
+            content.left + part[2] * content.width(),
+            content.top + part[3] * content.height(),
+        )
+        splitMatrix.setRectToRect(source, content, Matrix.ScaleToFit.FILL)
+    }
+
     private fun drawEye(canvas: Canvas, eye: Int) {
         if (!takesWarp) {
             drawChild(canvas, scene, drawingTime)
+            if (splitting) drawPlaneSplit(canvas, eye)
             return
         }
         val warp = sceneWarp ?: plain.also {
@@ -172,14 +225,7 @@ class StereoFrame(context: Context, val scene: GlassesScene) : FrameLayout(conte
         drawChild(canvas, scene, drawingTime)
         canvas.restoreToCount(save)
 
-        val part = Stereo3d.sourceRect(split, eye, swap)
-        source.set(
-            content.left + part[0] * content.width(),
-            content.top + part[1] * content.height(),
-            content.left + part[2] * content.width(),
-            content.top + part[3] * content.height(),
-        )
-        splitMatrix.setRectToRect(source, content, Matrix.ScaleToFit.FILL)
+        eyeSplit(eye)
         save = canvas.save()
         canvas.translate(-location[0].toFloat(), -location[1].toFloat())
         canvas.concat(warp)

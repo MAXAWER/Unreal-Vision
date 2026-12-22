@@ -8,7 +8,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
-import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import com.unrealvision.Prefs
 import com.unrealvision.WindowMode
@@ -17,6 +17,7 @@ import com.unrealvision.core.layout.ScreenLayout
 import com.unrealvision.core.layout.ScreenShape
 import com.unrealvision.core.layout.ScreenSpec
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.scene.VdWindow
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import kotlin.math.atan
@@ -28,24 +29,30 @@ import kotlin.math.atan
  */
 @SuppressLint("ViewConstructor")
 class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs: Prefs) : ScrollView(context) {
-    private val column = ui.column()
+    private val form = Form(ui)
+    private val stage = FrameLayout(context)
     var selected = VisionSession.windows.primaryScreen
-    private var lastView: List<Any?>? = null
-    private val listener: () -> Unit = { rebuild() }
-    private var rebuildPending = false
+        set(value) {
+            field = value
+            sync()
+        }
+    private var shape: List<Any?>? = null
+    private var drawn: List<Any?>? = null
+    private val listener: () -> Unit = { schedule() }
+    private var pending = false
 
     init {
-        isFillViewport = true
-        column.setPadding(0, 0, 0, ui.dp(D.END))
-        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        rebuild()
+        isVerticalScrollBarEnabled = false
+        form.column.setPadding(0, 0, 0, ui.dp(D.END))
+        addView(form.column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        sync()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         prefs.addListener(listener)
         VisionSession.addListener(listener)
-        rebuild()
+        sync()
     }
 
     override fun onDetachedFromWindow() {
@@ -54,210 +61,118 @@ class MultiDisplayPanel(context: Context, private val ui: Ui, private val prefs:
         super.onDetachedFromWindow()
     }
 
-    private fun rebuild() {
-        if (rebuildPending) return
-        rebuildPending = true
+    private fun schedule() {
+        if (pending) return
+        pending = true
         post {
-            rebuildPending = false
-            if (isAttachedToWindow) build()
+            pending = false
+            if (isAttachedToWindow) sync()
         }
     }
 
-    private fun build() {
-        val windows = VisionSession.windows
-        val live = VisionSession.canNavigateDesktops
-        val active = if (live) windows.activeDesktop else -1
-        val focused = windows.focused
-        val model = listOf(prefs.desktopCount, prefs.desktopArrangement, prefs.desktopScreensText,
-            prefs.desktopPrimary, prefs.desktopGap, prefs.glassesFov, prefs.desktopTaskbar, prefs.desktopBringToFront,
-            prefs.windowMode, selected, windows.displaySize, VisionSession.glassesDisplay != null, active, PrivilegedClient.isReady, focused?.key,
-            focused?.title, focused?.slot, windows.windows.map { Triple(it.key, it.slot, it.title) })
-        if (model == lastView) return
-        lastView = model
-        column.removeAllViews()
-        val count = prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
-        val specs = prefs.desktopScreens
-        selected = selected.coerceIn(0, count - 1)
-        val on = VisionSession.prefs.windowMode == WindowMode.DESKTOPS
-        val primary = prefs.desktopPrimary.takeIf { it in 0 until count } ?: ((count - 1) / 2)
+    private val count get() = prefs.desktopCount.coerceIn(1, ScreenLayout.MAX_SCREENS)
+    private val primary get() = prefs.desktopPrimary.takeIf { it in 0 until count } ?: ((count - 1) / 2)
+    private val on get() = prefs.windowMode == WindowMode.DESKTOPS
+    private val spec get() = prefs.desktopScreens[selected]
 
-        column.addView(ui.label("Мультидисплей", D.HEAD, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.TINY))
-        column.addView(
-            ui.label(
-                if (on) "Включён: $count ${screensWord(count)}, ${prefs.desktopArrangement.label.lowercase()}."
-                else "Выключен. Настройте экраны и нажмите «Включить».",
-                D.CAPTION, if (on) ui.p.OK else ui.p.TEXT_DIM,
-            ),
-            ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.COMPACT),
+    private fun edit(change: (ScreenSpec) -> ScreenSpec) {
+        val index = selected
+        prefs.desktopScreens = prefs.desktopScreens.toMutableList().also { it[index] = change(it[index]) }
+    }
+
+    /** Lays the rows out anew only when there are others to show; otherwise only their values change. */
+    private fun sync() {
+        if (selected !in 0 until count) {
+            selected = selected.coerceIn(0, count - 1)
+            return
+        }
+        val windows = VisionSession.windows
+        val live = VisionSession.canNavigateDesktops && !windows.spatial
+        val focused = windows.focused.takeIf { live }
+        val names = if (live) windows.windowsOn(selected).joinToString(", ") { it.title.ifEmpty { "Окно" } }.ifEmpty { "Пусто" } else null
+        val next = listOf(count, selected, primary, on, live, names, focused?.key, focused?.slot, PrivilegedClient.isReady, VisionSession.glassesDisplay != null)
+        if (next != shape) {
+            shape = next
+            form.clear()
+            build(names, focused)
+        }
+        draw(if (live) windows.activeDesktop else -1)
+        form.refresh()
+    }
+
+    private fun draw(active: Int) {
+        val windows = VisionSession.windows
+        val next = listOf(prefs.desktopScreensText, prefs.desktopArrangement, prefs.desktopGap, prefs.glassesFov, count, selected, primary, active, windows.displaySize)
+        if (next == drawn && stage.childCount > 0) return
+        drawn = next
+        stage.removeAllViews()
+        stage.addView(ArrangementPreview(context, ui, windows.screens, primary, selected, active, windows.focal, windows.screenGapAngle) { selected = it })
+    }
+
+    private fun build(names: String?, focused: VdWindow?) {
+        val windows = VisionSession.windows
+        form.title("Мониторы")
+        form.add(stage, ui.lp(Ui.MATCH, D.MAP, bottom = D.INSET))
+        if (on) {
+            val actions = ui.row()
+            if (names != null) actions.addView(ui.button("По центру") { VisionSession.recenterPrimary() }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
+            actions.addView(ui.button("Выключить") {
+                val back = prefs.desktopPreviousMode.takeIf { it != WindowMode.DESKTOPS } ?: WindowMode.SPACE
+                VisionSession.setMode(back)
+            }.also { it.setTextColor(ui.p.DANGER) }, ui.lp(0, Ui.WRAP, 1f))
+            form.add(actions, ui.lp(Ui.MATCH))
+        } else {
+            form.add(ui.button("Включить мониторы", accent = true) {
+                if (PrivilegedClient.isReady) VisionSession.setMode(WindowMode.DESKTOPS)
+                else VisionSession.showMessage("Сначала настройте встроенный доступ — он на главном экране приложения.")
+            }, ui.lp(Ui.MATCH))
+        }
+        form.note(
+            when {
+                on && !PrivilegedClient.isReady -> "Мониторы ждут встроенный доступ, пока работает прямой вывод."
+                on && VisionSession.glassesDisplay == null -> "Включены. Появятся, когда подключите очки."
+                else -> "Пунктир — то, что очки показывают сразу. Остальное увидите, повернув голову."
+            },
         )
 
-        val preview = ArrangementPreview(context, ui, windows.screens, primary, selected, active,
-            windows.focal, windows.screenGapAngle) { index ->
-            selected = index
-            build()
-        }
-        column.addView(preview, ui.lp(Ui.MATCH, D.MAP, bottom = D.GAP))
-        if (count > 1) {
-            chips((0 until count).map { "${it + 1}" to it }, selected) {
-                selected = it
-                build()
+        form.choice("Сколько", (1..ScreenLayout.MAX_SCREENS).map { "$it" to it }, { count }) { next ->
+            prefs.batch {
+                desktopScreens = ScreenSpec.fit(desktopScreens, next)
+                desktopCount = next
+                if (desktopPrimary >= next) desktopPrimary = -1
             }
         }
-        if (live) {
-            val names = windows.windowsOn(selected).joinToString(" · ") { it.title.ifEmpty { "Окно" } }.ifEmpty { "пусто" }
-            note("Экран ${selected + 1} · $names")
-            note("Экран ${active + 1} · курсор здесь")
-            val jumps = ui.flow()
-            jumps.addView(ui.button("Показать", true) { VisionSession.visitDesktop(selected) })
-            jumps.addView(ui.button("Открыть здесь") { VisionSession.visitDesktop(selected, apps = true) })
+        form.choice("Как стоят", Arrangement.entries.map { it.label to it }, { prefs.desktopArrangement }) { prefs.desktopArrangement = it }
+        form.slider("Промежуток", 0..15, 1, { "$it°" }, { prefs.desktopGap }) { prefs.desktopGap = it }
+        form.gap()
+
+        form.heading(if (count == 1) "Экран" else "Экран ${selected + 1}" + if (selected == primary) " — главный" else "")
+        if (count > 1) form.choice("Какой настроить", (0 until count).map { "${it + 1}" to it }, { selected }) { selected = it }
+        form.choice("Форма", ScreenShape.entries.map { it.label to it }, { spec.shape }) { shape -> edit { it.copy(shape = shape) } }
+        form.slider("Высота", ScreenSpec.MIN_SIZE..ScreenSpec.MAX_SIZE, 10, { "$it %" }, { spec.sizePercent }) { size -> edit { it.copy(sizePercent = size) } }
+        if (count > 1) {
+            if (selected != primary) form.action("Сделать главным") { prefs.desktopPrimary = selected }
+            form.action("Остальным такой же") { prefs.desktopScreens = List(count) { spec } }
+        }
+        if (names != null) {
+            form.readout("Сейчас на нём") { names }
+            form.action("Показать") { VisionSession.visitDesktop(selected) }
+            form.action("Открыть приложение здесь") { VisionSession.visitDesktop(selected, apps = true) }
             if (focused != null && focused.slot != selected) {
-                jumps.addView(ui.button("Перенести · ${focused.title.ifEmpty { "Окно" }}") {
+                form.action("Перенести сюда: ${focused.title.ifEmpty { "Окно" }}") {
                     if (focused in windows.windows && VisionSession.canNavigateDesktops) {
                         windows.moveToScreen(focused, selected)
                         VisionSession.activateWindow(focused)
                         VisionSession.showDesktop(selected)
                     }
-                })
-            }
-            column.addView(jumps, ui.lp(Ui.MATCH, bottom = D.GAP))
-        }
-        if (on && !PrivilegedClient.isReady) note("Выбранный режим ждёт встроенный доступ — пока работает прямой вывод.")
-        if (on && VisionSession.glassesDisplay == null) note("Очки не подключены")
-        note("Так экраны стоят вокруг вас; пунктир — то, что очки показывают сразу. Нажмите на экран, чтобы настроить его.")
-        addModeActions(on)
-
-        label("Количество экранов")
-        chips((1..ScreenLayout.MAX_SCREENS).map { "$it" to it }, count) { next ->
-            prefs.batch {
-                desktopScreens = ScreenSpec.fit(specs, next)
-                desktopCount = next
-                if (desktopPrimary >= next) desktopPrimary = -1
+                }
             }
         }
+        form.note("Главный стоит прямо перед вами. 9:16 удобен для чатов и лент, 21:9 — для работы вширь.")
 
-        label("Расположение")
-        chips(Arrangement.entries.map { it.label to it }, prefs.desktopArrangement) { prefs.desktopArrangement = it }
-
-        stepper("Промежуток между экранами", "${prefs.desktopGap}°", {
-            prefs.desktopGap = (prefs.desktopGap - 1).coerceAtLeast(0)
-        }) { prefs.desktopGap = (prefs.desktopGap + 1).coerceAtMost(15) }
-
-        // The selected screen.
-        label("Экран ${selected + 1}" + if (selected == primary) " — главный" else "")
-        chips((0 until count).map { "${it + 1}" to it }, selected) {
-            selected = it
-            build()
-        }
-        val spec = specs[selected]
-        chips(ScreenShape.entries.map { it.label to it }, spec.shape) { shape ->
-            prefs.desktopScreens = specs.toMutableList().also { it[selected] = spec.copy(shape = shape) }
-        }
-        stepper("Размер (высота от поля зрения)", "${spec.sizePercent} %", {
-            prefs.desktopScreens = specs.toMutableList().also {
-                it[selected] = spec.copy(sizePercent = (spec.sizePercent - 10).coerceAtLeast(ScreenSpec.MIN_SIZE))
-            }
-        }) {
-            prefs.desktopScreens = specs.toMutableList().also {
-                it[selected] = spec.copy(sizePercent = (spec.sizePercent + 10).coerceAtMost(ScreenSpec.MAX_SIZE))
-            }
-        }
-        val row = ui.flow()
-        row.addView(ui.button("Сделать главным", size = D.CAPTION) { prefs.desktopPrimary = selected })
-        row.addView(ui.button("Всем такой же", size = D.CAPTION) { prefs.desktopScreens = List(count) { spec } })
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = D.DENSE, bottom = D.TINY))
-        note("Главный экран стоит прямо перед вами после «Центрировать» и при включении. 9:16 — вертикальный, как телефон (мессенджеры, ленты); 21:9 — широкий, его осматривают поворотом головы.")
-
-        toggle("Панель задач внизу каждого экрана", prefs.desktopTaskbar) { prefs.desktopTaskbar = it }
-        toggle("Поворачивать экраны к выбранному окну", prefs.desktopBringToFront) { prefs.desktopBringToFront = it }
-        note(
-            "Со стабилизацией («Плавное следование» или «Закреплён») экраны стоят в пространстве — поверните голову к нужному. " +
-                "Курсор переходит с экрана на экран через их края, как между мониторами. Без стабилизации виден один экран: " +
-                "уведите курсор за край — появится соседний.",
-        )
-        note(
-            "Если приложение показывает чёрный экран, оно запрещает показ на виртуальных экранах (банки, защищённое видео) — " +
-                "так устроен Android. Такие приложения открывайте в «Прямом» режиме.",
-        )
-
-    }
-
-    private fun addModeActions(on: Boolean) {
-        if (on) {
-            val actions = ui.flow()
-            if (VisionSession.canNavigateDesktops) actions.addView(ui.button("Центрировать", size = D.SMALL) { VisionSession.recenterPrimary() })
-            actions.addView(
-                ui.button("Выключить", size = D.SMALL) {
-                    val back = prefs.desktopPreviousMode.takeIf { it != WindowMode.DESKTOPS } ?: WindowMode.VIRTUAL
-                    VisionSession.setMode(if (PrivilegedClient.isReady) back else WindowMode.NATIVE)
-                },
-            )
-            column.addView(actions, ui.lp(Ui.MATCH, Ui.WRAP, top = D.INSET))
-        } else {
-            column.addView(
-                ui.button("Включить мультидисплей", accent = true) {
-                    if (!PrivilegedClient.isReady) {
-                        VisionSession.showMessage("Нужен встроенный доступ — запустите его на главном экране приложения.")
-                    } else {
-                        VisionSession.setMode(WindowMode.DESKTOPS)
-                    }
-                },
-                ui.lp(Ui.MATCH, Ui.WRAP, top = D.INSET),
-            )
-        }
-    }
-
-    private fun screensWord(count: Int): String = when {
-        count % 10 == 1 && count % 100 != 11 -> "экран"
-        count % 10 in 2..4 && count % 100 !in 12..14 -> "экрана"
-        else -> "экранов"
-    }
-
-    // ------------------------------------------------------------ building blocks
-
-    private fun label(text: String) {
-        column.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP, top = D.GAP))
-        column.addView(ui.label(text, D.BODY, ui.p.TEXT, bold = true), ui.lp(Ui.MATCH, top = D.INSET, bottom = D.GAP))
-    }
-
-    private fun note(text: String) {
-        column.addView(ui.label(text, D.CAPTION, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, Ui.WRAP, top = D.TINY, bottom = D.TINY))
-    }
-
-    private fun <T> chips(options: List<Pair<String, T>>, current: T, onPick: (T) -> Unit) {
-        val numeric = options.all { it.second is Int }
-        val fit = numeric && !ui.compact && ui.phone && options.size * (D.HIT + D.TINY) <= context.resources.configuration.screenWidthDp - D.GUTTER * 2
-        val choices = if (fit) ui.flow(options.size, equal = true) else ui.flow()
-        for ((title, value) in options) {
-            val chip = ui.chip(title, value == current) { onPick(value) }
-            if (numeric) {
-                val id = value as Int
-                chip.contentDescription = if (options.first().second == 0) "Экран ${id + 1}" else "$id ${screensWord(id)}"
-            }
-            if (numeric && options.first().second == 0) ui.selectTab(chip, value == current)
-            choices.addView(chip)
-        }
-        column.addView(choices, ui.lp(Ui.MATCH, bottom = D.TINY))
-    }
-
-    private fun stepper(title: String, value: String, minus: () -> Unit, plus: () -> Unit) {
-        label(title)
-        val row = ui.row()
-        row.addView(ui.button("−", onClick = minus).apply { contentDescription = "− $title" }, ui.lp(D.ACTION))
-        val readout = ui.label(value, D.BODY, ui.p.ACCENT)
-        readout.gravity = android.view.Gravity.CENTER
-        readout.typeface = D.digits
-        row.addView(readout, ui.lp(0, Ui.WRAP, 1f))
-        row.addView(ui.button("+", onClick = plus).apply { contentDescription = "+ $title" }, ui.lp(D.ACTION))
-        column.addView(row, ui.lp(Ui.MATCH, bottom = D.TINY))
-    }
-
-    private fun toggle(title: String, value: Boolean, onChange: (Boolean) -> Unit) {
-        val row = ui.row()
-        row.addView(ui.label(title, D.CAPTION), LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
-        val toggle = ui.chip(if (value) "Вкл" else "Выкл", value, D.CAPTION) { onChange(!value) }
-        toggle.contentDescription = "$title, ${toggle.text}"
-        row.addView(toggle)
-        column.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT, bottom = D.FINE))
+        form.toggle("Панель задач на каждом экране", { prefs.desktopTaskbar }) { prefs.desktopTaskbar = it }
+        form.toggle("Поворачивать к выбранному окну", { prefs.desktopBringToFront }) { prefs.desktopBringToFront = it }
+        form.note("Курсор переходит с экрана на экран через края, как между настоящими мониторами.")
     }
 }
 

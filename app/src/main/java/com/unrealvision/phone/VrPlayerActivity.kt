@@ -2,17 +2,24 @@ package com.unrealvision.phone
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.View
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
+import com.unrealvision.R
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
+import com.unrealvision.ui.Form
+import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Slider
 import com.unrealvision.ui.Ui
 import com.unrealvision.vr.VrFormat
 import com.unrealvision.vr.VrPlayback
@@ -27,11 +34,11 @@ class VrPlayerActivity : Activity() {
     private lateinit var ui: Ui
     private lateinit var title: TextView
     private lateinit var status: TextView
-    private lateinit var playButton: TextView
-    private lateinit var seek: SeekBar
+    private lateinit var playButton: ImageButton
+    private lateinit var seek: Slider
+    private lateinit var form: Form
     private lateinit var time: TextView
     private lateinit var controls: View
-    private val formatChips = ArrayList<Pair<VrFormat?, TextView>>()
     private val handler = Handler(Looper.getMainLooper())
     private var seeking = false
     private val listener: () -> Unit = { refresh() }
@@ -47,74 +54,75 @@ class VrPlayerActivity : Activity() {
         VisionSession.init(this)
         ui = Ui.forPhone(this)
         val root = ui.column()
-        root.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), ui.dp(D.INSET))
-        root.addView(ui.header("VR-плеер") { finish() }, ui.lp(Ui.MATCH, bottom = D.INSET))
+        root.setPadding(ui.dp(D.SPACE), ui.dp(D.INSET), ui.dp(D.SPACE), 0)
+        root.addView(ui.header("VR-плеер") { finish() }, ui.lp(Ui.MATCH, left = D.TINY, right = D.TINY, bottom = D.SPACE))
+        val page = ui.column()
+        page.setPadding(0, 0, 0, ui.dp(D.END))
 
-        val open = ui.row()
-        open.addView(ui.button("Открыть файл", accent = true) { pickFile() }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
-        open.addView(ui.button("Ссылка") { askLink() }, ui.lp(0, Ui.WRAP, 1f))
-        root.addView(open, ui.lp(Ui.MATCH))
-
-        title = ui.label("", D.BODY, bold = true)
-        root.addView(title, ui.lp(Ui.MATCH, top = D.INSET))
-        status = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
-        root.addView(status, ui.lp(Ui.MATCH, top = D.TINY))
+        // What is on: a picture of it, its name, and the transport below.
+        val stage = ui.column()
+        stage.gravity = Gravity.CENTER
+        stage.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF3A2A6B.toInt(), 0xFF7A3A78.toInt(), 0xFFC9596B.toInt()))
+            .also { it.cornerRadius = ui.dp(D.WINDOW).toFloat() }
+        ui.pad(stage, D.GUTTER, D.SECTION)
+        val symbol = ImageView(this)
+        symbol.setImageDrawable(ui.glyph(R.drawable.uv_headset, Palette.WHITE, 72))
+        stage.addView(symbol)
+        title = ui.label("", D.HEAD, Palette.WHITE, bold = true)
+        title.gravity = Gravity.CENTER
+        title.maxLines = 2
+        title.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        stage.addView(title, ui.lp(Ui.MATCH, top = D.INSET))
+        status = ui.label("", D.SMALL, 0xCCFFFFFF.toInt())
+        status.gravity = Gravity.CENTER
+        stage.addView(status, ui.lp(Ui.MATCH, top = D.TINY))
+        page.addView(stage, ui.lp(Ui.MATCH))
 
         val panel = ui.column()
-        val buttons = ui.row()
-        buttons.addView(ui.button("−10 с") { VrPlayback.seekBy(-10_000) }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
-        playButton = ui.button("Пауза", accent = true) { VrPlayback.togglePlay() }
-        buttons.addView(playButton, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
-        buttons.addView(ui.button("+10 с") { VrPlayback.seekBy(10_000) }, ui.lp(0, Ui.WRAP, 1f))
-        panel.addView(buttons, ui.lp(Ui.MATCH, top = D.INSET))
-
-        seek = SeekBar(this)
-        seek.max = SEEK_STEPS
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) time.text = formatTime(VrPlayback.durationMs * progress / SEEK_STEPS, VrPlayback.durationMs)
-            }
-
-            override fun onStartTrackingTouch(bar: SeekBar) {
-                seeking = true
-            }
-
-            override fun onStopTrackingTouch(bar: SeekBar) {
-                seeking = false
-                VrPlayback.seekTo(bar.progress.toFloat() / SEEK_STEPS)
-            }
-        })
+        seek = Slider(ui, 0, 12f) { fraction, done ->
+            seeking = !done
+            time.text = formatTime((VrPlayback.durationMs * fraction).toLong(), VrPlayback.durationMs)
+            if (done) VrPlayback.seekTo(fraction)
+        }
+        seek.contentDescription = "Место в видео"
         panel.addView(seek, ui.lp(Ui.MATCH, top = D.GAP))
         time = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
+        time.typeface = D.digits
+        time.gravity = Gravity.CENTER
         panel.addView(time, ui.lp(Ui.MATCH))
+        val transport = ui.row(Gravity.CENTER)
+        transport.addView(ui.icon(R.drawable.uv_rewind, "Назад на 10 секунд") { VrPlayback.seekBy(-10_000) }, ui.lp(56, 56))
+        playButton = ui.icon(R.drawable.uv_pause, "Пауза", ui.p.INK) { VrPlayback.togglePlay() }
+        playButton.background = ui.pressable(ui.p.KEY, ui.p.DOWN, D.CAPSULE)
+        transport.addView(playButton, ui.lp(72, 72, left = D.GUTTER, right = D.GUTTER))
+        transport.addView(ui.icon(R.drawable.uv_ahead, "Вперёд на 10 секунд") { VrPlayback.seekBy(10_000) }, ui.lp(56, 56))
+        panel.addView(transport, ui.lp(Ui.MATCH, top = D.INSET, bottom = D.GUTTER))
 
-        panel.addView(ui.label("Формат", D.BODY, bold = true), ui.lp(Ui.MATCH, top = D.INSET))
-        val chips = ui.flow(2, equal = true)
-        val choices: List<Pair<String, VrFormat?>> = listOf("Авто" to null) + VrFormat.CHOICES
-        for ((name, format) in choices) {
-            val chip = ui.chip(name, false) { VrPlayback.setFormat(format) }
-            ui.pad(chip, D.TINY, D.TINY)
-            chips.addView(chip)
-            formatChips += format to chip
+        form = Form(ui)
+        form.choice("Формат", listOf<Pair<String, VrFormat?>>("Авто" to null) + VrFormat.CHOICES, { if (VrPlayback.autoFormat) null else VrPlayback.format }) {
+            VrPlayback.setFormat(it)
         }
-        panel.addView(chips, ui.lp(Ui.MATCH, top = D.GAP))
+        form.action("Вперёд — туда, куда смотрю") { VisionSession.recenterView() }
+        form.action("Закрыть видео", danger = true) { VrPlayback.close() }
+        form.gap()
+        panel.addView(form.column, ui.lp(Ui.MATCH))
+        controls = panel
+        page.addView(panel, ui.lp(Ui.MATCH))
 
-        val bottom = ui.row()
-        bottom.addView(ui.button("Вперёд — сюда") { VisionSession.recenterView() }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
-        bottom.addView(ui.button("Закрыть") { VrPlayback.close() }, ui.lp(0, Ui.WRAP, 1f))
-        panel.addView(bottom, ui.lp(Ui.MATCH, top = D.INSET))
-        panel.addView(
+        val open = ui.row()
+        open.addView(ui.button("Открыть файл", accent = true, size = D.LEAD) { pickFile() }, ui.lp(0, D.ACTION, 1f, right = D.GAP))
+        open.addView(ui.button("Ссылка", size = D.LEAD) { askLink() }, ui.lp(0, D.ACTION, 1f))
+        page.addView(open, ui.lp(Ui.MATCH, top = D.SPACE))
+        page.addView(
             ui.label(
-                "Плоские фильмы показываются на экране с размером и расстоянием из настроек «Размер, расстояние и объём». " +
-                    "Видео 360° и 180° окружают вас — оглядывайтесь. «Вперёд — сюда» делает передом то, куда вы смотрите. " +
-                    "Очки сами переходят в 3D-режим.",
+                "Фильм встанет экраном с размером и расстоянием из настроек. Видео 360° и VR180 окружит вас — оглядывайтесь.",
                 D.CAPTION, ui.p.TEXT_DIM,
             ),
-            ui.lp(Ui.MATCH, top = D.INSET),
+            ui.lp(Ui.MATCH, top = D.INSET, left = D.SPACE, right = D.SPACE),
         )
-        controls = panel
         val scroll = android.widget.ScrollView(this)
-        scroll.addView(panel)
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(page)
         root.addView(scroll, ui.lp(Ui.MATCH, 0, 1f))
         ui.install(this, root)
 
@@ -180,7 +188,7 @@ class VrPlayerActivity : Activity() {
     private fun open(uri: Uri) {
         VrPlayback.open(this, uri, displayName(uri))
         if (!VisionSession.active) {
-            status.text = "Запустите вывод на очки на главном экране — видео появится в очках."
+            status.text = "Нажмите «Начать» на главном экране — видео появится в очках."
         }
     }
 
@@ -198,20 +206,18 @@ class VrPlayerActivity : Activity() {
 
     private fun refresh() {
         val active = VrPlayback.active
-        title.text = if (active) VrPlayback.title.ifEmpty { "Видео" } else "Ничего не открыто"
+        title.text = if (active) VrPlayback.title.ifEmpty { "Видео" } else "Кино вокруг вас"
         val size = if (VrPlayback.videoWidth > 0) "${VrPlayback.videoWidth}×${VrPlayback.videoHeight}" else ""
         status.text = VrPlayback.error ?: if (active) {
             val name = VrFormat.CHOICES.firstOrNull { it.second == VrPlayback.format }?.first ?: ""
             listOf(size, if (VrPlayback.autoFormat) "авто: $name" else name).filter { it.isNotEmpty() }.joinToString(" · ")
         } else {
-            "Откройте видео: файл на телефоне или ссылку. Поддерживаются 2D, 3D (SBS, верх-низ), 360° и VR180."
+            "Обычные фильмы, 3D, видео 360° и VR180"
         }
         controls.visibility = if (active) View.VISIBLE else View.GONE
-        playButton.text = if (VrPlayback.isPlaying) "Пауза" else "Играть"
-        for ((format, chip) in formatChips) {
-            val selected = if (format == null) VrPlayback.autoFormat else !VrPlayback.autoFormat && VrPlayback.format == format
-            ui.setChipSelected(chip, selected)
-        }
+        playButton.setImageDrawable(ui.glyph(if (VrPlayback.isPlaying) R.drawable.uv_pause else R.drawable.uv_play, ui.p.INK, 28))
+        playButton.contentDescription = if (VrPlayback.isPlaying) "Пауза" else "Играть"
+        form.refresh()
         refreshPosition()
     }
 
@@ -219,7 +225,7 @@ class VrPlayerActivity : Activity() {
         if (seeking) return
         val duration = VrPlayback.durationMs
         val position = VrPlayback.positionMs
-        seek.progress = if (duration > 0) (position * SEEK_STEPS / duration).toInt() else 0
+        seek.value = if (duration > 0) position.toFloat() / duration else 0f
         time.text = formatTime(position, duration)
     }
 
@@ -237,6 +243,5 @@ class VrPlayerActivity : Activity() {
 
     private companion object {
         const val PICK_VIDEO = 41
-        const val SEEK_STEPS = 1000
     }
 }

@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val uiShots = project.hasProperty("uiShots")
+
 android {
     namespace = "com.unrealvision"
     compileSdk = 35
@@ -70,6 +72,28 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // Pictures of the real screens, drawn on the JVM (see src/test/.../preview). They need a
+        // whole Android runtime, so they only run when asked for: ./gradlew testDebugUnitTest -PuiShots
+        unitTests.isIncludeAndroidResources = uiShots
+        unitTests.all {
+            if (uiShots) {
+                it.include("**/preview/**")
+                it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty("robolectric.conscryptMode", "OFF")
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // -ProbolectricJars=<folder with android-all-instrumented-*.jar> works offline.
+                project.findProperty("robolectricJars")?.let { folder ->
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty("robolectric.dependency.dir", folder)
+                }
+                it.systemProperty("uiShots.dir", rootProject.file("build/ui-shots").path)
+                project.findProperty("uiShotsOnly")?.let { names -> it.systemProperty("uiShots.only", names) }
+                it.maxHeapSize = "3g"
+                it.outputs.upToDateWhen { false }
+            } else {
+                it.exclude("**/preview/**")
+            }
+        }
     }
 
     // The UVLink test vectors (docs/uvlink/vectors.json) are read by the stream package's unit
@@ -96,4 +120,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.15.1")
 }

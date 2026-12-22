@@ -31,7 +31,13 @@ enum class WindowMode(val needsPrivileges: Boolean) {
 
     /** Several virtual screens standing around the user, with windows and a taskbar on each. */
     DESKTOPS(true),
+
+    /** The spatial desktop: every window stands on its own around the user, with a dock below. */
+    SPACE(true),
 }
+
+/** What surrounds the windows of the spatial desktop; the room is what the glasses let through. */
+enum class Scenery { ROOM, DUSK, AURORA, NIGHT, STUDIO }
 
 enum class PointerStyle { TOUCH, MOUSE }
 
@@ -82,8 +88,30 @@ class Prefs(context: Context) {
     }
 
     // Display
-    /** «Экран» by default: apps then run inside the scene, where stabilisation reaches them. */
-    var windowMode: WindowMode by enumPref("window_mode", WindowMode.VIRTUAL)
+    /** «Пространство» by default: every app in a window of its own around the user, stabilised. */
+    var windowMode: WindowMode by enumPref("window_mode", WindowMode.SPACE)
+
+    // The spatial desktop.
+    /** Width of a new window, pixels; its height follows from [spaceWindowHeight]. */
+    var spaceWindowWidth: Int by intPref("space_window_width", 1392)
+    var spaceWindowHeight: Int by intPref("space_window_height", 784)
+    var spaceWindowDpi: Int by intPref("space_window_dpi", 200)
+
+    /** Angle between neighbouring windows, degrees. */
+    var spaceGap: Int by intPref("space_gap", 2)
+
+    /** What surrounds the windows. */
+    var scenery: Scenery by enumPref("scenery", Scenery.ROOM)
+
+    /** Apps that always stand in the dock, in order. */
+    var dockApps: List<String>
+        get() = store.getString("dock_apps", "").orEmpty().split('|').filter { it.isNotEmpty() }
+        set(value) {
+            val text = value.distinct().joinToString("|")
+            if (text == store.getString("dock_apps", "")) return
+            store.edit().putString("dock_apps", text).apply()
+            changed()
+        }
     var refreshRate: Int by intPref("refresh_rate", 120)
     var nativeDpi: Int by intPref("native_dpi", 0)
 
@@ -224,6 +252,7 @@ class Prefs(context: Context) {
     var naturalScroll: Boolean by boolPref("natural_scroll", true)
     var tapDrag: Boolean by boolPref("tap_drag", false)
     var cursorScale: Float by floatPref("cursor_scale", 1f)
+    var cursorArrow by boolPref("cursor_arrow", false)
     var cursorAutoHideSeconds: Int by intPref("cursor_auto_hide", 4)
     var haptics: Boolean by boolPref("haptics", true)
 
@@ -302,14 +331,16 @@ class Prefs(context: Context) {
 
     /**
      * Settings written by an older version that the defaults of a newer one replace, once.
-     * 6 (0.6.0): direct mode gives way to «Экран», where apps are stabilised.
+     * 7 (0.6.0): direct mode and the single screen give way to «Пространство», where apps are
+     * stabilised and each has a window of its own.
      */
     private fun migrate() {
         val version = store.getInt("defaults_version", 0)
         if (version >= DEFAULTS_VERSION) return
         val editor = store.edit()
-        if (version < 6 && store.getString("window_mode", null) == WindowMode.NATIVE.name) {
-            editor.putString("window_mode", WindowMode.VIRTUAL.name)
+        val mode = store.getString("window_mode", null)
+        if (version < 7 && (mode == WindowMode.NATIVE.name || mode == WindowMode.VIRTUAL.name)) {
+            editor.putString("window_mode", WindowMode.SPACE.name)
         }
         editor.putInt("defaults_version", DEFAULTS_VERSION).apply()
     }
@@ -411,7 +442,7 @@ class Prefs(context: Context) {
 
     companion object {
         private const val MAX_RECENT = 12
-        private const val DEFAULTS_VERSION = 6
+        private const val DEFAULTS_VERSION = 7
 
         /** 100″ at 3 m: the size at which the glasses show their picture pixel for pixel. */
         const val DEFAULT_DIAGONAL = 100

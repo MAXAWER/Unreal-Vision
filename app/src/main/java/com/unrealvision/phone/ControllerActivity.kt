@@ -31,8 +31,8 @@ import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.LauncherView
 import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Segments
 import com.unrealvision.ui.Ui
 
 /**
@@ -49,22 +49,21 @@ class ControllerActivity : Activity() {
     private lateinit var controls: android.widget.ScrollView
     private lateinit var desktops: HorizontalScrollView
     private lateinit var desktopItems: LinearLayout
-    private lateinit var source: TextView
+    private lateinit var source: Segments
     private lateinit var topBar: LinearLayout
     private var currentDialog: PanelDialog? = null
     private var dialogInput: android.widget.EditText? = null
     private var restoreDialog: (() -> Unit)? = null
     private var statusDetail = ""
     private var shownDesktop = -1
-    private lateinit var modeRow: View
     private lateinit var bottomBar: LinearLayout
     private lateinit var keyRow: LinearLayout
     private lateinit var pauseButton: TextView
-    private lateinit var centerButton: TextView
-    private lateinit var video3dButton: TextView
+    private lateinit var centerButton: android.widget.ImageButton
+    private lateinit var video3dButton: android.widget.ImageButton
     private lateinit var status: TextView
     private lateinit var touchpad: TouchpadView
-    private val modeChips = LinkedHashMap<WindowMode, TextView>()
+    private var shownWindows: List<Pair<Int, String>> = emptyList()
     private val sessionListener: () -> Unit = { refresh() }
     private var darkApplied: Boolean? = null
     private var softApplied = false
@@ -99,7 +98,7 @@ class ControllerActivity : Activity() {
         currentDialog = null
         dialogInput = null
         VisionSession.airMouse.paused = false
-        modeChips.clear()
+        shownWindows = emptyList()
         ui = Ui.forPhone(this)
         darkApplied = null
         pocketApplied = false
@@ -177,37 +176,20 @@ class ControllerActivity : Activity() {
         topBar.addView(ui.icon(R.drawable.uv_stop, "Стоп", ui.p.DANGER) { confirmStop() }, ui.lp(left = D.TINY))
         tools.addView(topBar, ui.lp(Ui.MATCH, bottom = D.GAP))
 
-        val chips = ui.flow(if (ui.compact) 2 else 3, equal = true)
-        for ((mode, title) in LauncherView.MODE_TITLES) {
-            val chip = ui.chip(title, false, D.CAPTION) {
-                if (mode == WindowMode.DESKTOPS) startActivity(Intent(this, MultiDisplayActivity::class.java))
-                else VisionSession.setMode(mode)
-            }
-            modeChips[mode] = chip
-            ui.pad(chip, D.TINY, D.GAP)
-            chips.addView(chip)
-        }
-        modeRow = chips
-        tools.addView(modeRow, ui.lp(Ui.MATCH))
         desktopItems = ui.row()
         desktops = ui.rail(desktopItems)
         tools.addView(desktops, ui.lp(Ui.MATCH, top = D.GAP))
 
         val inputs = ui.row()
-        source = ui.button("", size = D.SMALL) { chooseInput() }
-        source.setCompoundDrawables(null, null, ui.glyph(R.drawable.uv_down, ui.p.ACCENT), null)
-        source.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        source.compoundDrawablePadding = ui.dp(D.GAP)
+        source = Segments(ui, INPUTS.map { it.second }) { index ->
+            VisionSession.engine.cancelGestures()
+            VisionSession.prefs.controlMode = INPUTS[index].first
+        }
         inputs.addView(source, ui.lp(0, Ui.WRAP, 1f))
-        centerButton = ui.button("", size = D.CAPTION) { VisionSession.recenterView() }
-        centerButton.contentDescription = "Экран и курсор — по центру взгляда"
-        centerButton.tooltipText = centerButton.contentDescription
-        centerButton.setCompoundDrawables(ui.glyph(R.drawable.uv_focus, ui.p.ACCENT), null, null, null)
-        inputs.addView(centerButton, ui.lp(D.HIT, Ui.WRAP, left = D.GAP))
-        video3dButton = ui.button("3D", size = D.CAPTION) { VisionSession.toggleVideo3d() }
-        video3dButton.contentDescription = "3D-видео: каждому глазу своя половина"
-        video3dButton.tooltipText = video3dButton.contentDescription
-        inputs.addView(video3dButton, ui.lp(D.HIT, Ui.WRAP, left = D.GAP))
+        centerButton = ui.icon(R.drawable.uv_focus, "Окна и курсор — по центру взгляда") { VisionSession.recenterView() }
+        inputs.addView(centerButton, ui.lp(D.HIT, D.HIT, left = D.GAP))
+        video3dButton = ui.icon(R.drawable.uv_film, "3D-видео: каждому глазу своя половина") { VisionSession.toggleVideo3d() }
+        inputs.addView(video3dButton, ui.lp(D.HIT, D.HIT, left = D.GAP))
         tools.addView(inputs, ui.lp(Ui.MATCH, top = D.GAP))
         pauseButton = ui.button("Удерживайте, чтобы перехватить телефон — курсор замрёт", size = D.CAPTION) {}
         pauseButton.setOnTouchListener(PauseHold())
@@ -265,29 +247,6 @@ class ControllerActivity : Activity() {
         root.addView(pad, if (ui.landscape) ui.lp(0, Ui.MATCH, 1f) else ui.lp(Ui.MATCH, 0, 1f))
     }
 
-    private fun chooseInput() {
-        restoreDialog = ::chooseInput
-        val options = ui.column()
-        val dialog = PanelDialog(this).title("Способ")
-        val prefs = VisionSession.prefs
-        fun add(mode: ControlMode, label: String) {
-            options.addView(ui.chip(label, mode == prefs.controlMode) {
-                dialog.dismiss()
-                VisionSession.engine.cancelGestures()
-                prefs.controlMode = mode
-            }, ui.lp(Ui.MATCH, bottom = D.GAP))
-        }
-        add(ControlMode.TOUCHPAD, "Тачпад")
-        add(ControlMode.AIR_MOUSE, "Аэромышь (телефон как пульт)")
-        add(ControlMode.HEAD, "Головой (без рук)")
-        options.addView(ui.rule(), ui.lp(Ui.MATCH, D.HAIR_DP, top = D.GAP, bottom = D.SPACE))
-        options.addView(ui.switchRow("Не реагировать на касания в кармане", prefs.pocketLock) {
-            prefs.pocketLock = it
-            dialog.dismiss()
-        }, ui.lp(Ui.MATCH))
-        show(dialog.content(options).negative("Закрыть", null).buildPanel())
-    }
-
     private fun showHelp() {
         restoreDialog = ::showHelp
         val message = listOf(statusDetail, touchpad.hint).filter { it.isNotBlank() }.joinToString("\n\n")
@@ -295,10 +254,27 @@ class ControllerActivity : Activity() {
     }
 
     private fun updateDesktops() {
-        val live = VisionSession.canNavigateDesktops
+        val windows = VisionSession.windows
+        val live = VisionSession.canNavigateDesktops && (!windows.spatial || windows.windows.isNotEmpty())
         desktops.visibility = if (live) View.VISIBLE else View.GONE
         if (!live) return
-        val windows = VisionSession.windows
+        if (windows.spatial) {
+            // The open windows, to be brought to the front with a tap.
+            val names = windows.row.map { it.key to it.title.ifEmpty { "Окно" } }
+            val front = windows.focused?.key?.takeIf { !VisionSession.launcherVisible } ?: -1
+            if (names == shownWindows && front == shownDesktop) return
+            shownWindows = names
+            shownDesktop = front
+            desktopItems.removeAllViews()
+            for ((index, name) in names.withIndex()) {
+                val button = ui.chip(name.second, false, D.CAPTION) { VisionSession.visitDesktop(index) }
+                button.minimumHeight = ui.dp(D.ICON_SMALL)
+                ui.setChipSelected(button, name.first == front)
+                desktopItems.addView(button, ui.lp(right = D.DENSE))
+            }
+            return
+        }
+        shownWindows = emptyList()
         if (desktopItems.childCount != windows.desktopCount) {
             desktopItems.removeAllViews()
             shownDesktop = -1
@@ -360,14 +336,8 @@ class ControllerActivity : Activity() {
         if (status.text.toString() != lines.last()) status.text = lines.last()
         status.contentDescription = statusDetail
         status.setTextColor(if (lines.size > 1) ui.p.WARN else ui.p.TEXT_DIM)
-        val inputLabel = when (prefs.controlMode) {
-            ControlMode.TOUCHPAD -> "Тачпад"
-            ControlMode.AIR_MOUSE -> "Аэромышь (телефон как пульт)"
-            ControlMode.HEAD -> "Головой (без рук)"
-        }
-        if (source.text.toString() != inputLabel) source.text = inputLabel
+        source.select(INPUTS.indexOfFirst { it.first == prefs.controlMode })
         updateDesktops()
-        for ((mode, chip) in modeChips) ui.setChipSelected(chip, mode == prefs.windowMode)
 
         val airMouse = prefs.controlMode == ControlMode.AIR_MOUSE
         touchpad.applySettings()
@@ -388,8 +358,11 @@ class ControllerActivity : Activity() {
         centerButton.visibility =
             if (VisionSession.canRecenterView && !VisionSession.screenOff) View.VISIBLE else View.GONE
         val video3d = prefs.video3d != com.unrealvision.core.layout.Video3d.OFF
-        video3dButton.text = if (video3d) "3D ✓" else "3D"
-        video3dButton.setTextColor(if (video3d) ui.p.ACCENT else ui.p.TEXT)
+        if (video3dButton.isSelected != video3d) {
+            video3dButton.isSelected = video3d
+            video3dButton.background = ui.pressable(if (video3d) ui.p.KEY else ui.p.FILL, if (video3d) ui.p.DOWN else ui.p.FILL_PRESSED, D.CAPSULE)
+            video3dButton.setImageDrawable(ui.glyph(R.drawable.uv_film, if (video3d) ui.p.INK else ui.p.TEXT))
+        }
         video3dButton.visibility = if (VisionSession.canUseVideo3d && !VisionSession.screenOff) View.VISIBLE else View.GONE
         keyRow.visibility = if (VisionSession.canSendKeys && interactive) View.VISIBLE else View.GONE
     }
@@ -436,7 +409,6 @@ class ControllerActivity : Activity() {
         softApplied = soft
         val bars = if (dark) View.GONE else View.VISIBLE
         topBar.visibility = bars
-        modeRow.visibility = bars
         bottomBar.visibility = bars
         touchpad.dark = dark
         root.setBackgroundColor(if (dark) Palette.BLACK else ui.p.PANEL)
@@ -662,6 +634,7 @@ class ControllerActivity : Activity() {
     }
 
     private companion object {
+        val INPUTS = listOf(ControlMode.TOUCHPAD to "Тачпад", ControlMode.AIR_MOUSE to "Пульт", ControlMode.HEAD to "Голова")
         const val UNFOCUSED_FLAGS =
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 

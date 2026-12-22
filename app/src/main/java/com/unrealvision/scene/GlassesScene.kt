@@ -2,6 +2,7 @@ package com.unrealvision.scene
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Matrix
 import android.view.Gravity
 import android.view.MotionEvent
@@ -15,7 +16,13 @@ import com.unrealvision.input.DockAction
 import com.unrealvision.input.EventDispatcher
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.LauncherView
+import com.unrealvision.shell.ControlPanel
+import com.unrealvision.shell.DockBar
+import com.unrealvision.shell.HomeView
+import com.unrealvision.shell.SceneryView
+import com.unrealvision.shell.WindowMenu
+import com.unrealvision.core.Size
+import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
 
@@ -43,12 +50,33 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     private val cursor = CursorView(context)
     private val views = HashMap<VdWindow, VdWindowView>()
 
+    // The shell of the spatial desktop, each piece on a plane of its own.
+    private val sceneryView = SceneryView(context)
+    private val dockHost = FrameLayout(context)
+    private val panelHost = FrameLayout(context)
+    private var dockBar: DockBar? = null
+    private var controls: ControlPanel? = null
+    private var windowMenu: WindowMenu? = null
+    private var hovered: View? = null
+    private var spaceMatrices: Array<FloatArray>? = null
+    private var spaceAlphas: FloatArray? = null
+    private var spaceLayout: SpaceLayout? = null
+    private val shownPlanes = java.util.WeakHashMap<View, FloatArray>()
+
     private var ui = Ui(context, 1f)
-    private var launcher: LauncherView? = null
+    private var launcher: HomeView? = null
     private var builtDensity = 0f
     private var launcherDensity = 0f
+    private var launcherFloats = false
     private val location = IntArray(2)
-    private val hideMessage = Runnable { message.visibility = View.GONE }
+    private val hideMessage = Runnable {
+        if (controller.spatial) {
+            controller.toastShown = false
+            controller.relayout(commit = false)
+        } else {
+            message.visibility = View.GONE
+        }
+    }
 
     /** Where this view's parent starts on the display; the cursor's coordinates count from there. */
     private var originX = 0f
@@ -69,6 +97,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
     init {
         setBackgroundColor(Palette.BLACK)
+        sceneryView.visibility = View.GONE
+        addView(sceneryView, LayoutParams(1, 1))
         addView(screenLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(windowLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(taskbarLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -81,6 +111,12 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         launcherHost.setBackgroundColor(Palette.SCRIM)
         launcherHost.setOnClickListener { if (VisionSession.canHideLauncher) VisionSession.setLauncherVisible(false) }
         addView(launcherHost, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+        for (host in arrayOf(panelHost, dockHost)) {
+            host.visibility = View.GONE
+            host.clipChildren = false
+            addView(host, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
 
         message.visibility = View.GONE
         addView(message, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -128,8 +164,15 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
             message.setTextColor(Palette.TEXT)
             message.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, D.BODY * density)
-            message.background = ui.rounded(Palette.CARD, D.CONTROL, Palette.ACCENT)
-            message.setPadding(ui.dp(D.EDGE), ui.dp(D.COMPACT), ui.dp(D.EDGE), ui.dp(D.COMPACT))
+            message.typeface = com.unrealvision.ui.Fonts.get(500, D.BODY)
+            message.background = ui.glass(D.PLATE)
+            message.gravity = Gravity.CENTER
+            message.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), ui.dp(D.INSET))
+            dockHost.removeAllViews()
+            panelHost.removeAllViews()
+            dockBar = null
+            controls = null
+            windowMenu = null
             divider.background = android.graphics.drawable.InsetDrawable(
                 ui.rounded(Palette.ACCENT, D.CUT), ui.dp(D.GUTTER), 0, ui.dp(D.GUTTER), 0,
             )
@@ -139,16 +182,17 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
             taskbars.clear()
         }
 
-        val margin = minOf(ui.dp(D.GUTTER), minOf(viewport.width, viewport.height) / 16)
+        val margin = if (controller.spatial) 0 else minOf(ui.dp(D.GUTTER), minOf(viewport.width, viewport.height) / 16)
         // A tiny portrait desktop must still have room for at least one row
         // of apps. Keep the rest of the scene at its requested optical scale.
         val width = (viewport.width - 2 * margin).coerceAtLeast(1)
         val height = (viewport.height - 2 * margin).coerceAtLeast(1)
         val scale = minOf(density, width / D.OPTICAL_WIDTH, height / D.OPTICAL_HEIGHT).coerceAtLeast(0.25f)
-        if (launcher == null || launcherDensity != scale) {
+        if (launcher == null || launcherDensity != scale || launcherFloats != controller.spatial) {
             launcherDensity = scale
             launcherHost.removeAllViews()
-            val created = LauncherView(context, Ui(context, scale))
+            val created = HomeView(context, Ui(context, scale), floating = controller.spatial)
+            launcherFloats = controller.spatial
             launcherHost.addView(created)
             launcher = created
         }
@@ -156,7 +200,14 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         launcherParams.gravity = Gravity.TOP or Gravity.START
         launcherParams.leftMargin = viewport.left + margin
         launcherParams.topMargin = viewport.top + margin
-        launcher?.layoutParams = launcherParams
+        if (controller.spatial) {
+            // On its own plane: placed with the shell, and no larger than it is, so that it takes
+            // nothing meant for the windows.
+            launcher?.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        } else {
+            launcher?.layoutParams = launcherParams
+            launcherHost.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
 
         val messageParams = message.layoutParams as LayoutParams
         messageParams.gravity = Gravity.TOP or Gravity.START
@@ -164,8 +215,211 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         messageParams.topMargin = home.top + ui.dp(D.END)
         message.layoutParams = messageParams
         message.maxWidth = home.width - ui.dp(D.APP_ICON * 2)
+        if (controller.spatial) {
+            messageParams.leftMargin = 0
+            messageParams.topMargin = 0
+            message.maxWidth = controller.displaySize.width * 7 / 10
+        }
 
+        syncShell()
         onWindowsChanged()
+    }
+
+    // ------------------------------------------------------------ the shell of the spatial desktop
+
+    /** Creates, fills and measures the dock and the open panel; their sizes make their planes. */
+    fun syncShell() {
+        val on = controller.spatial
+        sceneryView.visibility = if (on) View.VISIBLE else View.GONE
+        dockHost.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) {
+            panelHost.visibility = View.GONE
+            return
+        }
+        sceneryView.show(VisionSession.prefs.scenery)
+        val dock = dockBar ?: DockBar(context, ui).also {
+            dockBar = it
+            dockHost.addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        }
+        dock.sync(controller.row, controller.focused, VisionSession.launcherVisible)
+        val menuFor = VisionSession.menuWindow
+        val open = controller.panelShown
+        if (open) {
+            val panel: View = if (menuFor != null) {
+                (windowMenu ?: WindowMenu(context, ui).also { windowMenu = it }).also { it.show(menuFor) }
+            } else {
+                (controls ?: ControlPanel(context, ui).also { controls = it }).also { it.refresh() }
+            }
+            if (panelHost.getChildAt(0) !== panel) {
+                panelHost.removeAllViews()
+                panelHost.addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            }
+        }
+        panelHost.visibility = if (panelHost.childCount > 0) View.VISIBLE else View.GONE
+        val dockSize = measured(dockHost, controller.dockSize)
+        val panelSize = if (panelHost.childCount > 0) measured(panelHost, controller.panelSize) else controller.panelSize
+        if (dockSize == controller.dockSize && panelSize == controller.panelSize) return
+        controller.dockSize = dockSize
+        controller.panelSize = panelSize
+        controller.rebuildSpace()
+    }
+
+    /** The size [view] wants on a display-wide canvas. */
+    private fun measured(view: View, before: Size): Size {
+        val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        val wide = MeasureSpec.makeMeasureSpec(controller.displaySize.width, MeasureSpec.AT_MOST)
+        view.measure(wide, any)
+        if (view.measuredWidth <= 0 || view.measuredHeight <= 0) return before
+        return Size((view.measuredWidth + 1) / 2 * 2, (view.measuredHeight + 1) / 2 * 2)
+    }
+
+    /** Lays the shell's pieces out where their planes are on the canvas. */
+    private fun placeShell() {
+        val layout = controller.space
+        fun put(view: View, key: Int, fill: Boolean = false) {
+            val index = layout.indexOf(key)
+            if (index < 0) return
+            val rect = layout.rect(index)
+            val params = view.layoutParams as LayoutParams
+            val width = if (fill) rect.width else LayoutParams.WRAP_CONTENT
+            val height = if (fill) rect.height else LayoutParams.WRAP_CONTENT
+            if (params.leftMargin == rect.left && params.topMargin == rect.top && params.width == width && params.height == height) return
+            params.gravity = Gravity.TOP or Gravity.START
+            params.leftMargin = rect.left
+            params.topMargin = rect.top
+            params.width = width
+            params.height = height
+            view.layoutParams = params
+        }
+        put(dockHost, WindowController.DOCK)
+        put(panelHost, WindowController.PANEL)
+        put(message, WindowController.TOAST)
+        put(launcherHost, WindowController.HOME, fill = true)
+        val view = controller.displaySize
+        val params = sceneryView.layoutParams as LayoutParams
+        if (params.width != view.width || params.height != view.height) {
+            params.width = view.width
+            params.height = view.height
+            sceneryView.layoutParams = params
+        }
+        applySceneSize()
+    }
+
+    /**
+     * Draws the spatial desktop: every plane of [layout] through its matrix (canvas pixels to
+     * display pixels) and as solid as its alpha says, the cursor on plane [cursorOn].
+     */
+    fun setSpace(layout: SpaceLayout, matrices: Array<FloatArray>, alphas: FloatArray, cursorOn: Int) {
+        // The controller may be a step ahead of what is laid out; it catches up with its next call.
+        if (!controller.spatial || layout !== controller.space) return
+        spaceLayout = layout
+        spaceMatrices = matrices
+        spaceAlphas = alphas
+        childrenWarped = true
+        if (warped) setWarp(null, true)
+        for (index in 0 until minOf(layout.count, matrices.size)) {
+            val alpha = alphas[index]
+            when (layout.planes[index].key) {
+                WindowController.HOME -> showPlane(launcherHost, matrices[index], alpha)
+                WindowController.DOCK -> showPlane(dockHost, matrices[index], alpha)
+                WindowController.PANEL -> showPlane(panelHost, matrices[index], alpha)
+                WindowController.TOAST -> showPlane(message, matrices[index], alpha)
+            }
+        }
+        for (view in views.values) {
+            val index = view.window.slot
+            if (index !in alphas.indices || index >= layout.count) continue
+            showPlane(view, matrices[index], alphas[index])
+            if (view.window === controller.focused) stereoFrame?.setPlane(matrices[index])
+        }
+        showPlane(cursor, matrices[cursorOn], 1f)
+        showPlane(dockView, matrices[cursorOn], 1f)
+        val view = controller.displaySize
+        flatValues[0] = 1f; flatValues[1] = 0f; flatValues[2] = 0f
+        flatValues[3] = 0f; flatValues[4] = 1f; flatValues[5] = 0f
+        flatValues[6] = 0f; flatValues[7] = 0f; flatValues[8] = 1f
+        showPlane(sceneryView, flatValues, 1f)
+        if (view.width > 0) {
+            val space = VisionSession.space
+            sceneryView.look(space.lookYaw + layout.frontYaw * 0.35, space.lookPitch, layout.focal)
+        }
+    }
+
+    /** Draws [view] through [values], touching it only when something changed. */
+    private fun showPlane(view: View, values: FloatArray, alpha: Float) {
+        if (alpha <= 0f) {
+            if (view.alpha != 0f) view.alpha = 0f
+            return
+        }
+        val last = shownPlanes.getOrPut(view) { FloatArray(13) { Float.NaN } }
+        val left = view.left.toFloat()
+        val top = view.top.toFloat()
+        var same = last[9] == left && last[10] == top && last[11] == location[0].toFloat() && last[12] == location[1].toFloat()
+        for (i in 0 until 9) if (last[i] != values[i]) same = false
+        if (!same) {
+            System.arraycopy(values, 0, last, 0, 9)
+            last[9] = left
+            last[10] = top
+            last[11] = location[0].toFloat()
+            last[12] = location[1].toFloat()
+            planeMatrix.setValues(values)
+            planeMatrix.preTranslate(left, top)
+            planeMatrix.postTranslate(-left - location[0], -top - location[1])
+            view.setAnimationMatrix(planeMatrix)
+        }
+        if (view.alpha != alpha) view.alpha = alpha
+    }
+
+    /** Back to drawing without planes (another mode, or nothing to draw on). */
+    fun clearSpace() {
+        if (spaceMatrices == null) return
+        spaceMatrices = null
+        spaceAlphas = null
+        spaceLayout = null
+        shownPlanes.clear()
+        for (view in arrayOf<View>(dockHost, panelHost, sceneryView)) resetPlane(view)
+        clearChildWarps()
+    }
+
+    /**
+     * Tells the shell's own controls that the cursor is over them. Apps only hear of it in the
+     * mouse style; the dock, Home and the panels always answer.
+     */
+    private fun trackHover(x: Float, y: Float, visible: Boolean) {
+        val target = if (visible) hoverTarget(x - originX, y - originY) else null
+        if (target === hovered) return
+        hovered?.let { it.isHovered = false }
+        hovered = target
+        target?.isHovered = true
+        dockBar?.onPointer(target)
+    }
+
+    private fun hoverTarget(x: Float, y: Float): View? {
+        fun inside(view: View) = view.visibility == View.VISIBLE && view.alpha > 0f &&
+            x >= view.left && x < view.right && y >= view.top && y < view.bottom
+        for (host in arrayOf(dockHost, panelHost, launcherHost)) {
+            if (host === launcherHost && !VisionSession.launcherVisible) continue
+            if (host === panelHost && controller.spatial && !controller.panelShown) continue
+            if (inside(host)) deepest(host, x - host.left, y - host.top)?.let { return it }
+        }
+        if (VisionSession.launcherVisible) return null
+        val window = controller.windowAt(x, y) ?: return null
+        val view = views[window] ?: return null
+        return view.controlAt(x - view.left, y - view.top)
+    }
+
+    /** The innermost thing at ([x], [y]) of [group] that can be pressed. */
+    private fun deepest(group: android.view.ViewGroup, x: Float, y: Float): View? {
+        val px = x + group.scrollX
+        val py = y + group.scrollY
+        for (i in group.childCount - 1 downTo 0) {
+            val child = group.getChildAt(i)
+            if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
+            if (px < child.left || px >= child.right || py < child.top || py >= child.bottom) continue
+            if (child is android.view.ViewGroup) deepest(child, px - child.left, py - child.top)?.let { return it }
+            if (child.isClickable && child.isFocusable) return child
+        }
+        return null
     }
 
     /** Several screens: the cursor went to another one; messages follow it there. */
@@ -215,6 +469,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
             divider.visibility = View.VISIBLE
         }
         syncLauncher()
+        if (controller.spatial) placeShell()
         applyDesktopWarps()
     }
 
@@ -280,6 +535,14 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     /** Shows or hides the launcher according to the session and refreshes its contents. */
     fun syncLauncher() {
         val visible = VisionSession.launcherVisible
+        if (controller.spatial) {
+            // Fades with its plane; what cannot be seen cannot be reached either.
+            launcherHost.visibility = View.VISIBLE
+            launcherHost.setBackgroundColor(Color.TRANSPARENT)
+            if (visible) launcher?.refresh()
+            return
+        }
+        launcherHost.setBackgroundColor(Palette.SCRIM)
         val entering = visible && launcherHost.visibility != View.VISIBLE
         launcherHost.visibility = if (visible) View.VISIBLE else View.GONE
         if (entering) launcher?.let { ui.reveal(it) }
@@ -289,17 +552,26 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     fun showMessage(text: String) {
         message.text = text
         message.visibility = View.VISIBLE
-        ui.reveal(message)
         removeCallbacks(hideMessage)
-        postDelayed(hideMessage, MESSAGE_DURATION_MS)
+        if (controller.spatial) {
+            controller.toastSize = measured(message, controller.toastSize)
+            controller.toastShown = true
+            controller.relayout(commit = false)
+        } else {
+            ui.reveal(message)
+        }
+        // Long enough to be read: about a dozen letters a second.
+        postDelayed(hideMessage, (MESSAGE_DURATION_MS + text.length * 45L).coerceAtMost(12_000L))
     }
 
     fun updateCursor(x: Float, y: Float, visible: Boolean, pressed: Boolean, size: Int, progress: Float) {
+        trackHover(x, y, visible)
         if (!visible) {
             if (cursor.visibility == View.VISIBLE) cursor.visibility = View.INVISIBLE
             return
         }
         cursor.setSize(size)
+        cursor.arrowShape = VisionSession.prefs.cursorArrow
         cursor.setPressed(pressed, redraw = true)
         cursor.setProgress(progress)
         cursor.translationX = x - originX - cursor.hotSpotInset
@@ -383,6 +655,14 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
     }
 
     private fun applyDesktopWarps() {
+        if (controller.spatial) {
+            // New views and new places are drawn right from the first frame.
+            val layout = controller.space
+            val matrices = spaceMatrices
+            val alphas = spaceAlphas
+            if (matrices != null && alphas != null && layout === spaceLayout) setSpace(layout, matrices, alphas, layout.count.coerceAtMost(controller.activeDesktop + 1) - 1)
+            return
+        }
         val desktops = controller.mode == WindowMode.DESKTOPS && !controller.isSideBySide
         if (!desktops) {
             if (childrenWarped) clearChildWarps()
@@ -463,12 +743,18 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
         dockView.originY = -originY
         // The matrices subtract where the scene is; it may have moved with this layout.
         if (warped) setWarp(lastWarp.copyOf(), lastInSight, clipBounds)
-        if (childrenWarped || controller.mode == WindowMode.DESKTOPS) applyDesktopWarps()
+        if (childrenWarped || controller.planar) applyDesktopWarps()
     }
 
     // ------------------------------------------------------------ EventDispatcher
 
     override fun gripBounds(x: Float, y: Float): IRect {
+        if (controller.spatial) {
+            // A finger that scrolls stays on the plane it was put down on.
+            val plane = controller.space.screenAt(x, y)
+            controller.windowOnPlane(plane)?.let { return controller.contentRect(it) }
+            if (plane >= 0) return controller.space.rect(plane)
+        }
         if (!VisionSession.launcherVisible) {
             controller.windowAt(x, y)?.let { window ->
                 val bounds = window.bounds
@@ -480,6 +766,11 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher {
 
     override fun dispatch(event: MotionEvent) {
         if (!isAttachedToWindow) return
+        if (controller.spatial && event.actionMasked == MotionEvent.ACTION_DOWN && controller.panelShown) {
+            // A click beside an open panel closes it, and does nothing else.
+            val key = controller.space.planes.getOrNull(controller.space.screenAt(event.x, event.y))?.key
+            if (key != WindowController.PANEL && key != WindowController.DOCK) VisionSession.hidePanel()
+        }
         event.offsetLocation(-originX, -originY)
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_EXIT,

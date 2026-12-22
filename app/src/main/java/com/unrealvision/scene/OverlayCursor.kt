@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import com.unrealvision.input.Dock
 import com.unrealvision.input.DockAction
+import com.unrealvision.session.VisionSession
 
 /**
  * Draws the cursor and the hands-free dock above other apps on the glasses, for when an app runs
@@ -79,6 +80,7 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
         }
         root.getLocationOnScreen(location)
         cursor.setSize(size)
+        cursor.arrowShape = VisionSession.prefs.cursorArrow
         cursor.setPressed(pressed, redraw = true)
         cursor.setProgress(progress)
         cursor.translationX = x - location[0] - cursor.hotSpotInset

@@ -28,14 +28,7 @@ class TouchpadView(context: Context) : View(context) {
 
     private val ui = Ui.forPhone(context)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dots = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ui.p.GRID
-        strokeWidth = 2f * density
-        strokeCap = Paint.Cap.ROUND
-    }
-    private var points = FloatArray(0)
     private var contacts = 0
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val frame = RectF()
     private var hintLayout: StaticLayout? = null
@@ -87,10 +80,6 @@ class TouchpadView(context: Context) : View(context) {
     }
 
     init {
-        border.style = Paint.Style.STROKE
-        border.strokeWidth = D.PEN * density
-        border.color = ui.p.STROKE
-        border.strokeCap = Paint.Cap.ROUND
         textPaint.color = ui.p.TEXT_DIM
         textPaint.textSize = ui.sp(D.SMALL)
         applySettings()
@@ -149,15 +138,6 @@ class TouchpadView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         hintLayout = null
-        val spacing = ui.dp(D.GUTTER).coerceAtLeast(1)
-        val cols = (w / spacing - 2).coerceAtLeast(0)
-        val rows = (h / spacing - 2).coerceAtLeast(0)
-        points = FloatArray(cols * rows * 2)
-        var n = 0
-        for (row in 0 until rows) for (col in 0 until cols) {
-            points[n++] = w * 0.5f + (col - (cols - 1) * 0.5f) * spacing
-            points[n++] = h * 0.5f + (row - (rows - 1) * 0.5f) * spacing
-        }
         // Edge swipes are measured against the pad, in the same units as the touches.
         detector.config.padWidth = w / density
         detector.config.padHeight = h / density
@@ -174,22 +154,18 @@ class TouchpadView(context: Context) : View(context) {
         frame.set(edge, inset, width - edge, height - inset)
         fill.color = ui.p.CARD
         canvas.drawRoundRect(frame, radius, radius, fill)
-        canvas.drawPoints(points, dots)
-        border.strokeWidth = density
-        border.color = ui.p.STROKE
-        canvas.drawRoundRect(frame, radius, radius, border)
-        border.strokeWidth = density * 3
-        border.color = ui.p.ACCENT
-        val span = minOf(height * 0.09f, ui.dp(D.END).toFloat())
-        canvas.drawLine(edge + inset, cy - span, edge + inset, cy + span, border)
-        canvas.drawLine(width - edge - inset, cy - span, width - edge - inset, cy + span, border)
-        canvas.drawLine(cx - span, height - 2 * inset, cx + span, height - 2 * inset, border)
+        // Where a swipe from the edge begins: back at the sides, home at the bottom.
+        fill.color = ui.p.GRID
+        val thick = density * 2
+        val span = minOf(height * 0.07f, ui.dp(D.INDENT).toFloat())
+        val side = edge + inset
+        canvas.drawRoundRect(side - thick, cy - span, side + thick, cy + span, thick, thick, fill)
+        canvas.drawRoundRect(width - side - thick, cy - span, width - side + thick, cy + span, thick, thick, fill)
+        val low = height - inset - ui.dp(D.INSET)
+        canvas.drawRoundRect(cx - span * 1.6f, low - thick, cx + span * 1.6f, low + thick, thick, thick, fill)
         if (contacts > 0) {
-            fill.color = ui.p.CARD_PRESSED
-            for (i in 0 until contacts) {
-                canvas.drawCircle(xs[i] * density, ys[i] * density, radius, fill)
-                canvas.drawCircle(xs[i] * density, ys[i] * density, radius, border)
-            }
+            fill.color = (ui.p.ACCENT and 0xFFFFFF) or 0x2E000000
+            for (i in 0 until contacts) canvas.drawCircle(xs[i] * density, ys[i] * density, radius * 1.5f, fill)
             return
         }
         val textWidth = width - ui.dp(D.END * 2)
@@ -201,25 +177,10 @@ class TouchpadView(context: Context) : View(context) {
                 .setLineSpacing(density * D.TINY, 1f)
                 .build().also { hintLayout = it }
         }
-        val room = height > layout.height + ui.dp(D.HIT * 3)
-        val center = if (room) cy - ui.dp(D.GUTTER) else cy
-        border.strokeWidth = density * 2
-        val r = minOf(radius, height * 0.15f)
-        canvas.drawCircle(cx, center, r, border)
-        if (locked) {
-            val a = r * 0.38f
-            canvas.drawRect(cx - a, center, cx + a, center + a, border)
-            canvas.drawArc(cx - a / 2, center - a, cx + a / 2, center + a, 180f, 180f, false, border)
-        } else {
-            canvas.drawLine(cx - r / 3, center, cx + r / 3, center, border)
-            canvas.drawLine(cx, center - r / 3, cx, center + r / 3, border)
-        }
-        if (room) {
-            canvas.save()
-            canvas.translate((width - textWidth) / 2f, center + r + ui.dp(D.GUTTER))
-            layout.draw(canvas)
-            canvas.restore()
-        }
+        canvas.save()
+        canvas.translate((width - textWidth) / 2f, cy - layout.height / 2f)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private companion object {

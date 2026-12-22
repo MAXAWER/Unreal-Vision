@@ -69,9 +69,9 @@ class ScreenLayout(
     val arrangement: Arrangement,
     val view: Size,
     val gap: Int,
-) {
+) : PlaneLayout {
     val specs: List<ScreenSpec> = specs.ifEmpty { listOf(ScreenSpec()) }
-    val count: Int get() = specs.size
+    override val count: Int get() = specs.size
 
     val rows: Int = when (arrangement) {
         Arrangement.TWO_ROWS -> if (specs.size > 1) 2 else 1
@@ -97,13 +97,13 @@ class ScreenLayout(
     private val columnLeft = IntArray(columns).also { left -> for (c in 1 until columns) left[c] = left[c - 1] + columnWidth[c - 1] + gap }
     private val rowTop = IntArray(rows).also { top -> for (r in 1 until rows) top[r] = top[r - 1] + rowHeight[r - 1] + gap }
 
-    val canvas: Size = Size(
+    override val canvas: Size = Size(
         columnLeft[columns - 1] + columnWidth[columns - 1],
         rowTop[rows - 1] + rowHeight[rows - 1],
     )
 
     /** Screen [index] on the canvas: centred in its grid cell. */
-    fun rect(index: Int): IRect {
+    override fun rect(index: Int): IRect {
         val size = size(index)
         val c = column(index)
         val r = row(index)
@@ -119,10 +119,10 @@ class ScreenLayout(
     }
 
     /** The screen at ([x], [y]) on the canvas, or -1 in a gap. */
-    fun screenAt(x: Float, y: Float): Int = (0 until count).firstOrNull { rect(it).contains(x, y) } ?: -1
+    override fun screenAt(x: Float, y: Float): Int = (0 until count).firstOrNull { rect(it).contains(x, y) } ?: -1
 
     /** The screen nearest to ([x], [y]). */
-    fun nearest(x: Float, y: Float): Int = (0 until count).minBy { distanceTo(it, x, y) }
+    override fun nearest(x: Float, y: Float): Int = (0 until count).minBy { distanceTo(it, x, y) }
 
     private fun distanceTo(index: Int, x: Float, y: Float): Float {
         val rect = rect(index)
@@ -151,7 +151,7 @@ class ScreenLayout(
      * point lies there, across the edge on the neighbouring screen if there is one on that side
      * (at the same relative height or width), or else held at the edge of [from].
      */
-    fun transport(from: Int, x: Float, y: Float): Pair<Float, Float> {
+    override fun transport(from: Int, x: Float, y: Float): Pair<Float, Float> {
         val here = rect(from)
         if (here.contains(x, y)) return x to y
         val direct = screenAt(x, y)

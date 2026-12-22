@@ -6,7 +6,10 @@ import com.unrealvision.Stabilization
 import com.unrealvision.core.Size
 import com.unrealvision.core.glasses.ImuSample
 import com.unrealvision.core.input.OneEuroFilter
+import com.unrealvision.core.layout.PlaneLayout
 import com.unrealvision.core.layout.ScreenLayout
+import com.unrealvision.core.layout.SpaceLayout
+import com.unrealvision.core.layout.Spring
 import com.unrealvision.core.tracking.HeadTracker
 import com.unrealvision.core.tracking.Quat
 import com.unrealvision.core.tracking.ScreenAnchor
@@ -22,6 +25,7 @@ import kotlin.math.atan
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.tan
 
 /**
@@ -75,6 +79,36 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     private val planeMiss = DoubleArray(ScreenLayout.MAX_SCREENS)
     private val rates = DoubleArray(3)
     private var shownMatrices: Array<FloatArray> = emptyArray()
+
+    // The spatial desktop.
+    private var spatial: SpaceLayout? = null
+
+    /** Where one plane is on its way to its place. */
+    private class Motion(turn: Double, aside: Double, pitch: Double, scale: Double) {
+        /** Which way it stands around the viewer, and how far it lies to the side on that wall. */
+        val turn = Spring(turn)
+        val aside = Spring(aside)
+        val pitch = Spring(pitch)
+        val scale = Spring(scale)
+        val alpha = Spring(0.0)
+        var seen = 0
+    }
+
+    private val motions = HashMap<Int, Motion>()
+    private var pass = 0
+    private val spaceMatrices = Array(PlaneLayout.MAX_PLANES) { FloatArray(9) }
+    private val spaceAlphas = FloatArray(PlaneLayout.MAX_PLANES)
+    private val shell = Spring(0.0)
+    private var shellTarget = 0.0
+
+    /** The key of a plane held by the pointer: it goes where it is put, without a spring. */
+    var heldPlane = -1
+
+    /** Where the view looks within the space, radians right and up of its front, for the scenery. */
+    var lookYaw = 0.0
+        private set
+    var lookPitch = 0.0
+        private set
 
     /** True while the scene is being drawn through the head's pose. */
     var stabilizing = false
@@ -189,7 +223,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
      * [desktopLayout] when that is given.
      */
     /** Whether screen [index] of the multi-display mode is in sight right now. */
-    fun screenVisible(index: Int): Boolean = (!stabilizing && !still) || desktops == null || planeVisible.getOrNull(index) == true
+    fun screenVisible(index: Int): Boolean {
+        spatial?.let { return spaceVisible(it, index) }
+        return (!stabilizing && !still) || desktops == null || planeVisible.getOrNull(index) == true
+    }
 
     fun configure(
         scene: Size,
@@ -197,7 +234,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         headPointer: Boolean,
         desktopLayout: ScreenLayout? = null,
         screenGap: Double = gapAngle,
+        spaceLayout: SpaceLayout? = null,
     ) {
+        val spatialBefore = spatial
+        spatial = spaceLayout
         gapAngle = screenGap
         pointing = headPointer
         signPitch = if (prefs.stabInvertPitch) -1f else 1f
@@ -206,7 +246,11 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         smoothing = prefs.stabSmoothing.coerceIn(0, 3)
         val desktopsBefore = desktops
         desktops = desktopLayout
-        if (scene != appliedScene || display != appliedDisplay ||
+        if (spaceLayout == null) motions.clear()
+        if (spaceLayout != null && spatialBefore != null && display == appliedDisplay) {
+            // The canvas of the spatial desktop grows and shrinks with every window.
+            appliedScene = scene
+        } else if (scene != appliedScene || display != appliedDisplay ||
             (desktopLayout == null) != (desktopsBefore == null)
         ) {
             // A scene of another size is another screen: start it out centred.
@@ -223,6 +267,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         anchor.autoRecenterSeconds = if (prefs.stabAutoRecenter) AUTO_RECENTER_SECONDS else 0.0
         val displayHalfX = atan(display.width / 2.0 / focal)
         val displayHalfY = atan(display.height / 2.0 / focal)
+        if (spaceLayout != null) {
+            configureSpace(spaceLayout, displayHalfX, displayHalfY, headPointer)
+            return
+        }
         val halfX: Double
         val halfY: Double
         if (desktopLayout != null) {
@@ -320,7 +368,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         if (!wanted || !tracker.hasPose || age > STALE_NANOS) {
             // Not hung in space; a screen of another size than the glasses' picture is still
             // drawn at that size, straight ahead.
-            if (shaped && sizeChanged) frameStill(scene, display, size, cursorDesktop) else stop(scene)
+            if (shaped && (sizeChanged || spatial != null)) frameStill(scene, display, size, cursorDesktop, dtSeconds) else stop(scene)
             return
         }
         if (still) {
@@ -335,7 +383,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         val focal = focal(display)
         val sceneFocal = sceneFocal(display)
         val layout = desktops
-        if (layout != null) {
+        val around = spatial
+        if (around != null) {
+            frameSpace(scene, around, focal, display, dtSeconds, cursorDesktop, tracked = true)
+        } else if (layout != null) {
             frameDesktops(scene, layout, focal, sceneFocal, display, dtSeconds, cursorDesktop)
         } else {
             frameScreen(scene, focal, sceneFocal, display, size, dtSeconds, anchorInSight = true)
@@ -375,7 +426,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
     val sizeChanged: Boolean get() = abs(prefs.screenSizeFactor - 1.0) > SIZE_EPSILON
 
     /** Draws the scene straight ahead at the chosen size, without the head's pose. */
-    private fun frameStill(scene: GlassesScene, display: Size, size: Size, cursorDesktop: Int) {
+    private fun frameStill(scene: GlassesScene, display: Size, size: Size, cursorDesktop: Int, dtSeconds: Double) {
         if (stabilizing) stop(scene)
         still = true
         arcPlaced = false
@@ -383,7 +434,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         val focal = focal(display)
         val sceneFocal = sceneFocal(display)
         val layout = desktops
-        if (layout != null) {
+        val around = spatial
+        if (around != null) {
+            frameSpace(scene, around, focal, display, dtSeconds, cursorDesktop, tracked = false)
+        } else if (layout != null) {
             frameDesktops(scene, layout, focal, sceneFocal, display, 0.0, cursorDesktop)
         } else {
             frameScreen(scene, focal, sceneFocal, display, size, 0.0, anchorInSight = false)
@@ -524,6 +578,175 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         filterY.reset()
     }
 
+    // ------------------------------------------------------------ the spatial desktop
+
+    /** How far the head may roam before the space comes along. */
+    private fun configureSpace(layout: SpaceLayout, displayHalfX: Double, displayHalfY: Double, headPointer: Boolean) {
+        var reachX = 0.0
+        var reachY = 0.0
+        var windows = 0
+        for (index in 0 until layout.count) {
+            val plane = layout.planes[index]
+            if (plane.attached || plane.alpha == 0f) continue
+            windows++
+            reachX = max(reachX, abs(layout.relativeYaw(index)) + layout.halfWidth(index))
+            reachY = max(reachY, abs(layout.relativePitch(index)) + layout.halfHeight(index))
+        }
+        anchor.screenHalfX = max(reachX, displayHalfX)
+        anchor.screenHalfY = max(reachY, displayHalfY)
+        val roamX = max(0.0, reachX - displayHalfX)
+        val roamY = max(0.0, reachY - displayHalfY)
+        val slack = Math.toRadians(prefs.stabDeadZone.coerceIn(1, 20).toDouble())
+        // With one thing to look at, it glides back before the eyes as soon as they leave it. A row
+        // of windows is looked over by turning the head, and only comes along past its ends.
+        anchor.recenterOnLeave = windows <= 1 && !headPointer
+        anchor.leashX = if (headPointer) max(roamX + slack, displayHalfX) else roamX + slack
+        anchor.leashY = if (headPointer) max(roamY + slack, displayHalfY) else roamY + slack
+        // Pinned windows stay where they were pinned until they are centred.
+        if (anchor.mode == ScreenAnchor.Mode.FIXED) anchor.autoRecenterSeconds = 0.0
+    }
+
+    private fun spaceVisible(layout: SpaceLayout, index: Int): Boolean {
+        if (index !in 0 until layout.count) return false
+        val half = atan(appliedDisplay.width / 2.0 / focal(appliedDisplay))
+        val yaw = layout.relativeYaw(index) - lookYaw
+        return abs(yaw) + layout.halfWidth(index) * 0.5 < half
+    }
+
+    private fun frameSpace(
+        scene: GlassesScene,
+        layout: SpaceLayout,
+        focal: Double,
+        display: Size,
+        dtSeconds: Double,
+        cursorPlane: Int,
+        tracked: Boolean,
+    ) {
+        val dt = dtSeconds.coerceIn(0.0, 0.05)
+        pass++
+        // Where the view points within the space.
+        lookYaw = if (tracked) -anchor.offsetX else 0.0
+        lookPitch = if (tracked) -anchor.offsetY else 0.0
+        // The dock and what opens from it stay where they are for a glance to the side, and come
+        // along once the head has turned to something else.
+        if (abs(lookYaw - shellTarget) > SHELL_LEASH) shellTarget = lookYaw
+        if (!tracked) shellTarget = 0.0
+        shell.step(shellTarget, dt, SHELL_RESPONSE)
+        layout.shellYaw = shell.value
+
+        val halfView = atan(hypot(display.width / 2.0, display.height / 2.0) / focal)
+        val count = min(layout.count, PlaneLayout.MAX_PLANES)
+        var best = -1
+        var bestMiss = Double.MAX_VALUE
+        for (index in 0 until count) {
+            val plane = layout.planes[index]
+            // Windows stand around the viewer. What belongs to the shell lies on one flat wall before
+            // them, so that it is as sharp and as straight as on a monitor.
+            val turn = if (plane.attached) layout.shellYaw else layout.relativeYaw(index)
+            val aside = if (plane.attached) plane.yaw else 0.0
+            val fresh = motions[plane.key] == null
+            val motion = motions.getOrPut(plane.key) { Motion(turn, aside, plane.pitch, plane.scale * ARRIVE_SCALE) }
+            motion.seen = pass
+            if (plane.key == heldPlane) {
+                motion.turn.snap(turn)
+                motion.aside.snap(aside)
+                motion.pitch.snap(plane.pitch)
+                motion.scale.step(plane.scale * HELD_SCALE, dt, PLANE_RESPONSE)
+            } else {
+                // Something that was not to be seen does not fly in from where it last was.
+                if (!fresh && motion.alpha.value < 0.02 && plane.alpha > 0f) {
+                    motion.turn.snap(turn)
+                    motion.aside.snap(aside)
+                    motion.pitch.snap(plane.pitch)
+                    motion.scale.snap(plane.scale * ARRIVE_SCALE)
+                }
+                motion.turn.step(turn, dt, PLANE_RESPONSE)
+                motion.aside.step(aside, dt, PLANE_RESPONSE)
+                motion.pitch.step(plane.pitch, dt, PLANE_RESPONSE)
+                motion.scale.step(plane.scale, dt, PLANE_RESPONSE)
+            }
+            motion.alpha.step(plane.alpha.toDouble(), dt, FADE_RESPONSE)
+
+            val rect = layout.rect(index)
+            val planeFocal = focal / motion.scale.value.coerceAtLeast(0.05)
+            val centreX = beside(rect, motion.aside.value, planeFocal)
+            // Planes turn towards the viewer sideways only and stand upright at their height, as
+            // if on the wall of a round room. One straight ahead is then shown pixel for pixel.
+            val centreY = upright(rect, motion.pitch.value, planeFocal)
+            ScreenProjection.turned(motion.turn.value, 0.0, turned)
+            ScreenProjection.multiply(view, turned, combined)
+            val m = spaceMatrices[index]
+            ScreenProjection.planeToDisplay(combined, planeFocal, focal, centreX, centreY, display.width, display.height, m)
+            val depth = ScreenProjection.minDepth(m, rect.left.toDouble(), rect.top.toDouble(), rect.right.toDouble(), rect.bottom.toDouble())
+            // The direction of its middle: (−aside, rise, −focal) on the plane, seen from the head.
+            val rise = centreY - (rect.top + rect.bottom) / 2.0
+            val over = (rect.left + rect.right) / 2.0 - centreX
+            val length = hypot(planeFocal, hypot(rise, over))
+            val away = acos(((combined[8] * planeFocal - combined[7] * rise - combined[6] * over) / length).coerceIn(-1.0, 1.0))
+            val reach = atan(hypot(rect.width / 2.0, rect.height / 2.0) / planeFocal)
+            val shown = depth > MIN_DEPTH && away < halfView + reach + SIGHT_MARGIN
+            val alpha = motion.alpha.value.toFloat()
+            spaceAlphas[index] = if (!shown || alpha < 0.004f) 0f else alpha.coerceAtMost(1f)
+
+            if (!plane.reachable) continue
+            if (heldPlane >= 0 && plane.key != heldPlane) continue
+            var miss = Double.MAX_VALUE
+            if (ScreenProjection.gazeOnPlane(combined, planeFocal, centreX, centreY, 1.0, point)) {
+                val dx = maxOf(rect.left - point[0], 0f, point[0] - rect.right)
+                val dy = maxOf(rect.top - point[1], 0f, point[1] - rect.bottom)
+                miss = hypot(dx.toDouble(), dy.toDouble()) / planeFocal
+                // Of several under the view's centre the shell's come first, being on top.
+                if (miss == 0.0 && plane.attached) miss = -1.0
+            }
+            if (miss < bestMiss) {
+                bestMiss = miss
+                best = index
+            }
+        }
+        if (motions.size > count) motions.values.removeAll { it.seen != pass }
+        facingDesktop = best
+        scene.setSpace(layout, spaceMatrices, spaceAlphas, cursorPlane.coerceIn(0, count - 1))
+
+        gazeValid = false
+        if (pointing && tracked && best >= 0) {
+            val plane = layout.planes[best]
+            val rect = layout.rect(best)
+            val planeFocal = focal / plane.scale
+            ScreenProjection.turned(if (plane.attached) layout.shellYaw else layout.relativeYaw(best), 0.0, turned)
+            ScreenProjection.multiply(view, turned, combined)
+            val centreX = beside(rect, if (plane.attached) plane.yaw else 0.0, planeFocal)
+            if (ScreenProjection.gazeOnPlane(combined, planeFocal, centreX, upright(rect, plane.pitch, planeFocal), 1.0, point)) {
+                if (gazeScreen != best) {
+                    // Another plane is another place on the canvas: no sliding over from the last.
+                    filterX.reset()
+                    filterY.reset()
+                }
+                gazeScreen = best
+                if (plane.key == heldPlane) {
+                    // Held things follow the gaze beyond their own edges.
+                    filterGaze(point[0], point[1], dtSeconds)
+                    return
+                }
+                filterGaze(
+                    point[0].coerceIn(rect.left.toFloat(), rect.right - 1f),
+                    point[1].coerceIn(rect.top.toFloat(), rect.bottom - 1f),
+                    dtSeconds,
+                )
+                return
+            }
+        }
+        filterX.reset()
+        filterY.reset()
+    }
+
+    /** The canvas column straight ahead for a plane [rect] whose middle is [aside] radians to the right. */
+    private fun beside(rect: com.unrealvision.core.IRect, aside: Double, planeFocal: Double): Double =
+        Math.rint((rect.left + rect.right) / 2.0 - tan(aside) * planeFocal)
+
+    /** The canvas row at eye level for a plane [rect] whose middle is [pitch] radians above it. */
+    private fun upright(rect: com.unrealvision.core.IRect, pitch: Double, planeFocal: Double): Double =
+        Math.rint((rect.top + rect.bottom) / 2.0 + tan(pitch) * planeFocal)
+
     /** Fills [combined] with screen [index]'s plane as seen from the head. */
     private fun planeRotation(layout: ScreenLayout, index: Int, focal: Double) {
         ScreenProjection.turned(
@@ -573,6 +796,7 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         view = anchor.relative
         scene?.setWarp(null, true)
         scene?.setDesktopWarps(null, null, 0)
+        scene?.clearSpace()
         // Whenever tracking picks up again the screen starts out straight ahead.
         if (wasStabilizing) recenter()
     }
@@ -635,6 +859,15 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         /** Head samples handed on at most every 4 ms (250 per second). */
         const val SINK_INTERVAL_NANOS = 4_000_000L
         const val SIZE_EPSILON = 0.005
+
+        // The spatial desktop: how quickly planes take their places and fade, how small they
+        // arrive, and how far the head turns before the dock comes along.
+        const val PLANE_RESPONSE = 0.42
+        const val FADE_RESPONSE = 0.26
+        const val SHELL_RESPONSE = 0.7
+        const val ARRIVE_SCALE = 0.9
+        const val HELD_SCALE = 1.03
+        val SHELL_LEASH = Math.toRadians(16.0)
         val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         const val SAVE_INTERVAL_NANOS = 20_000_000_000L
         const val AUTO_RECENTER_SECONDS = 2.5
