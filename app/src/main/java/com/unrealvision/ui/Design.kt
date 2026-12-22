@@ -46,6 +46,10 @@ object Palette {
     const val FRAME = 0x0DFFFFFF
     const val TRACK = 0x40FFFFFF
 
+    /** Title bars of overlapping windows: solid, or the ones behind would show through. */
+    const val TITLE = 0xFF232428.toInt()
+    const val TITLE_FOCUSED = 0xFF3A3B41.toInt()
+
     /** Solid versions for places that must cover what is behind them (the phone at night). */
     val night = Scheme(
         PANEL = 0xFF000000.toInt(), CARD = 0xFF1B1C1F.toInt(), CARD_PRESSED = 0xFF2B2C30.toInt(), STROKE = 0x26FFFFFF,

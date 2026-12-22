@@ -165,6 +165,8 @@ class ControllerActivity : Activity() {
         ui.pad(tools, D.INSET, D.GAP)
         topBar = ui.row()
         status = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
+        status.gravity = Gravity.CENTER_VERTICAL
+        status.minimumHeight = ui.dp(D.HIT)
         status.maxLines = if (ui.short || ui.compact) 1 else 2
         status.ellipsize = android.text.TextUtils.TruncateAt.END
         ui.action(status) { showHelp() }

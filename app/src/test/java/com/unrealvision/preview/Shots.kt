@@ -54,8 +54,14 @@ class Shots {
     /** Lets [ms] go by frame by frame: in one leap only the last of the frames would be drawn. */
     private fun idle(ms: Long = 1200) {
         val looper = shadowOf(Looper.getMainLooper())
-        for (i in 0 until (ms / 16).coerceAtLeast(1)) looper.idleFor(Duration.ofMillis(16))
+        for (i in 0 until (ms / 16).coerceAtLeast(1)) {
+            head?.let { feedHead(it.first, it.second) }
+            looper.idleFor(Duration.ofMillis(16))
+        }
     }
+
+    /** How fast the head turns, right and up in degrees a second; null while no sensor is there. */
+    private var head: Pair<Float, Float>? = null
 
     private fun save(activity: Activity, name: String) {
         val decor = activity.window.decorView
@@ -117,7 +123,7 @@ class Shots {
     // ------------------------------------------------------------ the glasses
 
     /** The real scene on a display like the glasses', with [open] apps in windows. */
-    private fun glasses(name: String, open: List<String> = emptyList(), scenery: Scenery = Scenery.ROOM, setup: (GlassesScene) -> Unit = {}) {
+    private fun glasses(name: String, open: List<String> = emptyList(), scenery: Scenery = Scenery.ROOM, mode: WindowMode = WindowMode.SPACE, setup: (GlassesScene) -> Unit = {}) {
         if (only.isNotEmpty() && name !in only) return
         val controller = Robolectric.buildActivity(Activity::class.java)
         val activity = controller.get()
@@ -138,7 +144,7 @@ class Shots {
         set("appliedUiDensity", 1.8f)
         windows.windows.clear()
         windows.setMode(WindowMode.NATIVE)
-        windows.setMode(WindowMode.SPACE)
+        windows.setMode(mode)
         windows.homeShown = true
         windows.overview = false
         windows.panelShown = false
@@ -264,6 +270,48 @@ class Shots {
         push(0f, 30f)
     }
 
+    /** The head turns at [yaw] and [pitch] degrees a second for [ms]: right and up are positive. */
+    private fun turnHead(yaw: Float, pitch: Float, ms: Long) {
+        head = yaw to pitch
+        idle(ms)
+        head = 0f to 0f
+    }
+
+    /** What the glasses' own sensors say, a thousand times a second. */
+    private fun feedHead(yaw: Float, pitch: Float) {
+        val space = VisionSession::class.java.getDeclaredField("space").also { it.isAccessible = true }.get(VisionSession) as com.unrealvision.session.SpaceController
+        repeat(16) {
+            space.onImuSample(
+                com.unrealvision.core.glasses.ImuSample(0L, -pitch, 0f, -yaw, 0f, 0f, 1f), 0.001f,
+                System.nanoTime(),
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesTurned() = glasses("g-turned", listOf("notes", "youtube", "code"), Scenery.AURORA) {
+        turnHead(0f, 0f, 1500)
+        turnHead(40f, 0f, 256)
+        turnHead(0f, 0f, 1500)
+    }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesDesktops() = glasses("g-desktops", listOf("notes", "youtube", "code"), mode = WindowMode.DESKTOPS)
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesDesktopsHome() = glasses("g-desktops-home", listOf("notes"), mode = WindowMode.DESKTOPS) { VisionSession.goHome() }
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesSingle() = glasses("g-single", listOf("youtube"), mode = WindowMode.VIRTUAL)
+
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesSplit() = glasses("g-split", listOf("notes", "browser"), mode = WindowMode.SPLIT)
+
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun glassesMenu() = glasses("g-menu", listOf("notes", "youtube", "code"), Scenery.NIGHT) { VisionSession.openWindowMenu(window("youtube")) }
@@ -332,7 +380,12 @@ class Shots {
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
-    fun phoneController() = phone("p-controller", com.unrealvision.phone.ControllerActivity::class.java)
+    fun phoneController() {
+        // Without the built-in access there is only this mode, and nothing to complain about in it.
+        VisionSession.init(org.robolectric.RuntimeEnvironment.getApplication())
+        VisionSession.prefs.windowMode = WindowMode.NATIVE
+        phone("p-controller", com.unrealvision.phone.ControllerActivity::class.java)
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")

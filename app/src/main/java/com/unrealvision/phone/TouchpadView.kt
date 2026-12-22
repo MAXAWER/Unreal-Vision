@@ -82,6 +82,7 @@ class TouchpadView(context: Context) : View(context) {
     init {
         textPaint.color = ui.p.TEXT_DIM
         textPaint.textSize = ui.sp(D.SMALL)
+        textPaint.typeface = com.unrealvision.ui.Fonts.get(400, D.SMALL)
         applySettings()
     }
 

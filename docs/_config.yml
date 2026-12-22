@@ -1,5 +1,5 @@
 title: "Unreal Vision"
-description: "Free Android app for Nreal Air / XREAL Air AR glasses: launcher on the glasses, up to six virtual monitors around you, Windows-like windows and taskbar, 3DoF head-tracked screen in space, phone touchpad, air mouse, hands-free head control. No root, no Shizuku. Лаунчер и мультидисплей для AR-очков XREAL / Nreal Air."
+description: "Free Android app that turns Nreal Air / XREAL Air AR glasses into a spatial desktop: app windows that stay in place, dock, 3D video, VR player, virtual monitors, hands-free head control. No root, no Shizuku. Пространственный компьютер из телефона и AR-очков XREAL / Nreal Air."
 lang: ru
 url: "https://maxawer.github.io"
 baseurl: "/Unreal-Vision"
@@ -14,3 +14,6 @@ exclude:
   - app.patch
   - FILES.tsv
   - verification.txt
+  - superpowers
+  - uvlink
+  - licenses

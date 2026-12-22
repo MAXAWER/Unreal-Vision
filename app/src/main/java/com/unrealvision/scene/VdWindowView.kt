@@ -151,7 +151,7 @@ class VdWindowView(
         val focused = controller.focused === window && barHeight > 0
         if (focusedLook != focused) {
             focusedLook = focused
-            titleBar?.setBackgroundColor(if (focused) Palette.CARD_PRESSED else Palette.CARD)
+            titleBar?.setBackgroundColor(if (focused) Palette.TITLE_FOCUSED else Palette.TITLE)
             titleLabel?.setTextColor(if (focused) Palette.TEXT else Palette.TEXT_DIM)
         }
         content.syncBufferSize()
@@ -235,9 +235,9 @@ class VdWindowView(
         val floating = controller.mode == WindowMode.FLOATING
         val desktops = controller.mode == WindowMode.DESKTOPS
         val bar = ui.row()
-        bar.setBackgroundColor(Palette.CARD)
+        bar.setBackgroundColor(Palette.TITLE)
         bar.setPadding(ui.dp(D.COMPACT), 0, 0, 0)
-        val title = ui.singleLine(ui.label(window.title, D.MICRO, Palette.TEXT_DIM))
+        val title = ui.singleLine(ui.label(window.title, D.CAPTION, Palette.TEXT_DIM, bold = true))
         bar.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         val buttons = ui.row()
         val buttonSize = LinearLayout.LayoutParams(barHeight, barHeight)
