@@ -247,9 +247,10 @@ class WindowController(private val prefs: Prefs) {
 
     /**
      * Opens [app] in a window of its own, or brings the one it has forward; a new one goes where
-     * the user looks ([look] radians right of the front, [lookPitch] up).
+     * the user looks ([look] radians right of the front, [lookPitch] up). [task] is where the app
+     * already runs, when it came up in the window of another.
      */
-    fun launch(app: AppEntry, look: Double, lookPitch: Double): VdWindow? {
+    fun launch(app: AppEntry, look: Double, lookPitch: Double, task: Int = -1): VdWindow? {
         if (!hosting) return null
         val existing = windows.firstOrNull { it.packageName == app.packageName }
         if (existing == null && windows.size >= MAX_WINDOWS) {
@@ -260,7 +261,9 @@ class WindowController(private val prefs: Prefs) {
         window.title = app.label
         window.packageName = app.packageName
         window.component = app.component.flattenToString()
+        window.upright = app.upright
         window.pendingIntent = app.launchIntent()
+        if (task >= 0) window.taskId = task
         if (existing != null) {
             change {
                 if (window.minimized) setMinimized(window, false)

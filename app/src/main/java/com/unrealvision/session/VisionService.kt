@@ -26,15 +26,7 @@ class VisionService : Service() {
         startPending = false
         // Always enter the foreground first: a service started as a foreground service must do so
         // even when it is about to stop again.
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(NOTIFICATION_ID, buildNotification())
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "could not enter the foreground: $t")
-        }
+        if (!enterForeground(watching)) enterForeground(camera = false)
         when (intent?.action) {
             ACTION_STOP -> VisionSession.stop()
             ACTION_SCREEN_ON -> VisionSession.setScreenOff(false)
@@ -46,6 +38,20 @@ class VisionService : Service() {
             stopSelf()
         }
         return if (VisionSession.active) START_STICKY else START_NOT_STICKY
+    }
+
+    /** Android gives the camera only to a service that says it uses it, and says no when the user has. */
+    private fun enterForeground(camera: Boolean): Boolean = try {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or if (camera) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+            startForeground(NOTIFICATION_ID, buildNotification(), types)
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
+        true
+    } catch (t: Throwable) {
+        Log.w(TAG, "could not enter the foreground (camera: $camera): $t")
+        false
     }
 
     private fun buildNotification(): Notification {
@@ -82,6 +88,22 @@ class VisionService : Service() {
         private const val ACTION_STOP = "com.unrealvision.STOP"
         private const val ACTION_RESUME = "com.unrealvision.RESUME"
         private const val ACTION_SCREEN_ON = "com.unrealvision.SCREEN_ON"
+        private const val ACTION_WATCH = "com.unrealvision.WATCH"
+
+        /** The phone's camera looks at the wearer. */
+        private var watching = false
+
+        /** The camera is about to be used, or no longer is; for a running session only. */
+        fun watch(context: Context, on: Boolean) {
+            if (watching == on) return
+            watching = on
+            if (!VisionSession.active) return
+            try {
+                context.startForegroundService(Intent(context, VisionService::class.java).setAction(ACTION_WATCH))
+            } catch (t: Throwable) {
+                Log.w(TAG, "the session service was not told about the camera: $t")
+            }
+        }
 
         /** A start was requested and the service has not entered the foreground yet. */
         private var startPending = false

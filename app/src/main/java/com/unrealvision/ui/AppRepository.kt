@@ -3,6 +3,7 @@ package com.unrealvision.ui
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -16,7 +17,12 @@ import android.os.Looper
 import java.util.concurrent.Executors
 
 /** One launchable app. The icon is filled in by [AppRepository] as soon as it has been rendered. */
-class AppEntry(val label: String, val component: ComponentName) {
+class AppEntry(
+    val label: String,
+    val component: ComponentName,
+    /** It asks to be shown upright, as on a phone in the hand. */
+    val upright: Boolean = false,
+) {
     val packageName: String get() = component.packageName
 
     @Volatile
@@ -31,6 +37,11 @@ class AppEntry(val label: String, val component: ComponentName) {
 /** Loads the list of installed apps once, off the main thread, and keeps it for the process. */
 object AppRepository {
     private const val ICON_SIZE = 144
+
+    private val UPRIGHT = setOf(
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+        ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+    )
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -127,7 +138,7 @@ object AppRepository {
             } catch (t: Throwable) {
                 activity.packageName
             }
-            val entry = AppEntry(label, ComponentName(activity.packageName, activity.name))
+            val entry = AppEntry(label, ComponentName(activity.packageName, activity.name), activity.screenOrientation in UPRIGHT)
             entry.icon = try {
                 round(info.loadIcon(packageManager))
             } catch (t: Throwable) {

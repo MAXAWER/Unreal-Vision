@@ -8,9 +8,24 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.view.Surface
+import androidx.annotation.RequiresApi
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+
+/**
+ * Apps that only know an upright phone, or refuse to be resized, fill their window all the same
+ * instead of standing in the middle of it as a strip. Android 16 and later.
+ */
+@RequiresApi(34)
+internal fun VirtualDisplayConfig.Builder.letAppsFill() {
+    if (Build.VERSION.SDK_INT < 36) return
+    try {
+        javaClass.getMethod("setIgnoreActivitySizeRestrictions", Boolean::class.javaPrimitiveType).invoke(this, true)
+    } catch (t: Throwable) {
+        Log.i("UnrealVision", "apps keep their own shape: ${t.cause ?: t}")
+    }
+}
 
 /**
  * Lends the glasses' motion sensors to apps (experimental). Runs in the shell-uid helper.
@@ -50,6 +65,7 @@ internal class HeadSensors(private val context: Context, private val exec: (Stri
                 val builder = VirtualDisplayConfig.Builder(name, width, height, dpi).setFlags(candidate)
                 if (surface != null) builder.setSurface(surface)
                 if (refreshRate > 0f) builder.setRequestedRefreshRate(refreshRate)
+                builder.letAppsFill()
                 val method = created.javaClass.getMethod(
                     "createVirtualDisplay", VirtualDisplayConfig::class.java, Executor::class.java, VirtualDisplay.Callback::class.java,
                 )

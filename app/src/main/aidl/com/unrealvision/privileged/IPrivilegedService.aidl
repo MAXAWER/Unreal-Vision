@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import com.unrealvision.privileged.IInputSink;
 import com.unrealvision.privileged.IPowerKeyListener;
+import com.unrealvision.privileged.ITaskWatcher;
 
 /**
  * Operations that need shell (adb) privileges. The implementation runs in a separate process
@@ -91,6 +92,8 @@ interface IPrivilegedService {
     boolean bringTask(int taskId, int displayId) = 43;
     /** Lets the app open the glasses without Android asking, now and every time they are plugged in. */
     boolean allowUsb(in UsbDevice device) = 44;
+    /** Tells [watcher] whenever a task came, went, moved or changed; null ends it. */
+    oneway void watchTasks(ITaskWatcher watcher) = 45;
 
     /** Runs a shell command and returns its combined output. */
     String exec(String command) = 50;

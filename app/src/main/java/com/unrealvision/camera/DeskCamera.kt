@@ -1,9 +1,7 @@
 package com.unrealvision.camera
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -43,15 +41,31 @@ import kotlin.math.sqrt
 /**
  * The phone standing on the desk watches the wearer's face with its front camera and tells
  * [position] where it is. Small pictures (640×480), 30 a second, everything on one thread of its
- * own; no picture leaves this class.
+ * own; no picture leaves this class. Good for one [start] and one [stop].
  */
-class DeskCamera(private val context: Context, private val position: HeadPosition) : SensorEventListener {
-    enum class State { OFF, STARTING, SEARCHING, FOLLOWING, BLOCKED }
+class DeskCamera(
+    private val context: Context,
+    private val position: HeadPosition,
+    /** Told every new [State], on the camera's thread. */
+    private val onState: (State) -> Unit,
+    /** Told in a line what only this phone can tell, a few times at most; on the camera's thread. */
+    private val note: (String) -> Unit,
+) : SensorEventListener {
+    enum class State {
+        STARTING,
 
-    /** Called on the camera's thread. */
-    var onState: ((State, String?) -> Unit)? = null
-    @Volatile var state = State.OFF
-        private set
+        /** The camera looks and sees no face. */
+        SEARCHING,
+        FOLLOWING,
+
+        /** The phone lies on its back or its face. */
+        LYING,
+
+        /** The camera is not to be had; it is asked for again every few seconds. */
+        BLOCKED,
+    }
+
+    @Volatile private var state = State.STARTING
 
     private val manager = context.getSystemService(CameraManager::class.java)
     private val sensors = context.getSystemService(SensorManager::class.java)
@@ -81,34 +95,33 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
     private val standing = DoubleArray(3)
     private var turns = 0
     private var stillSince = 0L
+    private var lying = false
     private val upInCamera = DoubleArray(3)
 
     // For the log.
     private var frames = 0
     private var fixes = 0
     private var spent = 0f
-    private var loggedAt = 0L
-
-    val permitted: Boolean
-        get() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    private var countedFrom = 0L
+    private var counted = false
+    private var refusals = 0
 
     fun start() {
-        if (thread != null) return
-        if (!permitted) return report(State.BLOCKED, "no CAMERA permission")
         val worker = HandlerThread("desk-camera", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         thread = worker
         handler = Handler(worker.looper)
-        report(State.STARTING, null)
         handler.post {
             try {
                 net = FaceNet(context)
-                sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), 20_000, handler)
-                sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), 20_000, handler)
-                open()
             } catch (t: Throwable) {
-                Log.w(TAG, "desk camera could not start", t)
-                report(State.BLOCKED, t.toString())
+                // Without the networks there is nothing to look with, now or later.
+                note("наклоны: распознавание не запустилось: $t")
+                report(State.BLOCKED)
+                return@post
             }
+            sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER), 20_000, handler)
+            sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), 20_000, handler)
+            tryToOpen()
         }
     }
 
@@ -117,6 +130,7 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         thread = null
         handler.post {
             sensors.unregisterListener(this)
+            if (frames > 0) note("наклоны: ${count(System.nanoTime())}")
             try {
                 session?.close()
                 device?.close()
@@ -128,9 +142,24 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
             device = null
             reader = null
             net = null
-            report(State.OFF, null)
             worker.quitSafely()
         }
+    }
+
+    /** Asks for the camera, and again later when it is not to be had. */
+    private fun tryToOpen() {
+        if (thread == null || device != null) return
+        try {
+            open()
+        } catch (t: Exception) {
+            refused(t.toString())
+        }
+    }
+
+    private fun refused(why: String) {
+        if (refusals++ < 3) note("наклоны: камеры нет: $why")
+        report(State.BLOCKED)
+        if (thread != null) handler.postDelayed(::tryToOpen, RETRY_MS)
     }
 
     // ------------------------------------------------------------ the camera
@@ -139,7 +168,7 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
     private fun open() {
         val id = manager.cameraIdList.firstOrNull {
             manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
-        } ?: return report(State.BLOCKED, "no front camera")
+        } ?: return refused("нет передней камеры")
         val info = manager.getCameraCharacteristics(id)
         val size = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             .getOutputSizes(ImageFormat.YUV_420_888)
@@ -153,11 +182,16 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         reader = made
         val fps = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.filter { it.upper <= 30 }?.maxWithOrNull(compareBy({ it.upper }, { it.lower }))
-        Log.i(TAG, "desk camera $id $size fps $fps focal $focal px, turned $sensorTurns, boot clock $bootClock")
+        if (refusals == 0) note("наклоны: камера $id, $size, $fps к/с, фокус %.0f, поворот $sensorTurns, часы ${if (bootClock) "общие" else "свои"}".format(focal))
         manager.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
+                if (thread == null) return camera.close()
                 device = camera
-                configure(camera, made, fps, info)
+                try {
+                    configure(camera, made, fps, info)
+                } catch (t: Exception) {
+                    failed(camera, t.toString())
+                }
             }
 
             override fun onDisconnected(camera: CameraDevice) = failed(camera, "taken away")
@@ -166,22 +200,15 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         }, handler)
     }
 
-    /** Another app took the camera, or Android closed it for us: try again a little later. */
+    /** Another app took the camera, or Android closed it for us. */
     private fun failed(camera: CameraDevice, why: String) {
-        Log.w(TAG, "desk camera: $why")
         camera.close()
         device = null
         session = null
         reader?.close()
         reader = null
-        report(State.BLOCKED, why)
-        if (thread != null) handler.postDelayed({
-            if (thread != null && device == null) try {
-                open()
-            } catch (t: Throwable) {
-                report(State.BLOCKED, t.toString())
-            }
-        }, RETRY_MS)
+        net?.forget()
+        refused(why)
     }
 
     private fun configure(camera: CameraDevice, target: ImageReader, fps: Range<Int>?, info: CameraCharacteristics) {
@@ -210,7 +237,7 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
             override fun onConfigured(created: CameraCaptureSession) {
                 if (device !== camera) return
                 session = created
-                report(State.SEARCHING, null)
+                report(if (lying) State.LYING else State.SEARCHING)
                 created.setRepeatingRequest(request.build(), object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                         // The face is seen in the middle of the exposure and of the readout.
@@ -269,22 +296,21 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
             FacePicture.tangents(points, focal, cx, cy, seen)
             if (position.face(seen, taken(image) + midExposure, 1.0 / focal)) fixes++
         }
-        val next = if (found) State.FOLLOWING else State.SEARCHING
-        if (next != state) report(next, null)
-        if (now - loggedAt > LOG_NANOS) {
-            if (loggedAt != 0L && frames > 0) {
-                Log.i(TAG, "desk camera: %d looks, %d used, %.1f ms each, late by %.0f ms, heading %.1f°".format(
-                    frames, fixes, spent / frames,
-                    (now - taken(image)) / 1e6,
-                    Math.toDegrees(position.place.heading),
-                ))
-            }
-            loggedAt = now
-            frames = 0
-            fixes = 0
-            spent = 0f
+        report(if (found) State.FOLLOWING else State.SEARCHING)
+        late += (now - taken(image)) / 1e6f
+        if (countedFrom == 0L) countedFrom = now
+        // Once after the first moments: the end may come without a word.
+        if (!counted && now - countedFrom > COUNT_NANOS) {
+            counted = true
+            note("наклоны: ${count(now)}")
         }
     }
+
+    private var late = 0f
+
+    private fun count(now: Long) = "за %.0f с %d снимков, лицо годится на %d, по %.1f мс, опоздание %.0f мс, камера смотрит под %.0f°".format(
+        (now - countedFrom) / 1e9, frames, fixes, spent / frames, late / frames, Math.toDegrees(position.place.heading),
+    )
 
     /**
      * When [image] was begun, on the clock of System.nanoTime(), which stamps the glasses' samples.
@@ -341,13 +367,14 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         turns = CameraPlace.turnsFor(upInCamera[0], upInCamera[1])
         CameraPlace.upInCamera(up[0], up[1], up[2], front, turns, upInCamera)
         upKnown = position.place.setUp(upInCamera[0], upInCamera[1], upInCamera[2])
+        lying = !upKnown
         if (!upKnown) {
-            // It lies on its back or on its face: nothing to be seen from there.
+            // Nothing to be seen from there.
             stillSince = now
-            report(State.BLOCKED, "the phone lies flat")
+            if (state != State.BLOCKED) report(State.LYING)
         } else {
             Log.i(TAG, "desk camera stands at ${standing.joinToString { "%.2f".format(it) }}, picture turned $turns")
-            if (state == State.BLOCKED && session != null) report(State.SEARCHING, null)
+            if (state == State.LYING && session != null) report(State.SEARCHING)
         }
     }
 
@@ -359,14 +386,15 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         upKnown = false
         net?.forget()
         position.cameraMoved()
-        Log.i(TAG, "desk camera: the phone was moved")
+        if (state == State.FOLLOWING) report(State.SEARCHING)
     }
 
     private fun length(v: DoubleArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 
-    private fun report(next: State, why: String?) {
+    private fun report(next: State) {
+        if (next == state || thread == null) return
         state = next
-        onState?.invoke(next, why)
+        onState(next)
     }
 
     private companion object {
@@ -379,7 +407,7 @@ class DeskCamera(private val context: Context, private val position: HeadPositio
         /** Without a face to follow it is looked for this often. */
         const val SEARCH_NANOS = 120_000_000L
         const val STILL_NANOS = 400_000_000L
-        const val LOG_NANOS = 10_000_000_000L
+        const val COUNT_NANOS = 20_000_000_000L
 
         /** rad/s and radians: a desk shaken by typing stays well below. */
         const val MOVED_RATE = 0.25f

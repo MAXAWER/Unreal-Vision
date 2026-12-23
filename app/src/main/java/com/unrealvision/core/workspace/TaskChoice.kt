@@ -37,11 +37,13 @@ sealed interface TaskChoice {
 
     companion object {
         /**
-         * Chooses for a window of [packageName] on [display] whose task was [savedTask]. [ours] are
-         * the displays of the other windows, whose tasks are left alone. With [polite] an app that
-         * is in front on the phone stays there.
+         * Chooses for a window of [packageName] on [display] whose task is, or was, [savedTask].
+         * [ours] are the windows' displays; what is in another window is left alone, unless it is
+         * that very task. With [polite] an app that is in front on the phone stays there.
          */
         fun of(packageName: String, savedTask: Int, display: Int, tasks: List<TaskLine>, ours: Set<Int>, polite: Boolean): TaskChoice {
+            tasks.firstOrNull { it.id == savedTask && it.packageName == packageName && it.running && it.display != display && it.display in ours }
+                ?.let { return Bring(it.id) }
             val mine = tasks.filter { it.packageName == packageName && (it.display == display || it.display !in ours) }
             mine.firstOrNull { it.display == display && it.running }?.let { return Keep(it.id) }
             val best = mine.sortedWith(compareBy({ !it.running }, { it.id != savedTask })).firstOrNull() ?: return Start

@@ -102,6 +102,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         private set
     lateinit var voice: Voice
         private set
+    private lateinit var follower: HeadFollower
     private lateinit var head: HeadPointer
     private lateinit var keys: KeySender
     private lateinit var commands: Commands
@@ -200,6 +201,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         devices = InputDevices(app, prefs, arbiter, commands, inputHost)
         head = HeadPointer(prefs, engine, arbiter, headHost)
         voice = Voice(app, prefs, commands, voiceHost)
+        follower = HeadFollower(app, prefs, space, followerHost)
         handsFree = HandsFree(engine, handsFreeActions)
         displayManager = app.getSystemService(DisplayManager::class.java)
         displayManager.registerDisplayListener(this, handler)
@@ -324,9 +326,24 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         override fun onPutBack() {
             if (windows.windows.isNotEmpty() || windows.desk.screens.isNotEmpty()) desktop.showHome(windows.windows.all { it.minimized })
             desktop.pointAtFront()
+            offerScreens()
+        }
+
+        override fun standsAlone(packageName: String): Boolean = packageName !in prefs.directApps && AppRepository.find(packageName) != null
+
+        override fun onStray(packageName: String, task: Int) {
+            val app = AppRepository.find(packageName) ?: return
+            windows.launch(app, desktop.lookYaw, desktop.lookPitch, task)?.let { desktop.activate(it) }
         }
 
         override fun say(text: String) = showMessage(text)
+    }
+
+    /** The very first time the desktop asks how many screens there shall be. */
+    private fun offerScreens() {
+        if (prefs.screensOffered || !windows.hosting || !sceneFront || windows.windows.isNotEmpty()) return
+        prefs.screensOffered = true
+        desktop.openHome(HomeView.Tab.SCREENS)
     }
 
     /** Keeps how the windows look and where they are, before their pictures go away. */
@@ -782,6 +799,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         syncHelpers()
         // The activity that came to the front took the keys along; the window in use gets them back.
         if (front) followFocus(always = true)
+        if (front) offerScreens()
         updateCursor()
         notifyChanged()
     }
@@ -825,6 +843,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             syncHelpers()
             keeper.putBack()
             keeper.onHelper()
+            offerScreens()
             followFocus(always = true)
         } else if (PrivilegedClient.isReady) {
             resumeIfWanted()
@@ -869,7 +888,18 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     val headPointerWaiting: Boolean get() = active && prefs.controlMode == ControlMode.HEAD && !headTracked
 
     /** How following the head with the phone's camera is going, in the user's words; null when there is nothing to say. */
-    val headState: String? get() = null
+    val headState: String? get() = if (::app.isInitialized) follower.text else null
+
+    private val followerHost = object : HeadFollower.Host {
+        override val sessionRunning: Boolean get() = active
+
+        override val desktopInSpace: Boolean
+            get() = sceneFront && stabilizationWanted && headTracked && !vrActive && externalImmersive == null
+
+        override val onTheMove: Boolean get() = pocketLocked || space.walking
+
+        override fun onFollowingChanged() = notifyChanged()
+    }
 
     /** Everything that follows from the session running, or not, with the glasses attached. */
     private fun syncHelpers() {
@@ -877,6 +907,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         devices.sync(active && glassesDisplay != null)
         updateAirMouse()
         syncSpace()
+        follower.sync()
     }
 
     // ------------------------------------------------------------ the desktop in space
@@ -986,6 +1017,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (tracked != headTracked) {
             headTracked = tracked
             updateAirMouse()
+            follower.sync()
             notifyChanged()
         }
 
@@ -1776,7 +1808,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         scene?.onWindowContentResized(window)
     }
 
-    override fun onWindowSettled(window: VdWindow) = keeper.onSettled(window)
+    override fun onWindowSettled(window: VdWindow) {
+        keeper.onSettled(window)
+        // An app that starts takes the keyboard along to its own window, also when another is in use.
+        if (window.phase == WindowPhase.LIVE) followFocus(always = true)
+    }
 
     override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
 

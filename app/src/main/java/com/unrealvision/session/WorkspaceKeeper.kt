@@ -21,7 +21,9 @@ import com.unrealvision.core.workspace.RestoreQueue
 import com.unrealvision.core.workspace.SafeFile
 import com.unrealvision.core.workspace.SaveScheduler
 import com.unrealvision.core.workspace.TaskLine
+import com.unrealvision.core.workspace.TaskWatch
 import com.unrealvision.core.workspace.WindowPhase
+import com.unrealvision.privileged.ITaskWatcher
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
@@ -51,6 +53,12 @@ class WorkspaceKeeper(
 
         /** The desktop stands again, its apps still asleep. */
         fun onPutBack()
+
+        /** The package is an app of its own, one that a window can be opened for. */
+        fun standsAlone(packageName: String): Boolean
+
+        /** An app came up, as [task], in the window of another: it belongs into its own. */
+        fun onStray(packageName: String, task: Int)
         fun say(text: String)
     }
 
@@ -70,7 +78,7 @@ class WorkspaceKeeper(
     private var queue: RestoreQueue? = null
     private var running = false
     private var adopting = false
-    private val emptySeen = HashSet<Int>()
+    private val tasks = TaskWatch()
     private val openedAt = HashMap<Int, Long>()
     private var picturesTaken = 0
 
@@ -83,8 +91,19 @@ class WorkspaceKeeper(
     }
     private val watch = object : Runnable {
         override fun run() {
+            // One picture each time, round and round, so that a sudden end finds them all fairly new.
+            if (session.showing && windows.windows.isNotEmpty()) keepPicture(windows.windows[picturesTaken++ % windows.windows.size])
             look()
             handler.postDelayed(this, WATCH_MS)
+        }
+    }
+    private val lookSoon = Runnable { look() }
+
+    /** Called by the helper, on a binder thread. */
+    private val watcher = object : ITaskWatcher.Stub() {
+        override fun onTasksChanged() {
+            handler.removeCallbacks(lookSoon)
+            handler.post(lookSoon)
         }
     }
     private val stood = Runnable {
@@ -112,7 +131,8 @@ class WorkspaceKeeper(
         running = false
         waiting = null
         queue = null
-        for (task in arrayOf(save, step, watch, stood)) handler.removeCallbacks(task)
+        for (task in arrayOf(save, step, watch, lookSoon, stood)) handler.removeCallbacks(task)
+        PrivilegedClient.async(Unit, { it.watchTasks(null) })
         scheduler.written()
         guard.settled()
         keepGuard()
@@ -174,7 +194,10 @@ class WorkspaceKeeper(
             queue = null
             return
         }
-        PrivilegedClient.async(Unit, { it.keepSession(true, KEEP_SECONDS, prefs.closeAppsWithWindow) })
+        PrivilegedClient.async(Unit, {
+            it.keepSession(true, KEEP_SECONDS, prefs.closeAppsWithWindow)
+            it.watchTasks(watcher)
+        })
         // Until the desktop is on the glasses nobody can tell whose displays there are.
         if (adopting || waiting != null) return
         adopting = true
@@ -242,40 +265,50 @@ class WorkspaceKeeper(
         files.execute { picture(window.key).delete() }
     }
 
-    /** Which apps are still where they should be; notices those that closed or went to the phone. */
+    private var looking = false
+
+    /** Which apps are still where they should be; notices those that closed, went to the phone or came up elsewhere. */
     private fun look() {
-        if (!running || !session.showing || !PrivilegedClient.isReady || windows.windows.isEmpty()) return
-        // One picture each time, round and round, so that a sudden end finds them all fairly new.
-        keepPicture(windows.windows[picturesTaken++ % windows.windows.size])
-        PrivilegedClient.async<List<TaskLine>?>(null, { it.listTasks().mapNotNull { line -> TaskLine.decode(line) } }) { tasks ->
-            if (tasks.isNullOrEmpty() || !running) return@async
-            for (window in ArrayList(windows.windows)) check(window, tasks)
+        handler.removeCallbacks(lookSoon)
+        if (looking || !running || !session.showing || !PrivilegedClient.isReady || windows.windows.isEmpty()) return
+        looking = true
+        PrivilegedClient.async<List<TaskLine>?>(null, { it.listTasks().mapNotNull { line -> TaskLine.decode(line) } }) { found ->
+            looking = false
+            if (found.isNullOrEmpty() || !running) return@async
+            compare(found)
         }
     }
 
-    private fun check(window: VdWindow, tasks: List<TaskLine>) {
-        val name = window.component ?: return
-        if (window.remote || window.displayId < 0 || (window.phase != WindowPhase.LIVE && window.phase != WindowPhase.STARTING)) return
-        val now = System.currentTimeMillis()
-        val there = tasks.filter { it.display == window.displayId && it.running }
-        if (there.isNotEmpty()) {
-            emptySeen.remove(window.key)
-            val task = there.firstOrNull { it.packageName == window.packageName }?.id ?: there.first().id
-            if (task != window.taskId) {
-                window.taskId = task
-                changed()
+    private fun compare(found: List<TaskLine>) {
+        val seats = windows.windows.filter { !it.remote && it.displayId >= 0 && (it.phase == WindowPhase.LIVE || it.phase == WindowPhase.STARTING) }
+            .mapNotNull { w -> w.packageName?.let { TaskWatch.Seat(w.key, w.displayId, it, starting = w.phase == WindowPhase.STARTING) } }
+        val now = SystemClock.uptimeMillis()
+        for (event in tasks.look(seats, found, now, session::standsAlone)) {
+            when (event) {
+                is TaskWatch.Event.Runs -> windows.windows.firstOrNull { it.key == event.key }?.let { onRuns(it, event.task) }
+                is TaskWatch.Event.Left -> windows.windows.firstOrNull { it.key == event.key }?.let { onLeft(it, event.onPhone) }
+                is TaskWatch.Event.Stray -> {
+                    Log.i(TAG, "${event.packageName} came up in another window")
+                    session.onStray(event.packageName, event.task)
+                }
             }
-            guard.alive(name, now)
-            // It runs but shows nothing: then that is how it looks.
-            val since = SystemClock.uptimeMillis() - (openedAt[window.key] ?: 0L)
-            if (window.phase == WindowPhase.STARTING && since > PATIENCE_MS) windows.settle(window, WindowPhase.LIVE)
-            return
         }
-        // Twice in a row: not merely between two activities.
-        if (emptySeen.add(window.key)) return
-        emptySeen.remove(window.key)
-        val held = guard.vanished(name, now)
-        val onPhone = tasks.any { it.packageName == window.packageName && it.display == 0 && it.visible }
+        tasks.again?.let { handler.postDelayed(lookSoon, (it - now).coerceAtLeast(50L)) }
+    }
+
+    private fun onRuns(window: VdWindow, task: Int) {
+        if (task != window.taskId) {
+            window.taskId = task
+            changed()
+        }
+        window.component?.let { guard.alive(it, System.currentTimeMillis()) }
+        // It runs but shows nothing: then that is how it looks.
+        val since = SystemClock.uptimeMillis() - (openedAt[window.key] ?: 0L)
+        if (window.phase == WindowPhase.STARTING && since > PATIENCE_MS) windows.settle(window, WindowPhase.LIVE)
+    }
+
+    private fun onLeft(window: VdWindow, onPhone: Boolean) {
+        val held = window.component?.let { guard.vanished(it, System.currentTimeMillis()) } == true
         Log.i(TAG, "${window.packageName} left window ${window.key}, on the phone: $onPhone, held: $held")
         if (held) keepGuard()
         // An app that was left with its own back button takes its window along, as on a computer.
@@ -375,7 +408,7 @@ class WorkspaceKeeper(
         const val PATIENCE_MS = 8_000L
 
         /** An app that ran for so long and is gone was closed, it did not crash at its start. */
-        const val LIVED_MS = 15_000L
+        const val LIVED_MS = 4_000L
         const val KEEP_SECONDS = 30 * 60
     }
 }

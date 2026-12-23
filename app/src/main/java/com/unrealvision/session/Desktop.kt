@@ -501,7 +501,7 @@ class Desktop(
         prefs.screensOffered = true
         // Everything stands around the front now, so that is where to look.
         if (space.stabilizing) space.recenter()
-        if (shell.home && canHideHome && windows.windows.isNotEmpty()) showHome(false) else pointAtFront()
+        if (shell.home && canHideHome) showHome(false) else pointAtFront()
     }
 
     fun addScreen() {

@@ -154,7 +154,10 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
             } catch (ignored: Throwable) {
             }
             // The app came back before the end of its last process was noticed.
-            if (previous !== token) takePhoneBack("the app was started anew")
+            if (previous !== token) {
+                takePhoneBack("the app was started anew")
+                parkVirtualDisplays()
+            }
         }
         val death = IBinder.DeathRecipient { onClientDied(token) }
         clientToken = token
@@ -174,6 +177,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         Log.w(TAG, "client died; keeping $held displays for $keepSeconds s, revive=$revive")
         clientToken = null
         clientDeath = null
+        taskWatcher = null
         // Mice and gamepads are Android's again.
         readInput(null, 0)
         takePhoneBack("the app is gone")
@@ -261,6 +265,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
             val builder = VirtualDisplayConfig.Builder(name, width, height, dpi).setFlags(flags)
             if (surface != null) builder.setSurface(surface)
             if (refreshRate > 0f) builder.setRequestedRefreshRate(refreshRate)
+            builder.letAppsFill()
             return displayManager.createVirtualDisplay(builder.build())
         }
         return displayManager.createVirtualDisplay(name, width, height, dpi, surface, flags)
@@ -349,6 +354,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
 
     private fun hold(id: Int, held: Held, surface: Surface?) {
         synchronized(displays) { displays[id] = held }
+        keepUpright(id)
         light(id, held, surface != null)
     }
 
@@ -435,6 +441,17 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         for (id in all) closeVirtualDisplay(id, closeApps)
         synchronized(displays) { sensorDisplays.clear() }
         if (all.isNotEmpty()) headSensors.close()
+    }
+
+    /** No app turns its window on its side: touches would then arrive in the wrong places. */
+    private fun keepUpright(displayId: Int) {
+        if (Build.VERSION.SDK_INT < 31) return
+        try {
+            val windowManager = service("window", "android.view.IWindowManager") ?: return
+            windowManager.javaClass.getMethod("setIgnoreOrientationRequest", INT, Boolean::class.javaPrimitiveType).invoke(windowManager, displayId, true)
+        } catch (t: Throwable) {
+            Log.w(TAG, "setIgnoreOrientationRequest($displayId) failed: ${t.cause ?: t}")
+        }
     }
 
     /**
@@ -969,6 +986,43 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         return lines.values.map { it.encode() }
     }
 
+    @Volatile private var taskWatcher: ITaskWatcher? = null
+    private var listeningToTasks = false
+    private val tellOfTasks = Runnable {
+        try {
+            taskWatcher?.onTasksChanged()
+        } catch (ignored: Throwable) {
+            // The app is gone.
+            taskWatcher = null
+        }
+    }
+
+    /**
+     * Android's listener for tasks has a method for every kind of change, and other ones in every
+     * version. Any of them means the same here, so none is told from the others.
+     */
+    private val taskListener = object : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            // Changes come in bursts; a call that is waiting already covers them.
+            if (taskWatcher != null && !main.hasCallbacks(tellOfTasks)) main.postDelayed(tellOfTasks, TASKS_SETTLE_MS)
+            return true
+        }
+    }
+
+    override fun watchTasks(watcher: ITaskWatcher?) {
+        taskWatcher = watcher
+        if (watcher == null || listeningToTasks) return
+        try {
+            val type = Class.forName("android.app.ITaskStackListener")
+            val listener = Class.forName("android.app.ITaskStackListener\$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, taskListener)
+            taskManager.javaClass.getMethod("registerTaskStackListener", type).invoke(taskManager, listener)
+            listeningToTasks = true
+        } catch (t: Throwable) {
+            // The app looks for itself every few seconds as well.
+            Log.w(TAG, "cannot listen to tasks: ${t.cause ?: t}")
+        }
+    }
+
     override fun bringTask(taskId: Int, displayId: Int): Boolean = try {
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         val result = taskManager.javaClass.getMethod("startActivityFromRecents", INT, Bundle::class.java)
@@ -1072,6 +1126,7 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
         private const val DEFAULT_KEEP_SECONDS = 30 * 60
         private const val MAX_KEEP_SECONDS = 24 * 60 * 60
         private const val AWAKE_INTERVAL_MS = 4_000L
+        private const val TASKS_SETTLE_MS = 200L
         private const val WAKE_REASON_APPLICATION = 2
         private const val REMOVE_CONTENT_MOVE = 1
         private const val REMOVE_CONTENT_DESTROY = 2

@@ -27,8 +27,14 @@ class TaskChoiceTest {
 
     @Test
     fun otherWindowsAndOtherAppsAreLeftAlone() {
-        assertEquals(TaskChoice.Start, choose(TaskLine(10, 8, "a.b"), TaskLine(10, 0, "other")))
+        assertEquals(TaskChoice.Start, choose(TaskLine(12, 8, "a.b"), TaskLine(10, 0, "other")))
         assertEquals(TaskChoice.Start, choose())
+    }
+
+    @Test
+    fun itsOwnTaskIsFetchedFromAnotherWindow() {
+        assertEquals(TaskChoice.Bring(10), choose(TaskLine(33, 7, "a.b"), TaskLine(10, 8, "a.b")))
+        assertEquals("the same number after a restart may be anybody's", TaskChoice.Start, choose(TaskLine(10, 8, "other")))
     }
 
     @Test

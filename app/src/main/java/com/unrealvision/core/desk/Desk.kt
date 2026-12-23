@@ -61,6 +61,9 @@ open class DeskWindow(val key: Int) {
     /** Its picture has a size of its own that windows only scale: a computer's screen. */
     var fixedPicture = false
 
+    /** Its app is made for a phone held upright: it opens tall, and does not take a whole screen by itself. */
+    var upright = false
+
     /** What it goes back to when it stops filling the view or its screen. */
     var before: Before? = null
 
@@ -97,7 +100,14 @@ data class DeskMetrics(
     val snap: Float = 32f,
     /** The first size of a window. */
     val window: Size = Size(1392, 784),
-)
+) {
+    /** The first size of a window for an app made to be held upright: like a large phone, not a banner. */
+    val upright: Size
+        get() {
+            val height = minOf(window.height * 11 / 10, view.height * 4 / 5)
+            return Size((height * 16 / 25).alignDown(2), height.alignDown(2))
+        }
+}
 
 /** What the shell shows, and how large its pieces are. */
 data class ShellState(
@@ -381,8 +391,9 @@ class Desk<W : DeskWindow> {
     }
 
     private fun firstSize(window: DeskWindow) {
-        window.width = metrics.window.width
-        window.height = metrics.window.height
+        val size = if (window.upright) metrics.upright else metrics.window
+        window.width = size.width
+        window.height = size.height
     }
 
     /** The frame of [window] in its screen's own pixels, title bar included; null for a free one. */
@@ -534,7 +545,7 @@ class Desk<W : DeskWindow> {
             setFree(window, frontYaw + look)
         } else {
             window.screen = screen.id
-            window.zone = roomOn(screen.id)
+            window.zone = if (window.upright) null else roomOn(screen.id)
         }
         windows += window
         focused = window

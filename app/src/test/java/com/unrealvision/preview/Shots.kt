@@ -62,6 +62,13 @@ class Shots : Stage() {
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
     fun glassesOverview() = glasses("g-overview", listOf("notes", "youtube", "code", "photos", "browser"), Scenery.NIGHT) { VisionSession.desktop.toggleOverview() }
 
+    /** Alt+Tab on its way through the windows. */
+    @Test
+    @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")
+    fun glassesChoice() = glasses("g-choice", listOf("notes", "youtube", "code"), Scenery.DUSK) {
+        repeat(2) { VisionSession.desktop.stepChoice(1) }
+    }
+
     /** Glass before a white page and before a bright picture, where text has the hardest time. */
     @Test
     @Config(qualifiers = "w1920dp-h1080dp-land-mdpi")

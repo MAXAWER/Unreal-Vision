@@ -158,11 +158,13 @@ class VdWindowView(
             corners = radius
             body.invalidateOutline()
         }
-        // Windows that overlap are told apart by a hairline, the one in use by a brighter one.
-        val line = if (!titled || window.fills) 0 else if (focused) 0x59FFFFFF else 0x26FFFFFF
+        // Windows that overlap are told apart by a hairline, the one in use by a brighter one; the
+        // one Alt+Tab has come to by a frame that cannot be missed.
+        val chosen = overview && VisionSession.desktop.choice === window
+        val line = if (chosen) ui.p.ACCENT else if (!titled || window.fills) 0 else if (focused) 0x59FFFFFF else 0x26FFFFFF
         if (line != border) {
             border = line
-            body.foreground = if (line == 0) null else ui.rounded(0, radius / ui.density, line)
+            body.foreground = if (line == 0) null else ui.rounded(0, radius / ui.density, line, if (chosen) CHOSEN_DP else D.HAIR)
         }
 
         val bounds = window.bounds
@@ -286,6 +288,9 @@ class VdWindowView(
 
     private companion object {
         const val PICTURE_WIDTH = 640
+
+        /** The frame of the window that is being chosen, dp. */
+        const val CHOSEN_DP = 4f
 
         /** How thick the edges are that a window can be pulled at, dp. */
         const val EDGE = 5

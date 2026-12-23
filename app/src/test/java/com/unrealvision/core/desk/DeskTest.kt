@@ -80,6 +80,24 @@ class DeskTest {
     }
 
     @Test
+    fun `an app made for a phone held upright opens tall, beside other windows and on a screen`() {
+        val desk = desk()
+        desk.open()
+        val tall = DeskWindow(keys++).also { it.upright = true }
+        desk.open(tall)
+        assertTrue(tall.height > tall.width * 3 / 2)
+        assertNothingHidden(desk)
+
+        val screened = desk().also { it.apply(DeskPreset.ONE) }
+        val alone = DeskWindow(keys++).also { it.upright = true }
+        screened.open(alone)
+        assertNull("it does not fill the screen", alone.zone)
+        val frame = screened.frameOnScreen(alone)!!
+        assertTrue(frame.height > frame.width)
+        assertTrue(frame.top >= 0 && frame.bottom <= screened.screens.first().height)
+    }
+
+    @Test
     fun `a window opens on the screen that is looked at, and in space where there is none`() {
         val desk = desk()
         desk.apply(DeskPreset.THREE)
