@@ -152,14 +152,21 @@ class DeskCamera(
         try {
             open()
         } catch (t: Exception) {
+            reader?.close()
+            reader = null
             refused(t.toString())
         }
     }
 
+    private val again = Runnable { tryToOpen() }
+
+    /** A camera in use elsewhere says so twice, by an exception and through onError: it is still asked once. */
     private fun refused(why: String) {
         if (refusals++ < 3) note("наклоны: камеры нет: $why")
         report(State.BLOCKED)
-        if (thread != null) handler.postDelayed(::tryToOpen, RETRY_MS)
+        if (thread == null) return
+        handler.removeCallbacks(again)
+        handler.postDelayed(again, RETRY_MS)
     }
 
     // ------------------------------------------------------------ the camera

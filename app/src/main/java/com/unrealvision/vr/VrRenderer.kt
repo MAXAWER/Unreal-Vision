@@ -24,7 +24,7 @@ import kotlin.math.tan
  * Runs on the GL thread; everything set from outside is read once per frame.
  */
 class VrRenderer(
-    private val onSurface: (Surface?) -> Unit,
+    private val onSurface: (Surface) -> Unit,
 ) : GLSurfaceView.Renderer, SurfaceTexture.OnFrameAvailableListener {
 
     /** The picture's layout; null draws nothing. */
@@ -187,9 +187,8 @@ class VrRenderer(
         GLES20.glDisableVertexAttribArray(aUv)
     }
 
-    /** Called on the GL thread when the view goes away. */
+    /** The view went away and the GL thread with it. */
     fun release() {
-        onSurface(null)
         surface?.release()
         surface = null
         surfaceTexture?.release()

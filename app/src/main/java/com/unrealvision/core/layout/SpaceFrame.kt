@@ -20,4 +20,33 @@ class SpaceFrame {
 
     /** The planes as eye [index] sees them (0 left, 1 right). */
     fun eye(index: Int): Array<FloatArray> = if (!stereo) middle else if (index == 0) left else right
+
+    // What it was when [changed] was last asked.
+    private var askedLayout: SpaceLayout? = null
+    private var askedStereo = false
+    private val asked = FloatArray(SpaceLayout.MAX_PLANES * (1 + 3 * 9))
+
+    /** Whether it is another picture than when this was last asked: one that is not need not be painted again. */
+    fun changed(): Boolean {
+        val now = layout
+        var other = now !== askedLayout || stereo != askedStereo
+        askedLayout = now
+        askedStereo = stereo
+        var at = 0
+        fun compare(value: Float) {
+            if (asked[at] != value) {
+                asked[at] = value
+                other = true
+            }
+            at++
+        }
+        for (index in 0 until minOf(now?.count ?: 0, SpaceLayout.MAX_PLANES)) {
+            compare(alpha[index])
+            for (value in middle[index]) compare(value)
+            if (!stereo) continue
+            for (value in left[index]) compare(value)
+            for (value in right[index]) compare(value)
+        }
+        return other
+    }
 }
