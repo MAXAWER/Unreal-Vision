@@ -214,17 +214,25 @@ class Desk<W : DeskWindow> {
                 val plane = layout.planes[index]
                 if (plane.hold != Hold.SPACE || !plane.reachable || plane.alpha <= 0f) return@any false
                 if (abs(layout.relativeYaw(index) - shellYaw) > half + layout.halfWidth(index)) return@any false
-                val rect = layout.rect(index)
-                layout.heading(index, rect.centerX.toFloat(), rect.bottom.toFloat()).rise < -dockTop - TOUCH
+                foot(index) < -dockTop - TOUCH
             }
         }
 
-    /** A pointer in direction [at] calls a hidden dock back, at the lower edge of the view, or keeps the one that is there. */
-    fun callsDock(at: Heading): Boolean {
+    /** How far up (down, being negative) the lower edge of plane [index] is, over the distance. */
+    private fun foot(index: Int): Double = layout.rect(index).let { layout.heading(index, it.centerX.toFloat(), it.bottom.toFloat()).rise }
+
+    /**
+     * A pointer on plane [on] in direction [at] calls a hidden dock back, at the lower edge of the
+     * view, or keeps the one that is there. On something that goes on far below that edge, as a
+     * second row of screens does, nothing is called: there is work to do down there.
+     */
+    fun callsDock(on: Int, at: Heading): Boolean {
         val aside = at.around - shellYaw
         if (abs(aside) > 1) return false
-        val low = if (shell.dockHidden) (metrics.view.height / 2.0 - metrics.margin) / metrics.focal else dockTop
-        return at.rise / cos(aside) < -low
+        val edge = metrics.view.height / 2.0
+        if (!shell.dockHidden) return at.rise / cos(aside) < -dockTop
+        if (on in layout.planes.indices && layout.planes[on].hold == Hold.SPACE && foot(on) < -(edge + 2 * metrics.handle) / metrics.focal) return false
+        return at.rise / cos(aside) < -(edge - metrics.margin) / metrics.focal
     }
 
     /** A standard screen: as large as the view leaves room for above the dock, 16:9. */

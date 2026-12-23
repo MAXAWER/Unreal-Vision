@@ -671,7 +671,8 @@ class DeskTest {
     @Test
     fun `the dock is called at the lower edge, and stays until the pointer is above it`() {
         val desk = desk()
-        fun at(y: Double, around: Double = 0.0) = desk.callsDock(Heading(around, -(y - view.height / 2.0) / focal))
+        val window = desk.open()
+        fun at(y: Double, around: Double = 0.0) = desk.callsDock(desk.planeOf(window), Heading(around, -(y - view.height / 2.0) / focal))
         desk.shell = desk.shell.copy(dockHidden = true)
         assertFalse(at(view.height - 30.0))
         assertTrue(at(view.height - 10.0))
@@ -679,6 +680,18 @@ class DeskTest {
         assertTrue(at(view.height - 30.0))
         assertFalse(at(view.height - 20.0 - desk.shell.dockSize.height - 5.0))
         assertFalse("behind the viewer there is no edge", at(view.height + 500.0, around = 2.0))
+    }
+
+    @Test
+    fun `work in a lower row of screens does not call the dock`() {
+        val desk = desk()
+        desk.apply(DeskPreset.FOUR)
+        assertTrue(desk.dockInTheWay)
+        desk.shell = desk.shell.copy(dockHidden = true)
+        val lower = desk.planeOf(desk.screens.minBy { it.pitch })
+        val low = Heading(0.0, -(view.height / 2.0 + 50) / focal)
+        assertFalse(desk.callsDock(lower, low))
+        assertTrue("beside it, it does", desk.callsDock(desk.planeOf(desk.screens.maxBy { it.pitch }), low))
     }
 
     @Test
