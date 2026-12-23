@@ -19,6 +19,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
 import com.unrealvision.R
+import com.unrealvision.Scenery
 import com.unrealvision.core.motion.Feel
 import com.unrealvision.core.motion.Spring
 import com.unrealvision.session.VisionSession
@@ -76,6 +77,13 @@ class PhonePage private constructor(
             settle(insets)
             insets
         }
+    }
+
+    /** The light the page lies on, after the user has chosen other surroundings while it was not in front. */
+    fun light(scenery: Scenery) {
+        val day = ui.p === Palette.day
+        ground = Ambient(day, scenery).also { it.setBounds(0, 0, width, height) }
+        background = Ambient(day, scenery)
     }
 
     /** A round button of glass at the right end of the head. */

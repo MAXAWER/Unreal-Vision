@@ -24,7 +24,10 @@ object AutoSetup {
     /** What is missing and was not switched off by the user. */
     fun due(context: Context, prefs: Prefs): List<Grant> = Grant.due(Grant.entries.filter { has(context, it) }.toSet(), prefs.grantsGiven)
 
-    /** Gives [wanted] and remembers all of [asked]: what the user left out is not offered again. */
+    /**
+     * Gives [wanted]. What the phone let through is remembered, and so is what the user left out of
+     * [asked]; what the phone refused stays due.
+     */
     fun give(context: Context, prefs: Prefs, wanted: Collection<Grant>, asked: Collection<Grant> = wanted, done: () -> Unit = {}) {
         val app = context.applicationContext
         prefs.grantsGiven = Grant.remember(prefs.grantsGiven, asked - wanted.toSet())
@@ -32,7 +35,7 @@ object AutoSetup {
             if (!ready) return@ensureStarted done()
             val commands = wanted.filter { !has(app, it) }.joinToString("; ") { it.commandFor(app.packageName) }
             PrivilegedClient.async("", { if (commands.isEmpty()) "" else it.exec(commands) }) { answer ->
-                prefs.grantsGiven = Grant.remember(prefs.grantsGiven, wanted)
+                prefs.grantsGiven = Grant.remember(prefs.grantsGiven, wanted.filter { has(app, it) })
                 val state = wanted.joinToString { "${it.title}: ${if (has(app, it)) "да" else "нет"}" }
                 AccessLog.add("разрешения приложению: $state${answer.trim().let { if (it.isEmpty()) "" else " ($it)" }}")
                 done()

@@ -43,8 +43,8 @@ data class AccessFacts(
             starting -> Access.STARTING
             !paired -> if (workedOnce) Access.FORGOTTEN else Access.NEW
             stoppedByUser -> Access.OFF
-            !wifi && !reachable -> Access.NO_WIFI
-            failed || overdue -> Access.FAILED
+            // Without a network a helper that runs already is found as well: it is looked for first.
+            failed || overdue -> if (wifi || reachable) Access.FAILED else Access.NO_WIFI
             else -> Access.STARTING
         }
 }

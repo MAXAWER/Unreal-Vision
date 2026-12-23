@@ -44,6 +44,7 @@ import com.unrealvision.vr.VrPlayback
  */
 class MainActivity : Activity() {
     private lateinit var ui: Ui
+    private lateinit var page: PhonePage
     private lateinit var hero: HeroView
     private lateinit var words: Settling
     private lateinit var headline: TextView
@@ -51,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var button: StartButton
     private lateinit var second: TextView
     private lateinit var saying: Swap
+    private lateinit var telling: Swap
     private lateinit var offering: Swap
     private lateinit var faultRow: LinearLayout
     private lateinit var faultTitle: TextView
@@ -65,6 +67,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val listener: () -> Unit = { refresh() }
     private val later = Runnable { refresh() }
+    private val takeOver = Runnable { if (VisionSession.active) open(ControllerActivity::class.java) }
     private var state: StartState? = null
     private var fault: Fault? = null
 
@@ -92,7 +95,7 @@ class MainActivity : Activity() {
             if (wifi.connected && PrivilegedClient.isPaired) PrivilegedClient.ensureStarted(force = true)
             refresh()
         }
-        val page = PhonePage(ui, "Unreal Vision")
+        page = PhonePage(ui, "Unreal Vision")
         page.action(R.drawable.uv_settings, "Настройки") { open(SettingsActivity::class.java) }
         val picture = buildPicture()
         val rest = buildRest()
@@ -121,6 +124,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         saved = SavedDesk.load(this)
+        val scenery = VisionSession.prefs.scenery
+        if (hero.scenery != scenery) {
+            hero.scenery = scenery
+            page.light(scenery)
+        }
         // Reconnects to the helper process, or restarts it after a reboot (rate limited).
         PrivilegedClient.ensureStarted()
         // Attaching the glasses may have opened this activity, which grants access to them.
@@ -139,7 +147,9 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        // The user has gone somewhere else meanwhile: the remote is not to come up over that.
         plugged = false
+        handler.removeCallbacks(takeOver)
         super.onPause()
     }
 
@@ -185,20 +195,19 @@ class MainActivity : Activity() {
         give(second)
         words.addView(second, ui.lp(Ui.MATCH, top = D.TINY))
         saying = Swap(headline)
+        telling = Swap(line)
         offering = Swap(second)
         plate.addView(words, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         words.minimumHeight = ui.dp(if (ui.short) 250 else (resources.configuration.screenHeightDp / 2).coerceIn(380, 470))
         return plate
     }
 
-    private var lineSwap: Swap? = null
-
     private fun say(next: StartState) {
         val before = state
         state = next
         hero.light(next.lit)
         saying.text(headline, next.title)
-        (lineSwap ?: Swap(line).also { lineSwap = it }).text(line, next.line)
+        telling.text(line, next.line)
         if (next.button != null || next.busy) button.show(next.button?.title.orEmpty(), next.busy)
         button.visibility = if (next.button != null || next.busy) View.VISIBLE else View.GONE
         next.second?.let { offering.text(second, it.title) }
@@ -289,17 +298,18 @@ class MainActivity : Activity() {
         }
         wasRunning = running
         val ended = endedAt != NEVER && now - endedAt < StartState.ENDED_MS
-        val coming = if (VisionSession.prefs.restoreDesk) saved?.let { desk ->
+        val comesBack = VisionSession.prefs.restoreDesk
+        val coming = saved?.takeIf { comesBack }?.let { desk ->
             val front = desk.windows.getOrNull(desk.focused)
             (listOfNotNull(front) + desk.windows.asReversed().filter { it !== front }).map { it.title.ifEmpty { "Окно" } }
-        }.orEmpty() else emptyList()
+        }.orEmpty()
 
         val access = access(now)
         say(
             StartState.of(
                 Situation(
                     access, glasses = VisionSession.glassesDisplay != null, running = running, ended = ended,
-                    windows = if (running || ended) openNames else coming, autoStart = VisionSession.prefs.autoStart,
+                    windows = if (running || ended && comesBack) openNames else coming, autoStart = VisionSession.prefs.autoStart,
                     reason = PrivilegedClient.lastError,
                 ),
             ),
@@ -313,7 +323,7 @@ class MainActivity : Activity() {
         if (plugged && running) {
             // The picture lights up first, then the phone becomes the remote.
             plugged = false
-            handler.postDelayed({ if (VisionSession.active) open(ControllerActivity::class.java) }, LIGHT_UP_MS)
+            handler.postDelayed(takeOver, LIGHT_UP_MS)
         }
     }
 
@@ -385,21 +395,27 @@ class MainActivity : Activity() {
     }
 
     private fun mend(what: Fault) {
-        val prefs = VisionSession.prefs
         when (what) {
             Fault.ACCESS -> open(if (PrivilegedClient.isPaired) AccessSetupActivity::class.java else SetupActivity::class.java)
             Fault.GLASSES -> VisionSession.usb.requestPermission()
             Fault.CONTROLS -> openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Fault.OVERLAY -> AutoSetup.give(this, prefs, listOf(Grant.OVERLAY)) {
-                if (!AutoSetup.has(this, Grant.OVERLAY)) openSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                refresh()
+            Fault.OVERLAY -> allow(Grant.OVERLAY, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            Fault.NOTIFICATIONS ->
+                allow(Grant.NOTIFICATIONS, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    /** Takes [grant] itself, or leads to the [page] of the phone's settings where the user gives it. */
+    private fun allow(grant: Grant, page: Intent) {
+        val prefs = VisionSession.prefs
+        AutoSetup.give(this, prefs, listOf(grant)) {
+            if (isDestroyed) return@give
+            if (!AutoSetup.has(this, grant)) {
+                // From here on it is the user's decision, and not brought up again.
+                prefs.grantsGiven = Grant.remember(prefs.grantsGiven, listOf(grant))
+                openSettings(page)
             }
-            Fault.NOTIFICATIONS -> AutoSetup.give(this, prefs, listOf(Grant.NOTIFICATIONS)) {
-                if (!AutoSetup.has(this, Grant.NOTIFICATIONS)) {
-                    openSettings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                }
-                refresh()
-            }
+            refresh()
         }
     }
 

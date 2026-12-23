@@ -33,7 +33,7 @@ import kotlin.math.sqrt
  */
 @SuppressLint("ViewConstructor")
 class HeroView(private val ui: Ui, scenery: Scenery) : View(ui.context), SensorEventListener, Motion.Moving {
-    private val place = HeroPlace(ui, scenery)
+    private var place = HeroPlace(ui, scenery)
     private val panes = listOf(Pane(ui, -1), Pane(ui, 1), Pane(ui, 0))
     private val veil = Paint()
     private val veilPlace = Matrix()
@@ -44,6 +44,17 @@ class HeroView(private val ui: Ui, scenery: Scenery) : View(ui.context), SensorE
     private val size = Spring(1.0)
     private val low = Spring(0.0)
     private var lit = false
+
+    /** What the windows stand in. */
+    var scenery = scenery
+        set(value) {
+            if (field == value) return
+            field = value
+            place = HeroPlace(ui, value)
+            place.settle(width.toFloat(), height.toFloat())
+            shade()
+            invalidate()
+        }
 
     /** Where the words begin that lie over the picture: the windows stand above them. */
     var wordsTop = 0
@@ -57,6 +68,10 @@ class HeroView(private val ui: Ui, scenery: Scenery) : View(ui.context), SensorE
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        shade()
+    }
+
+    private fun shade() {
         veil.shader = LinearGradient(
             0f, 0f, 0f, 1f,
             intArrayOf(place.dark and 0xFFFFFF, (place.dark and 0xFFFFFF) or (0x9E shl 24), (place.dark and 0xFFFFFF) or (0xE0 shl 24)),

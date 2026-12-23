@@ -110,6 +110,9 @@ class StartStateTest {
     @Test
     fun aMomentOfNothingIsNoFailure() {
         assertEquals(Access.STARTING, AccessFacts(paired = true).access)
+        // Nor is the network missing before it is known that it is needed.
+        assertEquals(Access.STARTING, AccessFacts(paired = true, wifi = false).access)
+        assertEquals(Access.NO_WIFI, AccessFacts(paired = true, wifi = false, overdue = true).access)
         assertEquals(Access.FAILED, AccessFacts(paired = true, overdue = true).access)
     }
 
