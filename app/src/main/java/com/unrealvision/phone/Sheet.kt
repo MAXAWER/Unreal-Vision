@@ -72,10 +72,13 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
             insets
         }
         isFocusableInTouchMode = true
-        setOnKeyListener { _, key, event ->
-            if (key == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) leave()
-            key == KeyEvent.KEYCODE_BACK
-        }
+    }
+
+    /** The back key goes by the sheet before it gets to the page, whatever on it has the focus. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP) leave()
+        return true
     }
 
     /** Comes up. [own] takes the place of the [column] and scrolls by itself. */
@@ -162,7 +165,8 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
     private fun settle(insets: WindowInsets) {
         val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
         val edge = ui.dp(D.GAP)
-        setPadding(bars.left + edge, bars.top + ui.dp(D.END), bars.right + edge, bars.bottom + edge)
+        // Even a tall one leaves the head of the page alone, where there is room for that.
+        setPadding(bars.left + edge, bars.top + ui.dp(if (ui.short) D.GAP else HEAD), bars.right + edge, bars.bottom + edge)
     }
 
     /** Beside the panel: a tap there lets go of it. */
@@ -293,17 +297,24 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
 
     // ------------------------------------------------------------ what is usually on it
 
-    /** A row to press; the sheet goes when it is. Without an [icon] (0) its place stays empty. */
-    fun row(icon: Int, title: String, value: String = "", danger: Boolean = false, stays: Boolean = false, run: () -> Unit): View {
+    /** A row to press; the sheet goes when it is. Without an [icon] (0) its place stays empty. The one that is [chosen] is lit. */
+    fun row(icon: Int, title: String, value: String = "", danger: Boolean = false, chosen: Boolean = false, stays: Boolean = false, run: () -> Unit): View {
         val row = ui.row()
         ui.pad(row, D.INSET, D.TINY)
         val sign = ImageView(context)
-        if (icon != 0) sign.setImageDrawable(ui.glyph(icon, if (danger) ui.p.DANGER else ui.p.TEXT, 22))
+        if (icon != 0) sign.setImageDrawable(ui.glyph(icon, if (danger) ui.p.DANGER else if (chosen) ui.p.ACCENT else ui.p.TEXT, 22))
         row.addView(sign, ui.lp(28, 28))
-        row.addView(ui.label(title, D.LEAD, if (danger) ui.p.DANGER else ui.p.TEXT), ui.lp(0, Ui.WRAP, 1f, left = D.SPACE, right = D.INSET))
-        if (value.isNotEmpty()) row.addView(ui.label(value, D.SMALL, ui.p.TEXT_DIM))
+        val name = ui.label(title, D.LEAD, if (danger) ui.p.DANGER else ui.p.TEXT)
+        if (value.isEmpty()) {
+            row.addView(name, ui.lp(0, Ui.WRAP, 1f, left = D.SPACE, right = D.INSET))
+        } else {
+            // Where both do not fit into one line it is the value that takes a second.
+            row.addView(name, ui.lp(left = D.SPACE, right = D.INSET))
+            row.addView(ui.label(value, D.SMALL, ui.p.TEXT_DIM).also { it.gravity = Gravity.END }, ui.lp(0, Ui.WRAP, 1f))
+        }
         row.contentDescription = if (value.isEmpty()) title else "$title. $value"
-        row.background = ui.pressable(0, ui.p.FILL_PRESSED, ROUND)
+        row.background = ui.pressable(if (chosen) (ui.p.ACCENT and 0xFFFFFF) or (0x2E shl 24) else 0, ui.p.FILL_PRESSED, ROUND)
+        row.isSelected = chosen
         ui.action(row) {
             if (!stays) leave()
             run()
@@ -334,6 +345,7 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
     companion object {
         const val ROW = 56
         const val BUTTON = 52
+        private const val HEAD = 56
 
         /** A row's corners: the sheet's, less the way to its edge. */
         const val ROUND = 24f
