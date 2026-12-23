@@ -715,6 +715,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             vrView = null
             vrViewScene = null
         }
+        if (externalViewScene === old) {
+            externalView = null
+            externalViewScene = null
+        }
         val current = scene === old
         if (current) {
             engine.cancelGestures()
