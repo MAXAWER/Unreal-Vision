@@ -21,8 +21,8 @@ class Scheme(
     /** Quiet fill of controls lying on a card: buttons, tracks, segment backgrounds. */
     val FILL: Int, val FILL_PRESSED: Int,
     val TEXT_FAINT: Int,
-    /** The raised part of a segmented control. */
-    val RAISED: Int,
+    /** The raised part of a segmented control, and what is written on it. */
+    val RAISED: Int, val ON_RAISED: Int,
 )
 
 object Palette {
@@ -54,23 +54,26 @@ object Palette {
     val night = Scheme(
         PANEL = 0xFF000000.toInt(), CARD = 0xFF1B1C1F.toInt(), CARD_PRESSED = 0xFF2B2C30.toInt(), STROKE = 0x26FFFFFF,
         TEXT = WHITE, TEXT_DIM = 0xFF9A9BA2.toInt(), ACCENT = 0xFF3B93FF.toInt(), OK = 0xFF30D26B.toInt(),
-        WARN = 0xFFFFA63D.toInt(), DANGER = 0xFFFF5A52.toInt(), KEY = 0xFF2E8BFF.toInt(), DOWN = 0xFF1F6FD8.toInt(), INK = WHITE,
+        WARN = 0xFFFFA63D.toInt(), DANGER = 0xFFFF5A52.toInt(), KEY = 0xFF1F6FE0.toInt(), DOWN = 0xFF185AB8.toInt(), INK = WHITE,
         GRID = 0xFF2A2B2F.toInt(), RIM = 0xFF3B93FF.toInt(),
         FILL = 0xFF2B2C30.toInt(), FILL_PRESSED = 0xFF3C3D43.toInt(), TEXT_FAINT = 0xFF6C6D74.toInt(), RAISED = 0xFF5E5F66.toInt(),
+        ON_RAISED = WHITE,
     )
     val day = Scheme(
         PANEL = 0xFFF3F3F7.toInt(), CARD = WHITE, CARD_PRESSED = 0xFFE4E4EA.toInt(), STROKE = 0x1F1B1C1F,
-        TEXT = 0xFF141518.toInt(), TEXT_DIM = 0xFF6B6C74.toInt(), ACCENT = 0xFF0A6CEB.toInt(), OK = 0xFF1E9E4A.toInt(),
+        TEXT = 0xFF141518.toInt(), TEXT_DIM = 0xFF5F6068.toInt(), ACCENT = 0xFF0A6CEB.toInt(), OK = 0xFF1E9E4A.toInt(),
         WARN = 0xFFB86200.toInt(), DANGER = 0xFFD9342B.toInt(), KEY = 0xFF0A6CEB.toInt(), DOWN = 0xFF0855BC.toInt(), INK = WHITE,
         GRID = 0xFFE0E0E6.toInt(), RIM = 0xFF0A6CEB.toInt(),
         FILL = 0xFFEBEBF0.toInt(), FILL_PRESSED = 0xFFDADAE1.toInt(), TEXT_FAINT = 0xFF9A9BA3.toInt(), RAISED = WHITE,
+        ON_RAISED = 0xFF141518.toInt(),
     )
 
     /** The glasses: glass, whatever the phone's theme. */
     val glass = Scheme(
         PANEL, CARD, CARD_PRESSED, STROKE, TEXT, TEXT_DIM, 0xFF6DB1FF.toInt(), 0xFF3DDC7C.toInt(),
         0xFFFFB454.toInt(), 0xFFFF6B63.toInt(), ACCENT, 0xFF1F6FD8.toInt(), INK, 0x24FFFFFF, WHITE,
-        FILL = 0x24FFFFFF, FILL_PRESSED = 0x47FFFFFF, TEXT_FAINT = TEXT_FAINT, RAISED = 0x66FFFFFF,
+        FILL = 0x24FFFFFF, FILL_PRESSED = 0x47FFFFFF, TEXT_FAINT = TEXT_FAINT, RAISED = 0xFFE6E8EC.toInt(),
+        ON_RAISED = 0xFF1B1C20.toInt(),
     )
 
     fun phone(config: Configuration) =
