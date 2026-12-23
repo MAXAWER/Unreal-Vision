@@ -99,11 +99,17 @@ object VrPlayback {
         changed()
     }
 
-    /** The glasses' picture is ready to take the video (or went away, with null). */
-    fun onSurface(target: Surface?) {
+    /** The glasses' picture is ready to take the video. */
+    fun onSurface(target: Surface) {
         surface = target
-        val current = player ?: return
-        if (target == null) current.clearVideoSurface() else current.setVideoSurface(target)
+        player?.setVideoSurface(target)
+    }
+
+    /** The picture that drew on [target] is gone; often only after the next one has come. */
+    fun onSurfaceGone(target: Surface) {
+        if (surface !== target) return
+        surface = null
+        player?.clearVideoSurface()
     }
 
     /** Uses [chosen] as the layout, or guesses it again with null. */

@@ -10,7 +10,10 @@ import android.opengl.GLSurfaceView
  */
 @SuppressLint("ViewConstructor")
 class VrView(context: Context) : GLSurfaceView(context) {
-    val renderer = VrRenderer { surface -> post { VrPlayback.onSurface(surface) } }
+    val renderer = VrRenderer(
+        onSurface = { surface -> post { VrPlayback.onSurface(surface) } },
+        onSurfaceGone = { surface -> post { VrPlayback.onSurfaceGone(surface) } },
+    )
 
     init {
         setEGLContextClientVersion(2)
