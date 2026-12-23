@@ -53,6 +53,7 @@ object ServerMain {
     private const val TAG = "UnrealVisionPriv"
     private const val TAKEOVER = 'Q'.code
     private const val REVIVE_DELAY_MS = 1_500L
+    private const val REVIVE_RETRY_MS = 6_000L
     private const val REVIVE_WINDOW_MS = 10L * 60 * 1000
     private const val MAX_REVIVALS = 3
     private const val ORPHAN_CHECK_MS = 10L * 60 * 1000
@@ -119,12 +120,16 @@ object ServerMain {
         // The app was killed in the middle of a session: knock on its door, but not for ever.
         val revivals = ArrayDeque<Long>()
         service.onSessionLost = {
-            handler.postDelayed({
-                val now = android.os.SystemClock.elapsedRealtime()
-                while (revivals.isNotEmpty() && now - revivals.first() > REVIVE_WINDOW_MS) revivals.removeFirst()
-                if (!service.hasClient && revivals.size < MAX_REVIVALS) {
+            handler.postDelayed(object : Runnable {
+                override fun run() {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    while (revivals.isNotEmpty() && now - revivals.first() > REVIVE_WINDOW_MS) revivals.removeFirst()
+                    if (service.hasClient || revivals.size >= MAX_REVIVALS) return
                     revivals.addLast(now)
-                    log("the app is gone, starting it again: ${delivery.send()}")
+                    val there = delivery.send()
+                    log("the app is gone, starting it again: $there")
+                    // While it is being updated Android does not let it start.
+                    if (!there) handler.postDelayed(this, REVIVE_RETRY_MS)
                 }
             }, REVIVE_DELAY_MS)
         }
