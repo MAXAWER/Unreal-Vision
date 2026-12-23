@@ -3,6 +3,7 @@ package com.unrealvision.core.desk
 import com.unrealvision.core.layout.Heading
 import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceLayout
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -72,8 +73,10 @@ class DeskPointer(private val desk: Desk<*>) {
         if (over) {
             val (nextX, nextY) = layout.transport(plane, toX, toY)
             val next = layout.screenAt(nextX, nextY)
-            // Something may lie on top of the spot where it arrives.
-            if (next < 0 || !land(layout.heading(next, nextX, nextY))) put(plane, nextX, nextY)
+            // Something may lie on top of the spot where it arrives, even what it comes from.
+            val aimThere = layout.heading(next.coerceAtLeast(0), nextX, nextY)
+            val under = if (next < 0) plane else desk.planeUnder(aimThere)
+            if (under == plane) put(plane, toX, toY) else if (!land(aimThere)) put(next, nextX, nextY)
             return
         }
         val now = nearest(heading)
@@ -104,7 +107,18 @@ class DeskPointer(private val desk: Desk<*>) {
         var aim = before.heading(plane, x, y)
         // When the space is turned, what stands in it takes the pointer along.
         if (was.hold == Hold.SPACE) aim = aim.copy(around = aim.around + before.frontYaw - layout.frontYaw)
-        if (!land(aim)) hang(nearest(aim)?.first ?: same.coerceAtLeast(0), aim)
+        if (land(aim)) return
+        val near = nearest(aim)
+        if (near != null) hang(near.first, aim) else putBeside(aim)
+    }
+
+    /** Everything lies behind whoever looks in direction [aim]: it goes onto what is the least way round. */
+    private fun putBeside(aim: Heading) {
+        val layout = desk.layout
+        val index = layout.planes.indices.filter { layout.planes[it].reachable }.minByOrNull { abs(layout.relativeYaw(it) - aim.around) } ?: return
+        val middle = layout.rect(index)
+        put(index, middle.centerX.toFloat(), middle.centerY.toFloat())
+        land(heading)
     }
 
     /** Goes onto what lies uppermost in direction [aim]; false when nothing does. */

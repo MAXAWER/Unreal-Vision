@@ -320,7 +320,7 @@ class Desk<W : DeskWindow> {
         val dockPitch = -atan((view.height / 2.0 - m.margin - s.dockSize.height / 2.0) / focal)
         planes += SpacePlane(
             DOCK, s.dockSize, 0.0, if (s.dockHidden) dockPitch - lift else dockPitch, hold = Hold.SHELL, near = NEAR_DOCK,
-            alpha = if (s.dockHidden) 0f else 1f,
+            reachable = !s.dockHidden, alpha = if (s.dockHidden) 0f else 1f,
         )
         planes += SpacePlane(
             PANEL, s.panelSize, 0.0, -atan((view.height / 2.0 - zone - s.panelSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
