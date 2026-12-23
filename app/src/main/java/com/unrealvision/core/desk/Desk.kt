@@ -136,6 +136,8 @@ class Desk<W : DeskWindow> {
             field = value
             // Everything is seen larger or smaller now: things move apart with it, so that none overlap.
             if (before.seen > 0 && value.seen > 0 && before.seen != value.seen) spread(value.seen / before.seen)
+            // What is pinned takes the same part of the view whatever that is.
+            for (window in windows) if (window.pinned) fitPinned(window)
         }
     var shell = ShellState()
 
@@ -700,14 +702,21 @@ class Desk<W : DeskWindow> {
             fitPinned(window)
             putInCorner(window, 1, 1)
         } else {
-            val (yaw, pitch, zoom) = window.stood ?: Triple(frontYaw, null, 1.0)
-            window.zoom = zoom
+            val (yaw, pitch) = window.stood ?: Triple(frontYaw, null, 1.0)
+            unpin(window)
             setFree(window, yaw)
             window.pitch = pitch
-            window.stood = null
         }
         raise(window)
         layOut()
+    }
+
+    /** [window] does not go with the view any more, and is as large again as it was. */
+    private fun unpin(window: DeskWindow) {
+        if (!window.pinned) return
+        window.pinned = false
+        window.zoom = window.stood?.third ?: 1.0
+        window.stood = null
     }
 
     /** Sizes a pinned window to a part of the view, whatever its picture is. */
@@ -836,8 +845,8 @@ class Desk<W : DeskWindow> {
         return if (order.isEmpty()) null else order[steps.mod(order.size)]
     }
 
-    /** The window that was used longest ago, for putting away when there are too many. */
-    fun idlest(): W? = windows.firstOrNull { !it.minimized && it !== focused }
+    /** The window that was used longest ago, for putting away when there are too many. What is pinned is there to be seen, not used. */
+    fun idlest(): W? = windows.firstOrNull { !it.minimized && !it.pinned && it !== focused }
 
     // ------------------------------------------------------------ sent with the keyboard
 
@@ -905,6 +914,7 @@ class Desk<W : DeskWindow> {
         if (window !in windows || ordered.isEmpty() || (at >= 0 && ordered.size < 2)) return
         window.screen = ordered[if (at < 0) 0 else (at + step).mod(ordered.size)].id
         window.minimized = false
+        unpin(window)
         if (at < 0) window.zone = Zone.FULL
         raise(window)
         layOut()
