@@ -34,11 +34,8 @@ class ScreensChoice(context: Context) {
 
     fun apply(preset: DeskPreset) {
         if (live) return VisionSession.desktop.apply(preset)
-        VisionSession.prefs.batch {
-            // What a desktop without anything on it begins with.
-            firstScreens = preset
-            screensOffered = true
-        }
+        // What a desktop without anything on it begins with.
+        VisionSession.prefs.firstScreens = preset
         change { apply(preset) }
     }
 
@@ -69,6 +66,7 @@ class ScreensChoice(context: Context) {
     }
 
     private fun change(edit: Desk<DeskWindow>.() -> Unit) {
+        VisionSession.prefs.screensOffered = true
         val changed = resting ?: load()
         val windows = changed.windows.toList()
         changed.edit()
