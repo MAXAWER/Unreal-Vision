@@ -47,13 +47,16 @@ object AppRepository {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val waiting = ArrayList<(List<AppEntry>) -> Unit>()
     private var apps: List<AppEntry>? = null
+
+    /** Something was installed or removed since [apps] were read; for [find] they do until the next are there. */
+    private var stale = false
     private var loading = false
     var failed = false
         private set
 
     /** Calls [done] on the main thread with all launchable apps, sorted by name. */
     fun load(context: Context, done: (List<AppEntry>) -> Unit) {
-        apps?.let {
+        apps?.takeUnless { stale }?.let {
             done(it)
             return
         }
@@ -72,6 +75,7 @@ object AppRepository {
                 }
                 failed = entries == null
                 apps = entries
+                stale = false
                 val result = entries.orEmpty()
                 loading = false
                 val callbacks = ArrayList(waiting)
@@ -85,9 +89,9 @@ object AppRepository {
     var version = 0
         private set
 
-    /** Forgets the list so the next [load] sees newly installed apps. */
+    /** The next [load] reads the list anew and sees newly installed apps. */
     fun invalidate() {
-        apps = null
+        stale = true
         version++
     }
 
