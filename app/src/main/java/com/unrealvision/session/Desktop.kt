@@ -26,6 +26,7 @@ import com.unrealvision.scene.WindowController
 import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppRepository
 import kotlin.math.atan
+import kotlin.math.cos
 import kotlin.math.hypot
 
 /**
@@ -112,7 +113,9 @@ class Desktop(
 
     /** The planes were laid out anew: the pointer stays where it points, and drawing goes on from there. */
     fun onSpaceChanged(before: SpaceLayout) {
-        if (held == null) pointer.follow(before, engine.pressed)
+        // What was closed or put away in the hand's grip is not there to be moved any more.
+        if (held?.gone == true) letGo()
+        pointer.follow(before, held != null || engine.pressed)
         configure()
         space.refresh(desk)
         host.scene?.show(space.picture)
@@ -149,6 +152,7 @@ class Desktop(
             if (toX != pointer.x || toY != pointer.y) pointer.put(toX, toY)
         } else {
             pointer.push(toX, toY, engine.pressed)
+            pushed = true
         }
         out[0] = pointer.x
         out[1] = pointer.y
@@ -156,6 +160,9 @@ class Desktop(
     }
 
     private var overKey = -1
+
+    /** The user pushed the pointer since the last frame. */
+    private var pushed = false
 
     /** The pointer was moved: what it is over may have changed. */
     fun onPointerMoved() {
@@ -168,6 +175,14 @@ class Desktop(
         }
         val hide = dockShouldHide()
         if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
+    }
+
+    /** What is wider than the view is seen by pushing the pointer along it, while there is no head to look with. */
+    private fun lookAlong() {
+        if (!pushed) return
+        pushed = false
+        if (space.stabilizing || !pointer.over || windows.space.planes[pointer.plane].attached) return
+        turnBy(SpaceArranger.turnToShow(pointer.heading.around, SIGHT, halfView))
     }
 
     /**
@@ -352,8 +367,13 @@ class Desktop(
         if (shell.home || shell.overview) return
         val layout = windows.space
         if (index !in 0 until layout.count || layout.planes[index].attached) return
-        val half = atan(windows.displaySize.width / 2.0 / layout.focal)
-        val turn = SpaceArranger.turnToShow(layout.relativeYaw(index), layout.halfWidth(index), half)
+        turnBy(SpaceArranger.turnToShow(layout.relativeYaw(index), layout.halfWidth(index), halfView))
+    }
+
+    /** Half of what is seen from side to side, as an angle. */
+    private val halfView: Double get() = atan(windows.displaySize.width / 2.0 / windows.space.focal)
+
+    private fun turnBy(turn: Double) {
         if (turn == 0.0) return
         windows.change(commit = false) {
             frontYaw += turn
@@ -561,6 +581,9 @@ class Desktop(
         val around = GestureVelocity()
         val rise = GestureVelocity()
 
+        /** It is not on the desktop any more, or out of sight. */
+        val gone: Boolean get() = if (window != null) window !in windows.windows || window.minimized else screen != null && desk.screen(screen.id) == null
+
         init {
             px = pointer.x - frame.left
             py = pointer.y - frame.top
@@ -587,9 +610,19 @@ class Desktop(
     private fun carry(dx: Float, dy: Float) {
         val h = held ?: return
         if (dx == 0f && dy == 0f) return
-        h.aim = Heading(h.aim.around + dx * h.scale, h.aim.rise - dy * h.scale)
+        var around = h.aim.around + dx * h.scale
+        var rise = h.aim.rise - dy * h.scale
+        if (h.grip == Grip.MOVE && !space.stabilizing) {
+            // Nobody can look after what is carried out of the picture; at its sides the view goes along instead.
+            around = around.within(halfView, h.aim.around)
+            rise = rise.within(windows.displaySize.height / 2.0 / windows.space.focal * cos(around), h.aim.rise)
+        }
+        h.aim = Heading(around, rise)
         h.changed = true
     }
+
+    /** No further than [limit] to either side, or than [now] where that is further out already. */
+    private fun Double.within(limit: Double, now: Double): Double = coerceIn(minOf(-limit, now), maxOf(limit, now))
 
     private fun followGaze() {
         val h = held ?: return
@@ -602,7 +635,7 @@ class Desktop(
 
     /** Lets what is held follow the pointer; once per frame, [dt] seconds after the last. */
     fun frame(dt: Double = 0.0) {
-        val h = held ?: return
+        val h = held ?: return lookAlong()
         if (h.moved && h.grip == Grip.MOVE && !space.stabilizing) turnAlong(h, dt)
         if (!h.changed) return
         h.changed = false
@@ -620,8 +653,7 @@ class Desktop(
 
     /** Without the head to turn the view, it goes along when something is carried to its edge. */
     private fun turnAlong(h: Held, dt: Double) {
-        val half = atan(windows.displaySize.width / 2.0 / windows.space.focal)
-        val over = kotlin.math.abs(h.aim.around) - half * EDGE_SHARE
+        val over = kotlin.math.abs(h.aim.around) - halfView * EDGE_SHARE
         if (over <= 0) return
         val turn = kotlin.math.sign(h.aim.around) * (over * EDGE_PULL).coerceAtMost(EDGE_SPEED) * dt
         if (kotlin.math.abs(desk.frontYaw + turn) > Desk.MAX_YAW) return
@@ -695,12 +727,12 @@ class Desktop(
         val x = when (h.grip) {
             Grip.LEFT, Grip.LEFT_CORNER -> b.left + h.px
             Grip.RIGHT, Grip.CORNER -> b.right - (h.frame.width - h.px)
-            else -> pointer.x + b.left - h.frame.left
+            else -> b.left + h.px
         }
         val y = when (h.grip) {
             Grip.TOP -> b.top + h.py
             Grip.BOTTOM, Grip.CORNER, Grip.LEFT_CORNER -> b.bottom - (h.frame.height - h.py)
-            else -> pointer.y
+            else -> b.top + h.py
         }
         pointer.put(window.slot, x, y)
     }
@@ -721,14 +753,18 @@ class Desktop(
         pointer.put(plane, rect.right - (h.frame.width - h.px), rect.bottom - (h.frame.height + desk.metrics.handle - h.py))
     }
 
+    private fun letGo() {
+        held = null
+        space.heldPlane = -1
+        host.scene?.showSnap(null, null)
+    }
+
     /** Lets go of what is held; returns whether it was moved at all. */
     fun drop(): Boolean {
         val h = held ?: return false
         h.changed = true
         frame()
-        held = null
-        space.heldPlane = -1
-        host.scene?.showSnap(null, null)
+        letGo()
         if (!h.moved) return false
         if (h.grip == Grip.MOVE) {
             // Thrown, it lands where it was going, and close to a neighbour neatly beside that.
@@ -784,6 +820,9 @@ class Desktop(
         const val EDGE_SHARE = 0.72
         const val EDGE_PULL = 6.0
         const val EDGE_SPEED = 0.9
+
+        /** This much around the pointer stays in the picture, radians. */
+        val SIGHT = Math.toRadians(1.5)
 
         /** The furthest a thing lands from where it was let go. */
         val THROW = Math.toRadians(8.0)

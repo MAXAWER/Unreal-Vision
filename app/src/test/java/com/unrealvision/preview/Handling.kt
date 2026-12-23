@@ -1,0 +1,135 @@
+package com.unrealvision.preview
+
+import com.unrealvision.Prefs
+import com.unrealvision.Stabilization
+import com.unrealvision.core.desk.Desk
+import com.unrealvision.core.desk.DeskPreset
+import com.unrealvision.scene.GlassesScene
+import com.unrealvision.session.VisionSession
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * What the hand does on the real scene, without a head to turn the view with. Unlike the pictures
+ * these are checks, but they need the same Android runtime and are run the same way.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w1920dp-h1080dp-land-mdpi")
+class Handling : Stage() {
+    private val desktop get() = VisionSession.desktop
+    private val desk get() = VisionSession.windows.desk
+    private val pointer get() = VisionSession.windows.pointer
+
+    private fun desktop(name: String, screens: DeskPreset = DeskPreset.FREE, size: Float = 1f, run: (GlassesScene) -> Unit) =
+        glasses("h-$name", listOf("notes", "youtube", "code"), screens = screens) {
+            val prefs: Prefs = VisionSession.prefs
+            prefs.stabilization = Stabilization.OFF
+            prefs.windowSize = size
+            idle(300)
+            run(it)
+        }
+
+    /** Where the pointer is drawn, in the pixels of the glasses. */
+    private val drawnAt: Pair<Float, Float>
+        get() {
+            val m = VisionSession.space.picture.middle[pointer.plane]
+            val depth = m[6] * pointer.x + m[7] * pointer.y + m[8]
+            return (m[0] * pointer.x + m[1] * pointer.y + m[2]) / depth to (m[3] * pointer.x + m[4] * pointer.y + m[5]) / depth
+        }
+
+    private fun move(times: Int, dx: Float, dy: Float) = repeat(times) {
+        engine.moveBy(dx, dy)
+        idle(16)
+    }
+
+    private fun assertInPicture(what: String) {
+        idle(600)
+        val (x, y) = drawnAt
+        assertTrue("$what: $x $y", x in -1f..1921f && y in -1f..1081f)
+    }
+
+    /** Takes the window [id] by the bar below or above it. */
+    private fun take(id: String, along: Float = 0.3f) {
+        val b = window(id).bounds
+        engine.placeAt(b.left + b.width * along, if (window(id).titled) b.top + 20f else b.bottom - 25f)
+        idle(50)
+        engine.primaryDown()
+        assertTrue(desktop.holding)
+    }
+
+    @Test
+    fun `the dock comes back below a window that fills the view`() = desktop("dock") {
+        desktop.toggleFill(window("youtube"))
+        idle(300)
+        assertTrue(desk.shell.dockHidden)
+        move(60, 0f, 15f)
+        assertFalse("called at the lower edge", desk.shell.dockHidden)
+        val steps = generateSequence { move(1, 0f, -5f); pointer.key }.take(60).toList()
+        assertTrue("and in reach there", Desk.DOCK in steps)
+        while (pointer.key == Desk.DOCK) move(1, 0f, -10f)
+        move(5, 0f, -10f)
+        assertTrue("gone again above it", desk.shell.dockHidden)
+    }
+
+    @Test
+    fun `what is carried does not leave the picture and takes the view along`() = desktop("carry") {
+        take("youtube", 0.5f)
+        move(20, 100f, 0f)
+        assertInPicture("far to the right")
+        assertTrue(desk.frontYaw > Math.toRadians(10.0))
+        move(10, 0f, -200f)
+        assertInPicture("far up")
+        move(4, -100f, 0f)
+        assertTrue("it comes back at once", drawnAt.first < 1700f)
+        engine.primaryUp()
+        assertFalse(desktop.holding)
+    }
+
+    @Test
+    fun `along something wider than the view the view goes with the pointer`() = desktop("wide", DeskPreset.WIDE, 1.5f) {
+        desktop.pointAtFront()
+        move(80, 30f, 0f)
+        assertEquals(desk.screenRect(desk.screens.single()).right - 1f, pointer.x, 0f)
+        assertInPicture("its right end")
+        move(160, -30f, 0f)
+        assertInPicture("its left end")
+    }
+
+    @Test
+    fun `a window that is closed in the hand's grip is gone`() = desktop("close", DeskPreset.THREE) {
+        take("youtube")
+        move(10, 5f, 5f)
+        VisionSession.windows.close(window("youtube"))
+        assertFalse(desktop.holding)
+        assertTrue("on something that is there", pointer.over && space.planes[pointer.plane].reachable)
+        move(5, 5f, 5f)
+        engine.primaryUp()
+        take("notes")
+        engine.moveBy(60f, 60f)
+        VisionSession.windows.close(window("notes"))
+        idle(50)
+        engine.primaryUp()
+        assertEquals(listOf("Код"), desk.windows.map { it.title })
+    }
+
+    @Test
+    fun `a window that fills the view is taken by its bar without a jump`() = desktop("filled", size = 1.5f) {
+        val window = window("youtube")
+        val width = window.width
+        desktop.toggleFill(window)
+        idle(300)
+        take("youtube", 0.05f)
+        val (x, y) = drawnAt
+        move(3, 10f, -10f)
+        assertEquals("as large as before it filled the view", width, window.width)
+        idle(600)
+        assertEquals(x + 30f, drawnAt.first, 45f)
+        assertEquals(y - 30f, drawnAt.second, 45f)
+        engine.primaryUp()
+    }
+}
