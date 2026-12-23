@@ -55,6 +55,7 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
     init {
         setWillNotDraw(false)
         clipChildren = false
+        clipToPadding = false
         panel.background = ui.floating(D.END.toFloat(), dense = true)
         panel.clipToOutline = true
         val handle = View(context)

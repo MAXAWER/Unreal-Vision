@@ -95,7 +95,8 @@ open class Settling(private val ui: Ui) : LinearLayout(ui.context), Motion.Movin
                 places[child] = fresh
                 if (glides) {
                     fresh.shift.snap(ui.dp(D.SPACE).toDouble())
-                    fresh.seen.snap(0.0)
+                    // Below nothing: what was there before has time to go first.
+                    fresh.seen.snap(-0.9)
                 }
             } else if (place.top != child.top) {
                 if (glides) place.shift.value += (place.top - child.top) else place.shift.snap(0.0)

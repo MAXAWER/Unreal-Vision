@@ -2,7 +2,6 @@ package com.unrealvision.phone
 
 import android.annotation.SuppressLint
 import android.graphics.Canvas
-import android.graphics.CornerPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -19,10 +18,7 @@ class CinemaPicture(private val ui: Ui) : View(ui.context) {
     private val film = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flat = Paint(Paint.ANTI_ALIAS_FLAG)
     private val floor = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private val round = CornerPathEffect(ui.dp(8).toFloat())
     private val screen = Path()
-    private val shown = Path()
-    private val cut = Paint()
     private val near = Path()
     private val far = Path()
     private val light = Path()
@@ -57,15 +53,19 @@ class CinemaPicture(private val ui: Ui) : View(ui.context) {
         hall.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(0xFF1A1430.toInt(), 0xFF120E22.toInt(), 0xFF0B0916.toInt()), null, Shader.TileMode.CLAMP)
         glow.shader = RadialGradient(w / 2, top + high / 2, wide * 0.72f, intArrayOf(0x80E0789A.toInt(), 0x338A5AD0, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         film.shader = LinearGradient(0f, top, 0f, bottom, intArrayOf(0xFF3E2D78.toInt(), 0xFFB4537F.toInt(), 0xFFFFB07C.toInt()), null, Shader.TileMode.CLAMP)
+        // The upper and lower edge curve, and the corners between them and the sides are round.
+        val round = ui.dp(12).toFloat()
+        val dip = bend * 2 * round / wide
         screen.reset()
-        screen.moveTo(left, top)
-        screen.quadTo(w / 2, top + bend, right, top)
-        screen.lineTo(right, bottom)
-        screen.quadTo(w / 2, bottom - bend, left, bottom)
+        screen.moveTo(left, top + round)
+        screen.quadTo(left, top, left + round, top + dip)
+        screen.quadTo(w / 2, top + bend, right - round, top + dip)
+        screen.quadTo(right, top, right, top + round)
+        screen.lineTo(right, bottom - round)
+        screen.quadTo(right, bottom, right - round, bottom - dip)
+        screen.quadTo(w / 2, bottom - bend, left + round, bottom - dip)
+        screen.quadTo(left, bottom, left, bottom - round)
         screen.close()
-        // What is on it keeps clear of its round corners.
-        cut.pathEffect = round
-        cut.getFillPath(screen, shown)
         fun hills(path: Path, level: Float, rise: Float, shift: Float) {
             path.reset()
             path.moveTo(left, bottom + high)
@@ -95,9 +95,9 @@ class CinemaPicture(private val ui: Ui) : View(ui.context) {
         canvas.drawPaint(hall)
         canvas.drawPaint(glow)
         canvas.drawPath(light, floor)
-        canvas.drawPath(shown, film)
+        canvas.drawPath(screen, film)
         val save = canvas.save()
-        canvas.clipPath(shown)
+        canvas.clipPath(screen)
         flat.color = 0xFFFFE9C8.toInt()
         canvas.drawCircle(sunX, sunY, ui.dp(11).toFloat(), flat)
         flat.color = 0xFF6B3A6E.toInt()
