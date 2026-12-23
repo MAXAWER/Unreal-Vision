@@ -847,8 +847,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             keeper.onHelper()
             offerScreens()
             followFocus(always = true)
-        } else if (PrivilegedClient.isReady) {
-            resumeIfWanted()
+        } else {
+            // The phone may still be dark from a session that ended while there was no helper.
+            panel.sync()
+            if (PrivilegedClient.isReady) resumeIfWanted()
         }
         if (PrivilegedClient.isReady) allowGlassesUsb()
         notifyChanged()
