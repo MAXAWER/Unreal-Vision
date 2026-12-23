@@ -13,10 +13,13 @@ class WifiWatch(context: Context, private val changed: () -> Unit) : Connectivit
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val networks = HashSet<Network>()
+    private var asked = false
 
     val connected: Boolean get() = networks.isNotEmpty()
 
     fun start() {
+        val missing = asked && !connected
+        asked = true
         networks.clear()
         // Asked at once: the page would say for a moment that there is none.
         @Suppress("DEPRECATION")
@@ -25,6 +28,8 @@ class WifiWatch(context: Context, private val changed: () -> Unit) : Connectivit
         }
         val any = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
         manager.registerNetworkCallback(any, this, handler)
+        // Switched on in the phone's settings, while the page was away.
+        if (missing && connected) changed()
     }
 
     fun stop() = manager.unregisterNetworkCallback(this)

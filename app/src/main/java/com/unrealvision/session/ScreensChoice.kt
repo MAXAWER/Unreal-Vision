@@ -43,6 +43,8 @@ class ScreensChoice(context: Context) {
     }
 
     fun add() {
+        // How many there shall be is answered with that; the glasses need not ask.
+        VisionSession.prefs.screensOffered = true
         if (live) VisionSession.desktop.addScreen() else change { addScreen() }
     }
 

@@ -33,6 +33,9 @@ enum class SetupStep(
     val place: String get() = if (this == DONE) "" else "Шаг ${ordinal + 1} из ${DONE.ordinal}"
 
     companion object {
+        /** What comes after the last step; the glasses may be plugged in by then. */
+        fun afterwards(glasses: Boolean): String = if (glasses) "Можно начинать." else "Подключите очки, и всё начнётся само."
+
         /**
          * The page that is due. While a code is being tried the page stays: the app itself switches
          * the debugging on and off then.
