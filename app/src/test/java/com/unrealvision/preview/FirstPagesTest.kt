@@ -18,6 +18,7 @@ import com.unrealvision.session.ScreensChoice
 import com.unrealvision.session.VisionSession
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -143,5 +144,25 @@ class FirstPagesTest : Stage() {
         VisionSession.prefs.screensOffered = false
         ScreensChoice(app).add()
         assertTrue(VisionSession.prefs.screensOffered)
+    }
+
+    /** The same while a session waits for the access: with that the question would come up. */
+    @Test
+    fun aScreenAddedInASessionAnswersItToo() {
+        VisionSession.prefs.screensOffered = false
+        set("active", true)
+        ScreensChoice(app).add()
+        assertTrue(VisionSession.prefs.screensOffered)
+        // The session lets go of the phone while this app is still there.
+        set("active", false)
+        VisionSession.prefs.screensOffered = false
+    }
+
+    /** Setting straight what is there says nothing of how many there shall be. */
+    @Test
+    fun tidyingLeavesTheQuestionOpen() {
+        VisionSession.prefs.screensOffered = false
+        ScreensChoice(app).tidy()
+        assertFalse(VisionSession.prefs.screensOffered)
     }
 }
