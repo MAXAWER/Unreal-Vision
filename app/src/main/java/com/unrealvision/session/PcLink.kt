@@ -11,7 +11,6 @@ import com.unrealvision.core.tracking.Quat
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.stream.HostInfo
-import com.unrealvision.stream.KeyMap
 import com.unrealvision.stream.StreamRequest
 import com.unrealvision.stream.StreamStats
 import com.unrealvision.stream.UvLinkClient
@@ -274,12 +273,11 @@ object PcLink : UvLinkClient.Listener, WindowController.RemoteHost, VisionSessio
     // ------------------------------------------------------------ VisionSession.RemoteKeys
 
     override fun key(keyCode: Int) {
-        val current = client ?: return
-        val vk = KeyMap.androidToVk(keyCode) ?: return
-        val extended = KeyMap.isExtended(keyCode)
-        current.sendKey(vk, true, extended)
-        current.sendKey(vk, false, extended)
+        press(keyCode, down = true)
+        press(keyCode, down = false)
     }
+
+    override fun press(keyCode: Int, down: Boolean): Boolean = client?.sendAndroidKey(keyCode, down) == true
 
     override fun text(value: String) {
         client?.sendText(value)

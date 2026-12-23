@@ -5,10 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -22,25 +20,7 @@ import com.unrealvision.privileged.PrivilegedClient
  * return to the controller or to stop everything.
  */
 class VisionService : Service() {
-    private val sleepReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) VisionSession.onDeviceSleep()
-        }
-    }
-    private var receiverRegistered = false
-
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(sleepReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(sleepReceiver, filter)
-        }
-        receiverRegistered = true
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startPending = false
@@ -66,12 +46,6 @@ class VisionService : Service() {
             stopSelf()
         }
         return if (VisionSession.active) START_STICKY else START_NOT_STICKY
-    }
-
-    override fun onDestroy() {
-        if (receiverRegistered) unregisterReceiver(sleepReceiver)
-        receiverRegistered = false
-        super.onDestroy()
     }
 
     private fun buildNotification(): Notification {

@@ -13,6 +13,7 @@ import com.unrealvision.core.desk.Direction
 import com.unrealvision.core.desk.Placing
 import com.unrealvision.core.desk.ShellState
 import com.unrealvision.core.desk.Zone
+import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.Heading
 import com.unrealvision.core.layout.SpaceArranger
 import com.unrealvision.core.layout.SpaceLayout
@@ -23,6 +24,7 @@ import com.unrealvision.scene.Grip
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.shell.HomeView
+import com.unrealvision.ui.AppRepository
 import kotlin.math.atan
 import kotlin.math.hypot
 
@@ -180,6 +182,20 @@ class Desktop(
         }
         if (key >= 0) return false
         if (shell.overview) toggleOverview()
+        return true
+    }
+
+    /**
+     * Another button than the first at ([x], [y]): apps have menus of their own for it, what is ours
+     * has the window's or the screen's. True when it was used up here.
+     */
+    fun pressOther(x: Float, y: Float, button: PointerButton): Boolean {
+        if (pointer.key < Desk.SCREENS || shell.overview) return true
+        val window = desk.windowAt(x, y)
+        if (window != null && desk.contentRect(window).contains(x, y)) return false
+        if (button == PointerButton.SECONDARY) {
+            if (window != null) openWindowMenu(window) else desk.screenOnPlane(pointer.plane)?.let { openScreenMenu(it.id) }
+        }
         return true
     }
 
@@ -500,6 +516,16 @@ class Desktop(
         windows.change { change(screen.resized(size)) }
     }
 
+    /**
+     * What the dock shows, from left to right: the packages of the apps that are kept there, open or
+     * not, and the other open windows in the order they were opened.
+     */
+    val dock: Pair<List<String>, List<VdWindow>>
+        get() {
+            val kept = prefs.dockApps.ifEmpty { prefs.recentApps.take(4) }.filter { AppRepository.find(it) != null }.take(DOCK_KEPT)
+            return kept to windows.windows.filter { it.packageName !in kept && (it.remote || it.packageName != null) }.sortedBy { it.key }
+        }
+
     fun keepInDock(packageName: String, keep: Boolean) {
         // The first choice starts from what the dock showed by itself.
         val now = prefs.dockApps.ifEmpty { prefs.recentApps.take(4) }
@@ -742,6 +768,9 @@ class Desktop(
     private companion object {
         /** So often the shell may change itself while it is brought in line. */
         const val MOST_ROUNDS = 4
+
+        /** As many kept apps as the dock has room for. */
+        const val DOCK_KEPT = 6
 
         /** The pointer's tremble while a button is pressed, dp. */
         const val SLOP_DP = 3f

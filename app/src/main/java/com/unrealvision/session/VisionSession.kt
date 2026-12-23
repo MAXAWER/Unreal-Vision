@@ -6,12 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
-import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -23,15 +18,12 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Choreographer
 import android.view.Display
-import android.view.InputDevice
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.Toast
 import com.unrealvision.ControlMode
 import com.unrealvision.DockMode
 import com.unrealvision.DwellScope
-import com.unrealvision.GlassesButtons
 import com.unrealvision.PinnedEye
 import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
@@ -43,6 +35,9 @@ import com.unrealvision.core.display.ModeInfo
 import com.unrealvision.core.display.ModePicker
 import com.unrealvision.core.glasses.ButtonEvent
 import com.unrealvision.core.glasses.GlassesDisplayMode
+import com.unrealvision.core.input.HeadTilt
+import com.unrealvision.core.input.PointerArbiter
+import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.core.layout.Video3d
 import com.unrealvision.core.workspace.WindowPhase
@@ -75,7 +70,7 @@ import kotlin.math.roundToInt
  * All of it lives on the main thread.
  */
 object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb.Listener,
-    DisplayManager.DisplayListener {
+    DisplayManager.DisplayListener, PhonePanel.Host {
 
     private const val TAG = "UnrealVision"
 
@@ -98,6 +93,20 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     lateinit var keeper: WorkspaceKeeper
         private set
 
+    /** The phone's own screen while a session runs. */
+    lateinit var panel: PhonePanel
+        private set
+
+    /** Mice, keyboards, gamepads and the glasses' buttons. */
+    lateinit var devices: InputDevices
+        private set
+    lateinit var voice: Voice
+        private set
+    private lateinit var head: HeadPointer
+    private lateinit var keys: KeySender
+    private lateinit var commands: Commands
+    private val arbiter = PointerArbiter()
+
     private lateinit var app: Context
     private lateinit var displayManager: DisplayManager
     private val handler = Handler(Looper.getMainLooper())
@@ -115,13 +124,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     var active = false
         private set
 
-    /** The user asked for the phone's screen to be dark. */
-    var screenOff = false
-        private set
+    /** The phone's screen is meant to be dark. */
+    val screenOff: Boolean get() = panel.dark
 
-    /** The dark screen is faked with a black window, because the panel cannot be powered off. */
-    var softBlackout = false
-        private set
+    /** The controller itself has to be black, because the panel cannot be powered off. */
+    val softBlackout: Boolean get() = panel.fakedDark
 
     private var scene: GlassesScene? = null
     private var sceneHost: SceneHost? = null
@@ -143,7 +150,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private var appliedUiDensity = 0f
     private var sceneCheck: Runnable? = null
     private var usbPermissionAsked = false
-    private val panelRestore = Runnable { if (glassesDisplay == null) setScreenOff(false) }
 
     /** The display mode the glasses are being asked for, and the one they last turned down. */
     private var pendingGlassesMode: GlassesDisplayMode? = null
@@ -164,49 +170,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private val dockRedraw = Runnable { updateCursor() }
 
     /** The phone is put away: its proximity sensor is covered, so touches on it are not meant. */
-    var pocketLocked = false
-        private set
-    private var sensors: SensorManager? = null
-    private var proximityOn = false
-    private val pocketGate = com.unrealvision.core.input.PocketGate()
-    private val pocketEngage = Runnable {
-        if (proximityOn) setPocketLocked(pocketGate.covered)
-    }
-
-    /** An external mouse was used in this session. */
-    private var mouseUsed = false
-    private var mouseButtons = 0
-
-    /** The mouse that was last heard from, so that its going away can be told from another's. */
-    private var mouseDevice = -1
-    private var mouseWatched = false
-    private val mouseWatcher = object : InputManager.InputDeviceListener {
-        override fun onInputDeviceAdded(deviceId: Int) {}
-
-        override fun onInputDeviceChanged(deviceId: Int) {}
-
-        override fun onInputDeviceRemoved(deviceId: Int) {
-            // It will not report the release of a button it went away with.
-            if (deviceId == mouseDevice) releaseMouse()
-        }
-    }
-
-    // Volume keys as buttons. A key that was taken from the system when it went down is taken
-    // when it comes up as well, and one that was left to the system is left to it throughout.
-    private var volumeUpTaken = false
-    private var volumeDownTaken = false
-
-    /** Volume up is holding the pointer's button down. */
-    private var volumeUpHeld = false
-
-    /** Volume down has done its part for this press (or is not down). */
-    private var volumeDownUsed = true
-    private val volumeDownHold = Runnable {
-        volumeDownUsed = true
-        haptic(true)
-        handsFree.onOtherInput()
-        goHome()
-    }
+    val pocketLocked: Boolean get() = panel.pocketLocked
 
     private var overlayRetryAt = 0L
     private var sceneRecoverCount = 0
@@ -230,8 +194,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         desktop = Desktop(prefs, windows, space, engine, desktopHost)
         windows.onSpaceChanged = { before, _ -> desktop.onSpaceChanged(before) }
         keeper = WorkspaceKeeper(app, prefs, windows, keeperSession)
+        commands = Commands(app, prefs, windows, desktop, engine, commandsHost)
+        panel = PhonePanel(app, prefs, this)
+        keys = KeySender(app)
+        devices = InputDevices(app, prefs, arbiter, commands, inputHost)
+        head = HeadPointer(prefs, engine, arbiter, headHost)
+        voice = Voice(app, prefs, commands, voiceHost)
         handsFree = HandsFree(engine, handsFreeActions)
-        sensors = app.getSystemService(SensorManager::class.java)
         displayManager = app.getSystemService(DisplayManager::class.java)
         displayManager.registerDisplayListener(this, handler)
 
@@ -304,6 +273,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             desktop.pointAtFront()
         }
         syncHelpers()
+        followFocus()
+        voice.prepare()
         // Only a missing scene is (re)created here: a running app on the glasses stays in front.
         if (scene == null) showScene()
         notifyChanged()
@@ -368,18 +339,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     fun stop() {
         if (!active) return
         keepDesktop()
-        setScreenOff(false)
         prefs.sessionWanted = false
         stoppedAt = SystemClock.uptimeMillis()
         keeper.end()
         active = false
-        handler.removeCallbacks(panelRestore)
         handler.removeCallbacks(sceneRecover)
         cancelSceneCheck()
-        handler.removeCallbacks(volumeDownHold)
-        volumeUpHeld = false
-        volumeDownUsed = true
-        mouseUsed = false
+        head.release()
+        voice.release()
+        keys.stop()
+        keysFollow = -1
         handsFree.release()
         syncHelpers()
         engine.cancelGestures()
@@ -401,6 +370,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The phone-side activity that is currently visible; used to start other activities. */
     fun setPhoneActivity(activity: Activity?) {
         phoneActivity = WeakReference(activity)
+        if (!::app.isInitialized) return
+        // The touchpad lit up or went away.
+        devices.sync(active && glassesDisplay != null)
+        updateAirMouse()
     }
 
     // ------------------------------------------------------------ the glasses' display
@@ -452,7 +425,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (!newDisplay && !resized && rate == displayRefreshRate) return
         displaySize = size
         displayRefreshRate = rate
-        handler.removeCallbacks(panelRestore)
         if (newDisplay || resized) {
             windows.setDisplaySize(eyeSize)
             syncUiDensity()
@@ -624,9 +596,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.cancelGestures()
         removeOverlay()
         cancelSceneCheck()
-        // Switching the glasses between 2D and 3D drops the display for a moment; only give the
-        // phone its screen back when it stays away.
-        if (screenOff) handler.postDelayed(panelRestore, PANEL_RESTORE_DELAY_MS)
+        voice.release()
     }
 
     private fun syncUiDensity() {
@@ -810,6 +780,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (front) desktop.pointAtFront() else engine.center()
         if (front) scene?.syncHome()
         syncHelpers()
+        // The activity that came to the front took the keys along; the window in use gets them back.
+        if (front) followFocus(always = true)
         updateCursor()
         notifyChanged()
     }
@@ -817,11 +789,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     // ------------------------------------------------------------ modes and settings
 
     private fun applySettings() {
-        usb.buttonsAsControls = prefs.glassesButtons == GlassesButtons.CONTROL
         engine.applySettings()
         airMouse.applySettings()
-        sceneTarget?.style = prefs.pointerStyle
-        nativeTarget?.style = prefs.pointerStyle
         val densityBefore = appliedUiDensity
         syncUiDensity()
         windows.relayout()
@@ -832,9 +801,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
         applyGlassesTiming()
         applyNativeDensity()
-        // The dark-screen rule for the touchpad may have been changed.
-        engine.blocked = screenOff && !prefs.touchpadWhileScreenOff
         syncHelpers()
+        if (active) voice.prepare()
         if (densityBefore != appliedUiDensity) scene?.rebuild()
         syncStereo()
         syncVr()
@@ -848,19 +816,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             nativeTarget = null
             appliedUserMode = null
             appliedDensity = null
-            if (screenOff && !softBlackout) {
-                // The panel was powered down through the service that just went away, and
-                // nothing else here can power it up again.
-                softBlackout = true
-                showMessage("Служебный процесс остановился. Экран телефона включится после двойного нажатия кнопки питания.")
-            }
+            keysFollow = -1
         }
         if (active) {
             applyGlassesTiming()
             applyNativeDensity()
             applyNativeImePolicy()
+            syncHelpers()
             keeper.putBack()
             keeper.onHelper()
+            followFocus(always = true)
         } else if (PrivilegedClient.isReady) {
             resumeIfWanted()
         }
@@ -878,20 +843,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
     }
 
-    fun onAccessibilityChanged() {
-        if (!::app.isInitialized) return
-        gestureTarget = null
-        gestureTargetKey = null
-        // Recreate the overlay so it becomes (or stops being) a trusted accessibility overlay.
-        removeOverlay()
-        overlayRetryAt = 0L
-        releaseMouse()
-        releaseVolumeKeys()
-        syncMouseCapture()
-        updateCursor()
-        notifyChanged()
-    }
-
     fun onUsbPermissionResult() {
         if (!::app.isInitialized) return
         if (usb.hasPermission()) usb.connect()
@@ -899,35 +850,33 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun updateAirMouse() {
-        val mode = prefs.controlMode
-        airMouse.headOnly = mode == ControlMode.HEAD
+        val live = active && glassesDisplay != null
         // A phone that is put away or dark is not being pointed with.
-        airMouse.phoneLocked = pocketLocked || engine.blocked
-        if (active && glassesDisplay != null && mode != ControlMode.TOUCHPAD) airMouse.start() else airMouse.stop()
+        val waved = prefs.controlMode == ControlMode.AIR_MOUSE && !pocketLocked && !engine.blocked
+        airMouse.headOnly = !waved
+        airMouse.phoneLocked = !waved
+        if (live && (waved || head.needed)) airMouse.start() else airMouse.stop()
         // Without a working sensor behind them these modes would leave nothing to move the
         // cursor with, so the touchpad stays a touchpad until there is one.
-        engine.pointedElsewhere = when (mode) {
+        engine.pointedElsewhere = when (prefs.controlMode) {
             ControlMode.TOUCHPAD -> false
-            ControlMode.AIR_MOUSE -> airMouse.isRunning
+            ControlMode.AIR_MOUSE -> waved && airMouse.isRunning
             ControlMode.HEAD -> headTracked
         }
     }
 
     /** True when the head is meant to point but the glasses' sensor is not heard. */
-    val headPointerWaiting: Boolean get() = active && headPointing && !headTracked
+    val headPointerWaiting: Boolean get() = active && prefs.controlMode == ControlMode.HEAD && !headTracked
 
     /** Everything that follows from the session running, or not, with the glasses attached. */
     private fun syncHelpers() {
+        panel.sync()
+        devices.sync(active && glassesDisplay != null)
         updateAirMouse()
-        syncPocketSensor()
-        syncMouseCapture()
         syncSpace()
     }
 
     // ------------------------------------------------------------ the desktop in space
-
-    /** The head is the pointer. */
-    private val headPointing: Boolean get() = prefs.controlMode == ControlMode.HEAD
 
     /** Whether the desktop should hang in space right now, provided the head's pose is known. */
     private val stabilizationWanted: Boolean get() = prefs.stabilization != Stabilization.OFF
@@ -936,7 +885,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun syncSpace() {
         val live = active && glassesDisplay != null
         syncHeadSink(live)
-        val listen = live && (stabilizationWanted || headPointing || vrActive || space.headSink != null)
+        val listen = live && (stabilizationWanted || head.needed || vrActive || space.headSink != null)
         space.setListening(listen)
         if (!listen) {
             headTracked = false
@@ -988,7 +937,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private val desktopHost = object : Desktop.Host {
         override val inScene: Boolean get() = sceneFront && VisionSession.scene != null
         override val scene: GlassesScene? get() = VisionSession.scene
-        override val headPointing: Boolean get() = VisionSession.headPointing
+        override val headPointing: Boolean get() = head.pointing
 
         override fun showScene() = VisionSession.showScene()
 
@@ -996,6 +945,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             syncStereo()
             if (prefs.headSensorsForApps) syncHeadSink(active && glassesDisplay != null)
             if (stereoTimingWanted != sideBySide) applyGlassesTiming()
+            // Home came or went: it has a field to type into, too.
+            followFocus()
             for (listener in ArrayList(listeners)) listener()
         }
 
@@ -1015,6 +966,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         } else {
             choreographer.removeFrameCallback(frameCallback)
             airMouse.muted = false
+            head.release()
             space.rest()
         }
     }
@@ -1044,11 +996,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             space.frame(windows.desk, stabilizationWanted, dt, displayRefreshRate, sideBySide)
             scene?.show(space.picture)
         }
-        // The head points at a place on the desktop; without that it nudges the cursor. A resting
-        // head pointer moves nothing at all.
-        val follow = headPointerFrame(now)
-        val gaze = headPointing && follow && sceneFront && space.gazeValid
-        airMouse.muted = gaze || (headPointing && !follow)
+        // The head points at a place on the desktop; without that it moves the cursor along.
+        val follow = head.frame(now)
+        val gaze = follow && sceneFront && space.gazeValid
+        airMouse.muted = if (airMouse.headOnly) gaze || !follow else head.pointing
         if (gaze) desktop.gaze(space.gazePlane, space.gazeX, space.gazeY)
         if (handsFree.frame(now)) updateCursor()
     }
@@ -1082,108 +1033,138 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     // ------------------------------------------------------------ the head as pointer
 
-    private val headGestures = com.unrealvision.core.input.HeadGestures()
-    private val headRates = DoubleArray(3)
+    private val headPose = com.unrealvision.core.tracking.Quat()
 
-    /** The head pointer is pointing; otherwise it rests: hidden, still, clicking nothing. */
-    var headAwake = true
-        private set
-    private var headMovedAt = 0L
-    private var headAnchorX = 0f
-    private var headAnchorY = 0f
+    private val headHost = object : HeadPointer.Host {
+        override val tracked: Boolean get() = headTracked
+        override val walking: Boolean get() = space.walking
 
-    // Where the cursor was lately, to click where it was before a nod moved it.
-    private val trailTime = LongArray(TRAIL_SIZE)
-    private val trailX = FloatArray(TRAIL_SIZE)
-    private val trailY = FloatArray(TRAIL_SIZE)
-    private var trailNext = 0
+        override fun headRates(out: DoubleArray) = space.headRates(out)
 
-    /**
-     * Runs the head pointer for one frame: gestures, walking, resting. Returns whether the head
-     * may move the cursor now.
-     */
-    private fun headPointerFrame(now: Long): Boolean {
-        if (!headPointing) {
-            headAwake = true
-            return true
-        }
-        val walking = space.walking
-        // Whatever showed the cursor (a key, the touchpad, a mouse) woke the pointer, too.
-        if (!headAwake && engine.visible) wakeHead(now)
-
-        space.headRates(headRates)
-        val gesture = if (walking) com.unrealvision.core.input.HeadGestures.Gesture.NONE
-        else headGestures.update(headRates[0], headRates[1], now)
-        when (gesture) {
-            com.unrealvision.core.input.HeadGestures.Gesture.NOD -> if (!headAwake) {
-                wakeHead(now)
-                haptic(false)
-            } else if (prefs.headNodClick && !engine.pressed) {
-                clickBeforeNod()
+        override val roll: Float
+            get() {
+                space.tracker.predict(0.0, headPose)
+                return HeadTilt.of(headPose)
             }
-            com.unrealvision.core.input.HeadGestures.Gesture.SHAKE -> if (headAwake && prefs.headShakeBack) {
-                haptic(false)
-                handsFree.onOtherInput()
-                goBack()
-                headMovedAt = now
-            }
-            else -> Unit
-        }
 
-        if (headAwake) {
-            // Only real pointing counts as use; the head is never quite still.
-            val radius = windows.physicalViewport.height * HEAD_MOVE_FRACTION
-            if (kotlin.math.abs(engine.x - headAnchorX) > radius || kotlin.math.abs(engine.y - headAnchorY) > radius) {
-                headAnchorX = engine.x
-                headAnchorY = engine.y
-                headMovedAt = now
-            }
-            val rest = prefs.headRestSeconds
-            val busy = engine.pressed || handsFree.dwellPending || engine.gesturing
-            if (walking || (rest > 0 && now - headMovedAt > rest * 1000L && !busy)) sleepHead()
+        override val viewHeight: Int get() = windows.physicalViewport.height
+        override val pointerBusy: Boolean get() = handsFree.dwellPending
+
+        override fun back() = goBack()
+
+        override fun haptic() = VisionSession.haptic(false)
+
+        override fun onOtherInput() = handsFree.onOtherInput()
+
+        override fun listen(on: Boolean) = if (on) voice.start() else voice.stop()
+
+        override fun onHeadPointerChanged() {
+            desktop.configure()
+            updateCursor()
+            notifyChanged()
         }
-        trailTime[trailNext] = now
-        trailX[trailNext] = engine.x
-        trailY[trailNext] = engine.y
-        trailNext = (trailNext + 1) % TRAIL_SIZE
-        // While walking the cursor stays where it is, even when a key showed it.
-        return headAwake && !walking
     }
 
-    private fun wakeHead(now: Long) {
-        headAwake = true
-        headMovedAt = now
-        headAnchorX = engine.x
-        headAnchorY = engine.y
-        engine.wake()
-        notifyChanged()
-    }
+    override fun onTouchpadPointing() = arbiter.moved(PointerArbiter.Source.TOUCHPAD, SystemClock.uptimeMillis())
 
-    private fun sleepHead() {
-        headAwake = false
-        handsFree.onOtherInput()
-        engine.hide()
-        notifyChanged()
-    }
+    // ------------------------------------------------------------ mice, keyboards, gamepads, voice
 
-    /** Clicks where the cursor was just before the nod began, not where the nod took it. */
-    private fun clickBeforeNod() {
-        val before = headGestures.nodStartedAt
-        var x = engine.x
-        var y = engine.y
-        var best = Long.MIN_VALUE
-        for (i in 0 until TRAIL_SIZE) {
-            val t = trailTime[i]
-            if (t != 0L && t <= before && t > best) {
-                best = t
-                x = trailX[i]
-                y = trailY[i]
-            }
+    private val commandsHost = object : Commands.Host {
+        override val running: Boolean get() = active
+
+        override fun onOtherInput() = handsFree.onOtherInput()
+
+        override fun listen(on: Boolean) = if (on) voice.start() else voice.stop()
+
+        override fun key(keyCode: Int, meta: Int) {
+            keyTargetDisplay()?.let { keys.key(it, keyCode, meta) }
         }
-        haptic(false)
-        engine.placeAt(x, y)
-        engine.click()
-        headMovedAt = SystemClock.uptimeMillis()
+
+        override fun switchLayout(back: Boolean) {
+            keyTargetDisplay()?.let { keys.switchLayout(it, back) }
+        }
+
+        override fun say(text: String) {
+            scene?.showMessage(text)
+        }
+    }
+
+    private val inputHost = object : InputDevices.Host {
+        override val remoteFocused: Boolean get() = remoteKeysTarget() != null
+
+        override fun remoteKey(keyCode: Int, down: Boolean): Boolean = remoteKeys?.press(keyCode, down) == true
+
+        override val touchpadLit: Boolean
+            get() = phoneActivity.get() is com.unrealvision.phone.ControllerActivity &&
+                prefs.controlMode != ControlMode.HEAD && !screenOff && !pocketLocked
+
+        override val viewWidth: Int get() = windows.physicalViewport.width
+
+        override val pointerInSight: Boolean
+            get() = engine.visible && (!sceneFront || !space.stabilizing || space.visible(windows.space, windows.pointer.plane))
+
+        override fun fetchPointer() = desktop.fetchPointer()
+
+        override fun pointedBy(source: PointerArbiter.Source) = engine.pointedBy(source)
+
+        override fun wakePointer(): Boolean = head.wakeIfResting()
+
+        override fun dropPress() = engine.cancelGestures()
+
+        override fun haptic(strong: Boolean) = VisionSession.haptic(strong)
+
+        override fun onGlassesButtonsAct(act: Boolean) {
+            usb.buttonsAsControls = act
+        }
+
+        override fun onAccessibilityChanged() {
+            gestureTarget = null
+            gestureTargetKey = null
+            // Recreate the overlay so it becomes (or stops being) a trusted accessibility overlay.
+            removeOverlay()
+            overlayRetryAt = 0L
+            updateCursor()
+            notifyChanged()
+        }
+
+        override fun onDevicesChanged() {
+            updateCursor()
+            notifyChanged()
+        }
+    }
+
+    private val voiceHost = object : Voice.Host {
+        override fun onListening(heard: String) {
+            scene?.showMessage(heard.ifEmpty { "Слушаю…" })
+        }
+
+        override fun onListened(said: String, used: Boolean) {
+            scene?.showMessage(if (said.isEmpty()) "Не расслышал" else if (used) said else "Не понял: «$said»")
+        }
+
+        override fun showMessage(text: String) = VisionSession.showMessage(text)
+
+        override fun launch(app: AppEntry) = launchApp(app)
+
+        override fun type(text: String): Boolean {
+            remoteKeysTarget()?.let {
+                it.text(text)
+                return true
+            }
+            return keyTargetDisplay()?.let { keys.type(it, text) } ?: false
+        }
+    }
+
+    // ------------------------------------------------------------ where the keyboard types
+
+    private var keysFollow = -1
+
+    /** What is typed goes to the window in use. [always]: something else may have taken the focus. */
+    private fun followFocus(always: Boolean = false) {
+        val display = keyTargetDisplay().takeIf { active } ?: return
+        if (display == keysFollow && !always) return
+        keysFollow = display
+        keys.follow(display)
     }
 
     // ------------------------------------------------------------ the desktop
@@ -1203,14 +1184,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     fun setGlassesBrightness(value: Float) = usb.setBrightness((value * NrealAirUsb.MAX_BRIGHTNESS).roundToInt())
 
     /** True while the picture can be re-centred, i.e. the head's pose is in use. */
-    val canRecenterView: Boolean get() = active && (prefs.stabilization != Stabilization.OFF || headPointing)
+    val canRecenterView: Boolean get() = active && (prefs.stabilization != Stabilization.OFF || head.needed)
 
     // ------------------------------------------------------------ control without hands
 
     private fun dockWanted(): Boolean = when (prefs.dockMode) {
         DockMode.ALWAYS -> true
         DockMode.OFF -> false
-        DockMode.AUTO -> headPointing || mouseUsed
+        DockMode.AUTO -> head.pointing
     }
 
     private val handsFreeActions = object : HandsFree.Actions {
@@ -1229,118 +1210,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         override fun dockChanged() {
             handler.removeCallbacks(dockRedraw)
             handler.post(dockRedraw)
-        }
-    }
-
-    private val proximityListener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent) {
-            val near = event.values[0] < minOf(event.sensor.maximumRange, PROXIMITY_NEAR_CM)
-            if (!proximityOn) return
-            val delay = pocketGate.sample(near) ?: return
-            handler.removeCallbacks(pocketEngage)
-            if (near != pocketLocked) handler.postDelayed(pocketEngage, delay)
-        }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-    }
-
-    private fun syncPocketSensor() {
-        val manager = sensors
-        val sensor = manager?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
-        val want = active && glassesDisplay != null && prefs.pocketLock && sensor != null
-        if (want == proximityOn) return
-        proximityOn = want
-        if (want) {
-            proximityOn = manager?.registerListener(proximityListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler) == true
-        } else {
-            manager?.unregisterListener(proximityListener)
-            pocketGate.reset()
-            handler.removeCallbacks(pocketEngage)
-            setPocketLocked(false)
-        }
-    }
-
-    private fun setPocketLocked(locked: Boolean) {
-        if (pocketLocked == locked) return
-        pocketLocked = locked
-        if (proximityOn) haptic(locked)
-        updateAirMouse()
-        for (listener in ArrayList(listeners)) listener()
-    }
-
-    /** Routes a Bluetooth or USB mouse to the cursor on the glasses while the session runs. */
-    private fun syncMouseCapture() {
-        val want = active && glassesDisplay != null && prefs.externalMouse
-        VisionAccessibilityService.instance?.setMouseCapture(want)
-        if (want != mouseWatched) {
-            mouseWatched = want
-            val input = app.getSystemService(InputManager::class.java)
-            if (want) {
-                input?.registerInputDeviceListener(mouseWatcher, handler)
-            } else {
-                input?.unregisterInputDeviceListener(mouseWatcher)
-            }
-        }
-        if (!want) releaseMouse()
-    }
-
-    /** Lets go of what the mouse holds; its buttons count as up until they are pressed anew. */
-    private fun releaseMouse() {
-        if (mouseButtons and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
-        mouseButtons = 0
-    }
-
-    /** An event of an external mouse, handed over by the accessibility service. */
-    fun onExternalMouse(event: MotionEvent) {
-        if (!::app.isInitialized || !active || glassesDisplay == null || !prefs.externalMouse) return
-        if (!mouseUsed) {
-            mouseUsed = true
-            updateCursor()
-        }
-        mouseDevice = event.deviceId
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_CANCEL) {
-            // The system took the gesture away. What is held is let go; a button that is still
-            // down in fact only counts again once it was released and pressed anew.
-            if (mouseButtons and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
-            mouseButtons = event.buttonState
-            return
-        }
-
-        // One report of the mouse arrives as several events (button, movement, wheel) that all
-        // carry its movement; it is taken from the ones that are about movement only.
-        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
-            var dx = event.getAxisValue(MotionEvent.AXIS_RELATIVE_X)
-            var dy = event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y)
-            for (i in 0 until event.historySize) {
-                dx += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_X, i)
-                dy += event.getHistoricalAxisValue(MotionEvent.AXIS_RELATIVE_Y, i)
-            }
-            val gain = MOUSE_GAIN * prefs.touchpadSensitivity
-            engine.moveBy(dx * gain, dy * gain)
-        }
-
-        val buttons = event.buttonState
-        val pressedNow = buttons and mouseButtons.inv()
-        val releasedNow = mouseButtons and buttons.inv()
-        mouseButtons = buttons
-        if (pressedNow and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryDown()
-        if (releasedNow and MotionEvent.BUTTON_PRIMARY != 0) engine.primaryUp()
-        // The side button for "back" is not handled here: the system turns it into a back key
-        // of its own accord, and that key is not held back from the apps.
-        if (pressedNow and MotionEvent.BUTTON_SECONDARY != 0) {
-            handsFree.onOtherInput()
-            goBack()
-        }
-        if (pressedNow and MotionEvent.BUTTON_TERTIARY != 0) {
-            handsFree.onOtherInput()
-            goHome()
-        }
-
-        if (action == MotionEvent.ACTION_SCROLL) {
-            // One notch of the wheel; forward moves the content down, as on a desktop.
-            val step = windows.physicalViewport.height * MOUSE_WHEEL_FRACTION * prefs.scrollSpeed
-            engine.wheel(-event.getAxisValue(MotionEvent.AXIS_HSCROLL) * step, event.getAxisValue(MotionEvent.AXIS_VSCROLL) * step)
         }
     }
 
@@ -1544,13 +1413,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 desktop.panelShown -> desktop.hidePanel()
                 desktop.overviewShown -> desktop.toggleOverview()
                 desktop.homeShown -> desktop.showHome(false)
-                else -> windows.focused?.displayId?.takeIf { it >= 0 }?.let { injectKey(it, KeyEvent.KEYCODE_BACK) }
+                else -> windows.focused?.displayId?.takeIf { it >= 0 }?.let { keys.key(it, KeyEvent.KEYCODE_BACK) }
             }
             return
         }
         val display = glassesDisplay ?: return
         if (PrivilegedClient.isReady) {
-            injectKey(display.displayId, KeyEvent.KEYCODE_BACK)
+            keys.key(display.displayId, KeyEvent.KEYCODE_BACK)
         } else {
             VisionAccessibilityService.instance?.back()
         }
@@ -1608,13 +1477,15 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             it.key(keyCode)
             return
         }
-        val displayId = keyTargetDisplay() ?: return
-        injectKey(displayId, keyCode)
+        keyTargetDisplay()?.let { keys.key(it, keyCode) }
     }
 
     /** Keys and text for a computer's window, which go over the network instead of into Android. */
     interface RemoteKeys {
         fun key(keyCode: Int)
+
+        /** One half of a key: false when a computer has no such key. */
+        fun press(keyCode: Int, down: Boolean): Boolean
         fun text(value: String)
     }
 
@@ -1623,7 +1494,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** A computer's window has the focus: keys go to the computer. */
     private fun remoteKeysTarget(): RemoteKeys? =
-        remoteKeys?.takeIf { sceneFront && windows.focused?.remote == true }
+        remoteKeys?.takeIf { sceneFront && !desktop.homeShown && windows.focused?.remote == true }
 
     /** The computer's own pointer is drawn; ours is hidden over its window. */
     var remotePointerShown = false
@@ -1644,21 +1515,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun keyTargetDisplay(): Int? {
-        if (sceneFront) return windows.focused?.displayId?.takeIf { it >= 0 }
+        // Home is ours, and so is the field in it that apps are looked for with.
+        if (sceneFront && !desktop.homeShown) return windows.focused?.displayId?.takeIf { it >= 0 }
         return glassesDisplay?.displayId
-    }
-
-    private fun injectKey(displayId: Int, keyCode: Int) {
-        val now = SystemClock.uptimeMillis()
-        fun event(action: Int) = KeyEvent(
-            now, now, action, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
-        )
-        PrivilegedClient.async(Unit, {
-            // Keys only arrive on the display that has the focus.
-            it.focusDisplay(displayId)
-            it.injectKey(event(KeyEvent.ACTION_DOWN), displayId)
-            it.injectKey(event(KeyEvent.ACTION_UP), displayId)
-        })
     }
 
     fun centerCursor() {
@@ -1666,155 +1525,25 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.wake()
     }
 
-    /**
-     * Volume keys seen by the accessibility service. Returns true when the key was used up.
-     *
-     * Volume up is the pointer's button: a press is a click, holding it drags. Volume down goes
-     * back, or home when held. Both together, in either order, put the screen and the cursor
-     * straight ahead.
-     *
-     * A key is only taken while there is a picture on the glasses to use it on; otherwise it
-     * goes on changing the volume. Its release always goes the way its press went.
-     */
-    fun onHardwareKey(event: KeyEvent): Boolean {
-        if (!::app.isInitialized) return false
-        val volumeUp = when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP -> true
-            KeyEvent.KEYCODE_VOLUME_DOWN -> false
-            else -> return false
-        }
-        val taken = if (volumeUp) volumeUpTaken else volumeDownTaken
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> {
-                // A key that is held down repeats: more of what its first press was.
-                if (event.repeatCount > 0) return taken
-                val take = active && glassesDisplay != null && prefs.volumeKeysAsButtons
-                if (volumeUp) volumeUpTaken = take else volumeDownTaken = take
-                if (!take) return false
-                if (volumeUp) onVolumeUpPressed() else onVolumeDownPressed()
-                return true
-            }
-            KeyEvent.ACTION_UP -> {
-                if (!taken) return false
-                if (volumeUp) {
-                    volumeUpTaken = false
-                    if (volumeUpHeld) {
-                        volumeUpHeld = false
-                        engine.primaryUp()
-                    }
-                } else {
-                    volumeDownTaken = false
-                    handler.removeCallbacks(volumeDownHold)
-                    if (!volumeDownUsed) {
-                        handsFree.onOtherInput()
-                        goBack()
-                    }
-                    volumeDownUsed = true
-                }
-                return true
-            }
-        }
-        return taken
+    // ------------------------------------------------------------ the phone's screen
+
+    fun toggleScreenOff() = panel.toggle()
+
+    fun setScreenOff(off: Boolean) = panel.setDark(off)
+
+    override val sessionRunning: Boolean get() = active
+
+    override val glassesThere: Boolean get() = glassesDisplay != null
+
+    override val glassesRate: Float get() = displayRefreshRate
+
+    override fun onTouchesBlocked(blocked: Boolean) {
+        engine.blocked = blocked
     }
 
-    private fun onVolumeUpPressed() {
-        if (volumeDownTaken) {
-            // The other key of the pair is down already: this is the two together, not a click.
-            handler.removeCallbacks(volumeDownHold)
-            if (!volumeDownUsed) {
-                volumeDownUsed = true
-                recenterView()
-                haptic(true)
-            }
-            return
-        }
-        if (headPointing && !headAwake) {
-            // A resting head pointer is only woken: the cursor shows where the head points, and
-            // the next press clicks there.
-            wakeHead(SystemClock.uptimeMillis())
-            haptic(false)
-            return
-        }
-        volumeUpHeld = true
-        engine.primaryDown()
-    }
-
-    private fun onVolumeDownPressed() {
-        handler.removeCallbacks(volumeDownHold)
-        if (volumeUpTaken) {
-            volumeDownUsed = true
-            if (volumeUpHeld) {
-                // Whatever the first key took hold of is let go without a click.
-                volumeUpHeld = false
-                engine.cancelGestures()
-            }
-            recenterView()
-            haptic(true)
-        } else {
-            volumeDownUsed = false
-            handler.postDelayed(volumeDownHold, VOLUME_HOLD_MS)
-        }
-    }
-
-    /** Forgets keys that are down: whoever reported them is gone, and so is their release. */
-    private fun releaseVolumeKeys() {
-        handler.removeCallbacks(volumeDownHold)
-        if (volumeUpHeld) engine.primaryUp()
-        volumeUpHeld = false
-        volumeDownUsed = true
-        volumeUpTaken = false
-        volumeDownTaken = false
-    }
-
-    // ------------------------------------------------------------ phone screen
-
-    fun toggleScreenOff() = setScreenOff(!screenOff)
-
-    /**
-     * Darkens the phone while the glasses keep showing. With the helper the panel itself is powered
-     * down; otherwise the controller turns into a black, minimum-brightness screen.
-     */
-    fun setScreenOff(off: Boolean) {
-        if (off == screenOff) return
-        if (off && (!active || glassesDisplay == null)) {
-            toast("Сначала подключите очки и запустите вывод")
-            return
-        }
-        screenOff = off
-        handler.removeCallbacks(panelRestore)
-        if (off) {
-            if (PrivilegedClient.isReady) {
-                softBlackout = false
-                PrivilegedClient.async(false, { it.setPhonePanelPower(false) }) { poweredOff ->
-                    if (!poweredOff && screenOff) {
-                        softBlackout = true
-                        notifyChanged()
-                    }
-                }
-            } else {
-                softBlackout = true
-            }
-        } else {
-            softBlackout = false
-            PrivilegedClient.async(false, { it.setPhonePanelPower(true) })
-        }
-        engine.blocked = off && !prefs.touchpadWhileScreenOff
+    override fun onPanelChanged() {
+        devices.sync(active && glassesDisplay != null)
         updateAirMouse()
-        notifyChanged()
-    }
-
-    /**
-     * The device went to sleep. Android powers the panel up by itself at wake-up, so it is only
-     * handed back here: forcing it on now would light the screen of a sleeping phone.
-     */
-    fun onDeviceSleep() {
-        if (!screenOff) return
-        screenOff = false
-        softBlackout = false
-        engine.blocked = false
-        updateAirMouse()
-        handler.removeCallbacks(panelRestore)
-        PrivilegedClient.async(Unit, { it.forgetPhonePanelOff() })
         notifyChanged()
     }
 
@@ -1831,7 +1560,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             PrivilegedClient.State.STARTING -> "доступ…"
             else -> "без доступа"
         }
-        if (prefs.stabilization != Stabilization.OFF || headPointing) {
+        if (prefs.stabilization != Stabilization.OFF || head.needed) {
             parts += if (headTracked) "гироскоп очков ✓" else "нет гироскопа очков"
         }
         return parts.joinToString(" · ")
@@ -1840,7 +1569,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** How other apps on the glasses can be controlled right now, for the setup screen. */
     val canControlApps: Boolean get() = PrivilegedClient.isReady || VisionAccessibilityService.instance != null
 
-    fun showMessage(text: String) {
+    override fun showMessage(text: String) {
         scene?.showMessage(text)
         toast(text)
     }
@@ -1873,14 +1602,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 sceneTargetOwner = current
                 sceneTarget = MotionEventTarget(current)
             }
-            return sceneTarget?.also { it.style = prefs.pointerStyle }
+            return sceneTarget
         }
         if (PrivilegedClient.isReady) {
             if (nativeTarget == null || nativeTargetDisplay != display.displayId) {
                 nativeTargetDisplay = display.displayId
                 nativeTarget = MotionEventTarget(NativeDispatcher(display.displayId))
             }
-            return nativeTarget?.also { it.style = prefs.pointerStyle }
+            return nativeTarget
         }
         val service = VisionAccessibilityService.instance ?: return null
         val key = service to display.displayId
@@ -1898,6 +1627,19 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     override val cursorInUse: Boolean get() = handsFree.dwellPending
 
     override fun interceptPress(x: Float, y: Float): Boolean = handsFree.interceptPress(x, y) || desktop.press()
+
+    /** The apps have menus of their own for the second button; what is ours has the window's. */
+    override fun interceptOther(x: Float, y: Float, button: PointerButton): Boolean {
+        if (handsFree.dock.covers(x, y)) return true
+        return sceneFront && scene != null && desktop.pressOther(x, y, button)
+    }
+
+    /** The cursor is on the picture of a computer's window. */
+    private val overRemote: Boolean
+        get() = sceneFront && desktop.pointing && !desktop.homeShown &&
+            windows.desk.windowAt(engine.x, engine.y)?.let { it.remote && windows.desk.contentRect(it).contains(engine.x, engine.y) } == true
+
+    override val mouseOnly: Boolean get() = overRemote
 
     override fun onBack() {
         handsFree.onOtherInput()
@@ -1949,7 +1691,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             if (sceneFront && current != null) windows.homeArea else cursorBounds,
             appliedUiDensity.coerceAtLeast(0.75f),
             dockShown = live && dockWanted(),
-            dwellOn = live && headPointing && prefs.dwellScope != DwellScope.OFF,
+            dwellOn = live && head.pointing && prefs.dwellScope != DwellScope.OFF,
             dwellMs = prefs.dwellMs,
             dwellEverywhere = prefs.dwellScope == DwellScope.EVERYWHERE,
         )
@@ -1957,9 +1699,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val progress = handsFree.progress
         if (sceneFront && current != null) {
             // Over a computer's window its own pointer shows where the cursor is.
-            val overRemote = remotePointerShown && desktop.pointing && windows.desk.windowAt(engine.x, engine.y)
-                ?.let { it.remote && windows.desk.contentRect(it).contains(engine.x, engine.y) } == true
-            current.updateCursor(engine.x, engine.y, engine.visible && !overRemote, engine.pressed, size, progress)
+            current.updateCursor(engine.x, engine.y, engine.visible && !(remotePointerShown && overRemote), engine.pressed, size, progress)
             overlay?.update(0f, 0f, false, false, size, 0f)
             showDockOn(current, dockDirty)
             return
@@ -2022,19 +1762,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     override fun onWindowsChanged() {
         keeper.changed()
         desktop.onWindowsChanged()
+        followFocus()
     }
 
-    override fun onWindowFocused(window: VdWindow?) {
-        handler.removeCallbacks(focusLater)
-        handler.postDelayed(focusLater, FOCUS_DELAY_MS)
-    }
-
-    /** What is typed goes to the display Android has in focus: that of the window in use, or the scene's own. */
-    private val focusLater = Runnable {
-        if (!active || !sceneFront || !PrivilegedClient.isReady) return@Runnable
-        val id = windows.focused?.displayId?.takeIf { it >= 0 && !desktop.homeShown } ?: glassesDisplay?.displayId ?: return@Runnable
-        PrivilegedClient.async(false, { it.focusDisplay(id) })
-    }
+    override fun onWindowFocused(window: VdWindow?) = followFocus()
 
     override fun onWindowContentResized(window: VdWindow) {
         scene?.onWindowContentResized(window)
@@ -2061,27 +1792,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         notifyChanged()
     }
 
-    override fun onGlassesButton(event: ButtonEvent) {
-        Log.i(TAG, "glasses button $event")
-        if (!active || prefs.glassesButtons != GlassesButtons.CONTROL) return
-        when (event.virtual) {
-            com.unrealvision.core.glasses.NrealProtocol.BUTTON_BRIGHTNESS_UP -> {
-                handsFree.onOtherInput()
-                if (headPointing && !headAwake) {
-                    wakeHead(SystemClock.uptimeMillis())
-                } else {
-                    haptic(false)
-                    engine.wake()
-                    engine.click()
-                }
-            }
-            com.unrealvision.core.glasses.NrealProtocol.BUTTON_BRIGHTNESS_DOWN -> {
-                handsFree.onOtherInput()
-                haptic(false)
-                goBack()
-            }
-        }
-    }
+    override fun onGlassesButton(event: ButtonEvent) = devices.onGlassesButton(event)
 
     /** Sends pointer events to an app that runs directly on the glasses' display. */
     private class NativeDispatcher(private val displayId: Int) : EventDispatcher {
@@ -2108,8 +1819,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Values of WindowManager's display IME policy. */
     private const val IME_POLICY_LOCAL = 0
     private const val IME_POLICY_PHONE = 1
-    private const val PANEL_RESTORE_DELAY_MS = 6000L
-
     /** After the session was ended the glasses' display comes and goes once more by itself. */
     private const val STOP_QUIET_MS = 10_000L
     private const val PLUG_WAIT_MS = 10_000L
@@ -2120,9 +1829,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Half of the view and a bit, radians: what counts as being looked at. */
     private const val IN_VIEW = 0.45
     private const val FAR_AWAY = 9.0
-
-    /** While windows are gone through quickly only the last one is given the keyboard. */
-    private const val FOCUS_DELAY_MS = 50L
     private const val PASTE_DELAY_MS = 400L
     private const val PASTE_ENTER_DELAY_MS = 200L
 
@@ -2130,15 +1836,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Gaps in the glasses' sensor stream shorter than this do not count as losing the head. */
     private const val HEAD_LOST_MS = 2500L
-    private const val PROXIMITY_NEAR_CM = 5f
-    private const val VOLUME_HOLD_MS = 600L
 
     /** Part of the picture's height one press of a dock scroll button moves the content by. */
     private const val DOCK_SCROLL_FRACTION = 0.35f
-
-    /** Pointing further than this share of the picture's height counts as using the pointer. */
-    private const val HEAD_MOVE_FRACTION = 0.03f
-    private const val TRAIL_SIZE = 64
-    private const val MOUSE_WHEEL_FRACTION = 0.12f
-    private const val MOUSE_GAIN = 1.25f
 }

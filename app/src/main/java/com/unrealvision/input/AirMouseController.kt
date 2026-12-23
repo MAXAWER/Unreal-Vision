@@ -10,6 +10,7 @@ import android.os.Looper
 import com.unrealvision.GyroSource
 import com.unrealvision.Prefs
 import com.unrealvision.core.input.AirMouse
+import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.glasses.NrealAirUsb
 
 /**
@@ -136,6 +137,7 @@ class AirMouseController(
                 if (previous == 0L || paused || muted || phoneLocked) return
                 val dt = (event.timestamp - previous) / 1e9f
                 airMouse.updateFromPhoneGyro(event.values[0], event.values[1], event.values[2], dt)
+                engine.pointedBy(PointerArbiter.Source.TOUCHPAD)
                 engine.moveBy(airMouse.outDx, airMouse.outDy)
             }
         }
@@ -146,6 +148,7 @@ class AirMouseController(
     override fun onHeadMotion(yawRate: Float, pitchRate: Float, dtSeconds: Float) {
         if (!running || paused || muted || source != GyroSource.GLASSES) return
         airMouse.updateFromRates(yawRate, pitchRate, dtSeconds)
+        engine.pointedBy(PointerArbiter.Source.HEAD)
         engine.moveBy(airMouse.outDx, airMouse.outDy)
     }
 

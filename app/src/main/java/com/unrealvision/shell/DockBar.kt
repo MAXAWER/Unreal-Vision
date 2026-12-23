@@ -120,11 +120,9 @@ class DockBar(context: Context, private val ui: Ui) : FrameLayout(context) {
      * its place whether it is open or not; the others follow in the order they were opened.
      */
     fun sync(windows: List<VdWindow>, focused: VdWindow?, homeShown: Boolean) {
-        val prefs = VisionSession.prefs
         val open = windows.filter { it.remote || it.packageName != null }.sortedBy { it.key }
-        val kept = prefs.dockApps.ifEmpty { prefs.recentApps.take(4) }.mapNotNull { AppRepository.find(it) }.take(MAX_KEPT)
-        val keptNames = kept.map { it.packageName }.toSet()
-        val others = open.filter { it.packageName == null || it.packageName !in keptNames }
+        val (names, others) = VisionSession.desktop.dock
+        val kept = names.mapNotNull { AppRepository.find(it) }
         val next = listOf(open.map { listOf(it.key, it.title, it.minimized) }, kept.map { it.packageName to (it.icon != null) }, focused?.key, homeShown, AppRepository.version)
         if (next == shown) return
         shown = next
@@ -229,9 +227,5 @@ class DockBar(context: Context, private val ui: Ui) : FrameLayout(context) {
             val y = height - h / 2
             canvas.drawRoundRect((width - w) / 2, y - h / 2, (width + w) / 2, y + h / 2, h / 2, h / 2, paint)
         }
-    }
-
-    private companion object {
-        const val MAX_KEPT = 6
     }
 }

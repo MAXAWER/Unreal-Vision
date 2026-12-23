@@ -20,6 +20,7 @@ import com.unrealvision.adb.AccessLog
 import com.unrealvision.adb.Pairing
 import com.unrealvision.adb.PairingService
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.SessionLog
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Form
 import com.unrealvision.ui.Ui
@@ -193,7 +194,7 @@ class AccessSetupActivity : Activity() {
             } catch (ignored: Throwable) {
             }
         }
-        form.action("Очистить", danger = true) { AccessLog.clear(); updateJournal() }
+        form.action("Очистить", danger = true) { AccessLog.clear(); SessionLog.clear(); updateJournal() }
     }
 
     private fun updateJournal() {
@@ -205,7 +206,7 @@ class AccessSetupActivity : Activity() {
 
     private fun journalText(): String =
         "Unreal Vision ${packageVersion()} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} " +
-            "(SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text()
+            "(SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text() + "\n\nСеанс:\n" + SessionLog.text()
 
     private fun packageVersion(): String = try {
         packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()

@@ -21,7 +21,7 @@ import kotlin.math.abs
  * everything else is a finger, see [pointedBy].
  *
  * The cursor changes place in two ways, and they are kept apart. It is *pointed* somewhere by
- * the user ([moveBy], [moveTo], [nudgeBy]), or it is *placed* somewhere by the app ([center],
+ * the user ([moveBy], [moveTo]), or it is *placed* somewhere by the app ([center],
  * [placeAt], [shiftBy], [clampToBounds]). Only the former says anything about what the user
  * wants; of the latter the host is told through [Host.onCursorPlaced].
  */
@@ -149,12 +149,6 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     /** Scratch for [Host.constrainCursor]. */
     private val constrained = FloatArray(2)
 
-    // A pointer that knows where it points ([moveTo]), and what [nudgeBy] added to it.
-    private var pointed = false
-    private var pointX = 0f
-    private var pointY = 0f
-    private var nudgeX = 0f
-    private var nudgeY = 0f
 
     /** A scroll or a pinch is under way: fingers on the touchpad, a wheel, a button that scrolls. */
     val gesturing: Boolean get() = scrolling || pinching || wheeling
@@ -185,7 +179,6 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
 
     /**
      * Puts the cursor at a position that nothing pointed at, e.g. after the view was re-centred.
-     * Whatever [nudgeBy] added to the pointer is dropped with it.
      */
     fun placeAt(newX: Float, newY: Float) {
         val bounds = host.cursorBounds
@@ -196,9 +189,6 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
             x = constrained[0]
             y = constrained[1]
         }
-        pointed = false
-        nudgeX = 0f
-        nudgeY = 0f
         host.onCursorPlaced()
         host.onCursorChanged()
     }
@@ -243,17 +233,13 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     }
 
     /**
-     * Relative movement in display pixels, from the touchpad, the air mouse or a real mouse that
-     * moves the cursor all by itself. Taken as it is: acceleration is up to the device. With a pointer that knows where it points in charge, use
-     * [nudgeBy] instead.
+     * Relative movement in display pixels, from the touchpad, the air mouse, a gamepad or a real
+     * mouse. Taken as it is: acceleration is up to the device.
      */
     fun moveBy(dx: Float, dy: Float) {
         if (dx == 0f && dy == 0f) return
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        pointed = false
-        nudgeX = 0f
-        nudgeY = 0f
         stepTo(x + dx, y + dy, bounds)
         wake()
         moved()
@@ -273,43 +259,18 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
 
     /**
      * Says where a pointer that knows where it points (the head) points right now, to be called
-     * for as long as it is in charge. The cursor goes there, plus what [nudgeBy] added. Such a
-     * pointer is never quite still, so the cursor is only woken by real movement and can still
-     * hide while the head rests.
+     * for as long as it is in charge. Such a pointer is never quite still, so the cursor is only
+     * woken by real movement and can still hide while the head rests.
      */
     fun moveTo(newX: Float, newY: Float) {
         val bounds = host.cursorBounds
         if (bounds.isEmpty) return
-        pointed = true
-        pointX = newX
-        pointY = newY
-        val nextX = (newX + nudgeX).coerceIn(bounds.left.toFloat(), bounds.right - 1f)
-        val nextY = (newY + nudgeY).coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
+        val nextX = newX.coerceIn(bounds.left.toFloat(), bounds.right - 1f)
+        val nextY = newY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
         if (nextX == x && nextY == y) return
         x = nextX
         y = nextY
         if (abs(x - wakeX) > WAKE_DISTANCE || abs(y - wakeY) > WAKE_DISTANCE) wake()
-        moved()
-    }
-
-    /**
-     * Relative movement next to a pointer that knows where it points: a mouse while the head is
-     * the pointer. The cursor moves from where it is seen and then keeps that distance from
-     * where [moveTo] says, until it is placed anew ([center], [placeAt]) or something moves it
-     * all by itself ([moveBy]).
-     */
-    fun nudgeBy(dx: Float, dy: Float) {
-        if (!pointed) {
-            moveBy(dx, dy)
-            return
-        }
-        if (dx == 0f && dy == 0f) return
-        val bounds = host.cursorBounds
-        if (bounds.isEmpty) return
-        stepTo(x + dx, y + dy, bounds)
-        nudgeX = x - pointX
-        nudgeY = y - pointY
-        wake()
         moved()
     }
 
