@@ -372,6 +372,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         keys.stop()
         keysFollow = -1
         handsFree.release()
+        opening = null
+        if (externalImmersive != null) PcLink.disconnect()
         syncHelpers()
         engine.cancelGestures()
         engine.hide()
@@ -384,6 +386,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         sceneHost?.close()
         removeOverlay()
         resetDisplayOverrides()
+        // Left in 3D they would show the phone's own picture torn in two.
+        if (usb.displayMode?.sideBySide == true) usb.setDisplayMode(GlassesDisplayMode.pick(false, prefs.refreshRate))
         usb.disconnect()
         VisionService.stop(app)
         notifyChanged()
