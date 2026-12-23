@@ -382,6 +382,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         handsFree.release()
         opening = null
         if (externalImmersive != null) PcLink.disconnect()
+        if (com.unrealvision.vr.VrPlayback.isPlaying) com.unrealvision.vr.VrPlayback.togglePlay()
         syncHelpers()
         engine.cancelGestures()
         engine.hide()
