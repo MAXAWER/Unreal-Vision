@@ -96,7 +96,7 @@
         <activity
             android:name=".phone.VrPlayerActivity"
             android:exported="true"
-            android:label="VR-плеер Unreal Vision"
+            android:label="Кино в очках"
             android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -104,6 +104,13 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
+
+        <!-- The three steps to the access, and the notification that goes along with them. -->
+        <activity
+            android:name=".phone.SetupActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".phone.AccessSetupActivity"

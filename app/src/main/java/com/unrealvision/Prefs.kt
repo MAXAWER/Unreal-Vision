@@ -249,6 +249,15 @@ class Prefs(context: Context) {
             store.edit().putBoolean("density_overridden", value).apply()
         }
 
+    /** Not a setting: what the app has given itself once, see [com.unrealvision.core.start.Grant]. */
+    var grantsGiven: String by stringPref("grants_given", "")
+
+    /** Not a setting: how often the remote was opened for a new session; its hints end after a few. */
+    var remoteVisits: Int by intPref("remote_visits", 0)
+
+    /** Not a setting: the user knows that the lock button leaves the glasses alone. */
+    var lockButtonTold: Boolean by boolPref("lock_button_told", false)
+
     /**
      * Not a setting: the resting offset of the glasses' gyroscope (rad/s per axis) as last
      * learned, so that tracking is steady from the first second of the next session.
