@@ -62,7 +62,7 @@ class PermissionActivity : Activity() {
         private const val REQUEST = 1
 
         /** Nobody reads and answers a question faster than this. */
-        private const val BY_ITSELF_MS = 400L
+        private const val BY_ITSELF_MS = 700L
 
         private var waiting: ((Boolean) -> Unit)? = null
 
@@ -71,7 +71,7 @@ class PermissionActivity : Activity() {
 
         /** Asks for [permission] and tells [done], at once where it was given before. Main thread. */
         fun ask(context: Context, permission: String, done: (Boolean) -> Unit) {
-            if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            if (context.permitted(permission)) {
                 done(true)
                 return
             }
@@ -103,6 +103,9 @@ class PermissionActivity : Activity() {
     }
 }
 
+/** The app may use what [permission] is for. */
+fun Context.permitted(permission: String): Boolean = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
 /** This context draws on the glasses. */
 private val Context.onGlasses: Boolean
     get() = try {
@@ -112,7 +115,8 @@ private val Context.onGlasses: Boolean
         false
     }
 
-private fun Context.startOnPhone(intent: Intent): Boolean = try {
+/** Starts [intent] on the phone's own display, wherever it was asked for. */
+internal fun Context.startOnPhone(intent: Intent): Boolean = try {
     if (this !is Activity || onGlasses) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle())
     true

@@ -103,9 +103,9 @@ object Settings {
 
 /** What is chosen on a topic's page, for its line in the list. */
 fun now(topic: SettingsPage): String = when (topic) {
-    SettingsPage.VIEW -> SizeStep.of(VisionSession.prefs.windowSize)?.title ?: "Своё"
+    SettingsPage.VIEW -> SizeStep.of(VisionSession.prefs.windowSize)?.title ?: "Свой размер"
     SettingsPage.DESK -> screensNow()
     SettingsPage.CONTROL -> VisionSession.prefs.controlNow()
-    SettingsPage.SYSTEM -> accessNow()
+    SettingsPage.SYSTEM -> systemNow()
     else -> ""
 }

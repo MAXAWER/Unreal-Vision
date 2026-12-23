@@ -29,12 +29,11 @@ import com.unrealvision.ui.Design as D
  */
 class SettingsActivity : Activity(), SettingsHost {
     /** A page that lies on the stack; null is the list of topics. */
-    private class Opened(val page: SettingsPage?, val view: PhonePage, val refresh: () -> Unit)
+    private class Opened(val page: SettingsPage?, val view: PhonePage, val search: SearchField?, val refresh: () -> Unit)
 
     private lateinit var ui: Ui
     private lateinit var stack: PageStack
     private val path = ArrayList<Opened>()
-    private val fields = ArrayList<SearchField>()
     private val handler = Handler(Looper.getMainLooper())
     private val listener: () -> Unit = { refresh() }
 
@@ -52,7 +51,7 @@ class SettingsActivity : Activity(), SettingsHost {
         ui = Ui.forPhone(this)
         stack = PageStack(ui)
         ui.spread(this, stack)
-        stack.followBack(this) { finishAfterTransition() }
+        stack.followBack(this) { if (!endSearch()) finishAfterTransition() }
         stack.onTurned = { front ->
             // What was left behind has nothing to show any more.
             while (path.size > 1 && path.last().view !== front) path.removeAt(path.size - 1)
@@ -61,13 +60,13 @@ class SettingsActivity : Activity(), SettingsHost {
         // Asked for one page, that is all there is: back leads to who asked.
         val asked = savedInstanceState?.getStringArray(PATH) ?: arrayOf(intent.getStringExtra(PAGE).orEmpty())
         for (name in asked) push(SettingsPage.entries.firstOrNull { it.name == name }, animate = false)
-        savedInstanceState?.getString(QUERY)?.let { fields.firstOrNull()?.text = it }
+        savedInstanceState?.getStringArray(QUERIES)?.forEachIndexed { index, query -> if (query.isNotEmpty()) path[index].search?.text = query }
     }
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putStringArray(PATH, path.map { it.page?.name.orEmpty() }.toTypedArray())
-        state.putString(QUERY, fields.firstOrNull()?.text.orEmpty())
+        state.putStringArray(QUERIES, path.map { it.search?.text.orEmpty() }.toTypedArray())
     }
 
     override fun onResume() {
@@ -90,7 +89,15 @@ class SettingsActivity : Activity(), SettingsHost {
     override fun onBackPressed() = leave()
 
     private fun leave() {
-        if (!stack.pop()) finishAfterTransition()
+        if (!stack.pop() && !endSearch()) finishAfterTransition()
+    }
+
+    /** From what was found it goes back to the whole list first. False when nothing was searched for. */
+    private fun endSearch(): Boolean {
+        val field = path.last().search?.takeIf { it.text.isNotEmpty() } ?: return false
+        field.text = ""
+        field.hideKeyboard()
+        return true
     }
 
     private fun refresh() {
@@ -98,7 +105,7 @@ class SettingsActivity : Activity(), SettingsHost {
     }
 
     override fun open(page: SettingsPage) {
-        for (field in fields) field.hideKeyboard()
+        path.last().search?.hideKeyboard()
         if (page == SettingsPage.SCREENS) startActivity(Intent(this, ScreensActivity::class.java)) else push(page, animate = true)
     }
 
@@ -108,9 +115,10 @@ class SettingsActivity : Activity(), SettingsHost {
         val form = Form(ui)
         if (page == null) topics(form) else Settings.build(page, Rows(ui, form, this))
         // The two long lists can be searched from their top.
-        val found = if (page == null || page == SettingsPage.MORE) addSearch(view.column, form.column) else null
+        val found = SettingsResults(ui, this).takeIf { page == null || page == SettingsPage.MORE }
+        val search = found?.let { addSearch(view.column, form.column, it) }
         view.column.addView(form.column, ui.lp(Ui.MATCH))
-        path += Opened(page, view) {
+        path += Opened(page, view, search) {
             form.refresh()
             found?.refresh()
         }
@@ -124,9 +132,8 @@ class SettingsActivity : Activity(), SettingsHost {
         }
     }
 
-    /** A field that shows what it finds in place of [list]. */
-    private fun addSearch(column: LinearLayout, list: View): SettingsResults {
-        val found = SettingsResults(ui, this)
+    /** A field that shows what is [found] in place of [list]. */
+    private fun addSearch(column: LinearLayout, list: View, found: SettingsResults): SearchField {
         found.view.visibility = View.GONE
         val field = SearchField(ui, "Найти настройку") { query ->
             val asked = query.isNotBlank()
@@ -134,16 +141,15 @@ class SettingsActivity : Activity(), SettingsHost {
             found.view.visibility = if (asked) View.VISIBLE else View.GONE
             list.visibility = if (asked) View.GONE else View.VISIBLE
         }
-        fields += field
         column.addView(field, ui.lp(Ui.MATCH, bottom = D.SPACE))
         column.addView(found.view, ui.lp(Ui.MATCH))
-        return found
+        return field
     }
 
     companion object {
         private const val PAGE = "page"
         private const val PATH = "path"
-        private const val QUERY = "query"
+        private const val QUERIES = "queries"
         private const val LOOK_MS = 1000L
 
         /** Opens the settings, at [page] or at the list of topics. */
@@ -151,8 +157,7 @@ class SettingsActivity : Activity(), SettingsHost {
             // The choice of screens is an activity of its own.
             val intent = if (page == SettingsPage.SCREENS) Intent(context, ScreensActivity::class.java)
             else Intent(context, SettingsActivity::class.java).putExtra(PAGE, page?.name)
-            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            context.startOnPhone(intent)
         }
     }
 }

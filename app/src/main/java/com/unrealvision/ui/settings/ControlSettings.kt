@@ -1,6 +1,7 @@
 package com.unrealvision.ui.settings
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
 import com.unrealvision.ControlMode
@@ -10,6 +11,7 @@ import com.unrealvision.Prefs
 import com.unrealvision.core.input.NodeKind
 import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.phone.onPhone
+import com.unrealvision.phone.permitted
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.CardGrid
 import com.unrealvision.ui.GestureSketch
@@ -19,7 +21,7 @@ import com.unrealvision.ui.Ui
 import com.unrealvision.ui.Design as D
 
 /** A way of controlling as its card shows it: how it stands, and whether it is there; null for what always is. */
-private class Way(val page: SettingsPage, val source: PointerArbiter.Source? = null, val here: () -> Boolean? = { null }, val state: Prefs.() -> String) {
+private class Way(val page: SettingsPage, val source: PointerArbiter.Source? = null, val here: () -> Boolean? = { null }, val state: Prefs.(Context) -> String) {
     val name: String get() = if (page == SettingsPage.TOUCHPAD) "Телефон" else page.title
 }
 
@@ -29,7 +31,7 @@ private fun connected(vararg kinds: NodeKind): List<String> =
 private val DESK_DEVICES = arrayOf(NodeKind.MOUSE, NodeKind.TOUCHPAD, NodeKind.KEYBOARD, NodeKind.KEYBOARD_WITH_POINTER)
 
 private val WAYS = listOf(
-    Way(SettingsPage.TOUCHPAD, PointerArbiter.Source.TOUCHPAD) { if (controlMode == ControlMode.AIR_MOUSE) "Указка" else "Тачпад" },
+    Way(SettingsPage.TOUCHPAD, PointerArbiter.Source.TOUCHPAD) { phoneNow() },
     Way(SettingsPage.MOUSE, PointerArbiter.Source.MOUSE, { connected(*DESK_DEVICES).isNotEmpty() }) {
         connected(*DESK_DEVICES).joinToString(", ").ifEmpty { "Не подключены" }
     },
@@ -50,11 +52,18 @@ private val WAYS = listOf(
             GlassesButtons.CONTROL -> "Управляют"
         }
     },
-    Way(SettingsPage.VOICE) { if (voice) "Включён" else "Выключен" },
+    Way(SettingsPage.VOICE) { if (voice && it.permitted(Manifest.permission.RECORD_AUDIO)) "Включён" else "Выключен" },
 )
 
-/** How the phone leads the cursor, for the row of the topic. */
-internal fun Prefs.controlNow(): String = WAYS.first().state(this)
+/** What a finger on the phone or the phone in the hand is good for. */
+private fun Prefs.phoneNow(): String = when (controlMode) {
+    ControlMode.TOUCHPAD -> "Тачпад"
+    ControlMode.AIR_MOUSE -> "Указка"
+    ControlMode.HEAD -> "Прокручивает"
+}
+
+/** What was chosen to lead the cursor, for the row of the topic. */
+internal fun Prefs.controlNow(): String = if (controlMode == ControlMode.HEAD) "Голова" else phoneNow()
 
 /** Six ways to control, all of them at once: there is nothing to switch over. The ring is around the one that leads. */
 private fun Rows.ways() {
@@ -69,7 +78,7 @@ private fun Rows.ways() {
         grid.chosen = if (leading == null) -1 else WAYS.indexOfFirst { it.source == leading && it.here() != false }
         cards.forEachIndexed { index, card ->
             val way = WAYS[index]
-            card.show(if (index == grid.chosen && way.page == SettingsPage.HEAD) "Ведёт сейчас" else way.state(prefs), way.here())
+            card.show(if (index == grid.chosen && way.page == SettingsPage.HEAD) "Ведёт сейчас" else way.state(prefs, ui.context), way.here())
         }
     }
 }
@@ -145,15 +154,15 @@ private val PAD = listOf(
     listOf("LT") to "Курсор медленнее",
     listOf("Start") to "Домой",
     listOf("Select") to "Пункт управления",
-    listOf("Start", "Select") to "Держать: отдать игре",
+    listOf("Start", "Select") to "Отдать игре (держать)",
 )
 
 internal val controlSettings = listOf(
     Setting(SettingsPage.CONTROL, "") { ways() },
     Setting(SettingsPage.CONTROL, "Телефон в руке", "телефон тачпад указка пульт жесты палец свайп", place = Place.SEARCH) {
-        link(SettingsPage.TOUCHPAD, { prefs.controlNow() })
+        link(SettingsPage.TOUCHPAD, { prefs.phoneNow() })
     },
-    Setting(SettingsPage.CONTROL, "Мышь и клавиатура", "мышка bluetooth блютуз подключить колесо правая", place = Place.SEARCH) { link(SettingsPage.MOUSE) },
+    Setting(SettingsPage.CONTROL, "Мышь и клавиатура", "мышка bluetooth блютуз блютус подключить колесо правая", place = Place.SEARCH) { link(SettingsPage.MOUSE) },
     Setting(SettingsPage.CONTROL, "Геймпад", "джойстик контроллер xbox playstation кнопки стик bluetooth", place = Place.SEARCH) { link(SettingsPage.GAMEPAD) },
     Setting(SettingsPage.CONTROL, "Голова", "кивок без рук взгляд повернуть", place = Place.SEARCH) { link(SettingsPage.HEAD) },
     Setting(SettingsPage.CONTROL, "Скорость курсора", "быстро медленно чувствительность мышь тачпад геймпад стрелка") {
@@ -191,7 +200,7 @@ internal val controlSettings = listOf(
         }
     },
     Setting(SettingsPage.MOUSE, "Сочетания клавиш", "клавиатура горячие клавиши win alt tab язык раскладка shortcuts") { link(SettingsPage.SHORTCUTS) },
-    Setting(SettingsPage.MOUSE, "Подключить по Bluetooth", "мышь клавиатура блютуз сопряжение беспроводная") { bluetooth() },
+    Setting(SettingsPage.MOUSE, "Подключить по Bluetooth", "мышь клавиатура блютуз блютус сопряжение беспроводная") { bluetooth() },
     Setting(SettingsPage.SHORTCUTS, "") {
         for ((group, rows) in SHORTCUTS) {
             form.heading(group)
@@ -236,15 +245,15 @@ internal val controlSettings = listOf(
     },
 
     Setting(SettingsPage.VOICE, "Управлять голосом", "голос микрофон говорить сказать команды диктовка речь слушать распознавание") {
-        form.toggle("Управлять голосом", { prefs.voice }, "Слушает, только когда вы попросите.") { on ->
+        form.toggle("Управлять голосом", { prefs.voice && ui.context.permitted(Manifest.permission.RECORD_AUDIO) }, "Слушает, только когда вы попросите.") { on ->
             if (on) allowed(Manifest.permission.RECORD_AUDIO) { prefs.voice = true } else prefs.voice = false
         }
     },
     Setting(SettingsPage.VOICE, "") {
         form.heading("Как попросить")
         form.keys(listOf("Win", "H"), "На клавиатуре")
-        form.keys(listOf("Правый стик"), "На геймпаде, держать")
-        form.keys(listOf("Наклон к плечу"), "Головой, подержать")
+        form.keys(listOf("Правый стик"), "На геймпаде (держать)")
+        form.keys(listOf("Наклон к плечу"), "Головой (подержать)")
         form.heading("Что можно сказать")
         for ((said, done) in SAYINGS) form.readout("«$said»") { done }
     },
@@ -254,7 +263,7 @@ internal val controlSettings = listOf(
 private val SAYINGS = listOf(
     "Открой Музыку" to "Приложение",
     "Окно вправо" to "Половина экрана",
-    "Крупнее" to "Окно ближе",
+    "Крупнее" to "Окно больше",
     "Листай вниз" to "Прокрутка",
     "Напиши привет" to "Текст в поле",
 )

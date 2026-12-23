@@ -86,7 +86,7 @@ internal val moreSettings = listOf(
         form.toggle("Поворот", { prefs.stabInvertYaw }) { prefs.stabInvertYaw = it }
         form.toggle("Вверх и вниз", { prefs.stabInvertPitch }) { prefs.stabInvertPitch = it }
         form.toggle("Наклон к плечу", { prefs.stabInvertRoll }) { prefs.stabInvertRoll = it }
-        form.note("Включите то, в чём картинка убегает от взгляда вдвое быстрее.")
+        form.note("Поворачиваетесь, а картинка убегает в ту же сторону? Включите для этого движения.")
     },
     Setting(SettingsPage.MORE, "Окно для одного глаза", "левый правый закрепить угол второй свободен", PICTURE) {
         form.choice(

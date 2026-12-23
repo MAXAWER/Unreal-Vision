@@ -54,5 +54,11 @@ class SettingsTest {
         assertEquals("Управлять голосом", find("голос").first())
         assertTrue("Текст в окнах" in find("шрифт"))
         assertTrue("Окна" in find("окно"))
+        assertEquals("Экраны", find("монитор").first())
+        assertEquals("Доступ", find("вайфай").first())
+        assertTrue("Подключить по Bluetooth" in find("блютус"))
+        assertEquals("Объём", find("3д").first())
+        assertEquals("Двоится", find("расплывается").first())
+        assertEquals("Прятать курсор", find("курсор пропадает").first())
     }
 }
