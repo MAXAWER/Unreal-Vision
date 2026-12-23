@@ -364,7 +364,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         views[window]?.syncBufferSize()
     }
 
-    /** How [window] looks now, small; null without a picture. */
+    /** How [window] looks now, small; null without another picture than the last one asked for. */
     fun pictureOf(window: VdWindow) = views[window]?.picture()
 
     // ------------------------------------------------------------ painting

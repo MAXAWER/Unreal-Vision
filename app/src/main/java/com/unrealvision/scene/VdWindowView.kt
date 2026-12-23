@@ -232,11 +232,13 @@ class VdWindowView(
         shown.sync()
     }
 
-    /** How the window looks now, small; null without a picture. */
+    /** How the window looks now, small; null when that is as it was at the last time, or without a picture. */
     fun picture(): android.graphics.Bitmap? {
-        if (window.contentWidth <= 0 || !content.isAvailable) return null
+        if (window.contentWidth <= 0 || !content.isAvailable || !content.drawn) return null
         val width = minOf(PICTURE_WIDTH, window.contentWidth)
-        return content.getBitmap(width, (width * window.contentHeight / window.contentWidth).coerceAtLeast(1))
+        val picture = content.getBitmap(width, (width * window.contentHeight / window.contentWidth).coerceAtLeast(1))
+        content.drawn = false
+        return picture
     }
 
     /** With all windows shown at once a click picks one instead of reaching into it. */
@@ -459,10 +461,13 @@ private class VdSurfaceView(
         return true
     }
 
+    /** The app has drawn since this was last set to false. */
+    var drawn = false
     private var lookedAt = 0L
 
     /** While an app is being started: has it drawn anything but black yet? */
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
+        drawn = true
         if (window.phase != WindowPhase.STARTING) return
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lookedAt < LOOK_MS) return
