@@ -77,6 +77,8 @@ class FirstPagesTest : Stage() {
     fun end() {
         set("active", false)
         glasses(false)
+        // A helper that answers nothing is not left to the pictures that are drawn after this.
+        client("service").set(PrivilegedClient, null)
         SavedDesk.forget(app)
     }
 
@@ -123,7 +125,7 @@ class FirstPagesTest : Stage() {
     /** Tried in the port that carries no picture, pulled out, and put into the other one. */
     @Test
     fun glassesWithoutAPictureArePulledOutAndTriedElsewhere() {
-        val cable = shadowOf(app.getSystemService(UsbManager::class.java))
+        val cable = shadowOf(ReflectionHelpers.getField<UsbManager>(VisionSession.usb, "usbManager"))
         val device = ReflectionHelpers.newInstance(UsbDevice::class.java)
         ReflectionHelpers.setField(device, "mName", "/dev/bus/usb/001/002")
         ReflectionHelpers.setField(device, "mVendorId", NrealProtocol.VENDOR_ID)
