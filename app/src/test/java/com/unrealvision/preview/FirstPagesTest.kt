@@ -2,6 +2,9 @@ package com.unrealvision.preview
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.Display
@@ -10,6 +13,7 @@ import com.unrealvision.adb.Pairing
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.desk.SavedWindow
 import com.unrealvision.core.desk.Workspace
+import com.unrealvision.core.glasses.NrealProtocol
 import com.unrealvision.phone.DeskPicture
 import com.unrealvision.phone.MainActivity
 import com.unrealvision.privileged.PrivilegedClient
@@ -30,6 +34,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.util.ReflectionHelpers
 import java.net.InetAddress
 import java.net.ServerSocket
 
@@ -72,6 +77,8 @@ class FirstPagesTest : Stage() {
     fun end() {
         set("active", false)
         glasses(false)
+        // A helper that answers nothing is not left to the pictures that are drawn after this.
+        client("service").set(PrivilegedClient, null)
         SavedDesk.forget(app)
     }
 
@@ -115,6 +122,37 @@ class FirstPagesTest : Stage() {
         assertEquals("the access is brought up without waiting for its turn", true, client("queuedForce").get(PrivilegedClient))
     }
 
+    /** Tried in the port that carries no picture, pulled out, and put into the other one. */
+    @Test
+    fun glassesWithoutAPictureArePulledOutAndTriedElsewhere() {
+        val cable = shadowOf(ReflectionHelpers.getField<UsbManager>(VisionSession.usb, "usbManager"))
+        val device = ReflectionHelpers.newInstance(UsbDevice::class.java)
+        ReflectionHelpers.setField(device, "mName", "/dev/bus/usb/001/002")
+        ReflectionHelpers.setField(device, "mVendorId", NrealProtocol.VENDOR_ID)
+        ReflectionHelpers.setField(device, "mProductId", NrealProtocol.PID_AIR)
+        access(PrivilegedClient.State.READY, null)
+        client("service").set(PrivilegedClient, com.unrealvision.privileged.IPrivilegedService.Default())
+        val page = Robolectric.buildActivity(MainActivity::class.java).setup()
+        cable.addOrUpdateUsbDevice(device, false)
+        page.pause().newIntent(Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED)).resume()
+        idle()
+        assertFalse("the picture takes its time", says(page.get(), "Очки без картинки"))
+        idle(5_000)
+        assertTrue(says(page.get(), "Очки без картинки"))
+
+        cable.removeUsbDevice(device)
+        app.sendBroadcast(Intent(UsbManager.ACTION_USB_DEVICE_DETACHED))
+        idle()
+        assertTrue("nothing hangs on the cable any more", says(page.get(), "Подключите очки"))
+
+        cable.addOrUpdateUsbDevice(device, false)
+        page.pause().newIntent(Intent(UsbManager.ACTION_USB_DEVICE_ATTACHED)).resume()
+        idle()
+        assertFalse("the other port has its time as well", says(page.get(), "Очки без картинки"))
+        page.pause().stop()
+        cable.removeUsbDevice(device)
+    }
+
     /** Without Android's keystore, as here, there is no key to pair with. */
     @Test
     fun aKeyThatCannotBeReadIsNoCrash() {
@@ -154,6 +192,21 @@ class FirstPagesTest : Stage() {
         ScreensChoice(app).add()
         assertTrue(VisionSession.prefs.screensOffered)
         // The session lets go of the phone while this app is still there.
+        set("active", false)
+        VisionSession.prefs.screensOffered = false
+    }
+
+    /** The session was resumed without a picture on the glasses: its desktop is still in the file, and is what is changed. */
+    @Test
+    fun screensChosenBeforeTheGlassesComeAreKept() {
+        SavedDesk.keep(app, Workspace(DeskPicture.screensOf(DeskPreset.ONE), listOf(SavedWindow("demo.app/Main", title = "Код"))))
+        set("active", true)
+        VisionSession.keeper.begin()
+        ScreensChoice(app).apply(DeskPreset.THREE)
+        val kept = SavedDesk.load(app)!!
+        VisionSession.keeper.end()
+        assertEquals(3, kept.screens.size)
+        assertEquals(listOf("Код"), kept.windows.map { it.title })
         set("active", false)
         VisionSession.prefs.screensOffered = false
     }

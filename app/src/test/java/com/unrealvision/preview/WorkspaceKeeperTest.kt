@@ -278,4 +278,18 @@ class WorkspaceKeeperTest {
         assertEquals(listOf(1, 2), windows.desk.screens.map { it.id })
         assertEquals(2, windows.windows.size)
     }
+
+    @Test
+    fun `screens chosen while the session waits for the glasses are there when they come`() {
+        showing = false
+        keeper.begin()
+        keeper.putBack()
+        val kept = SavedDesk.load(app)!!
+        SavedDesk.keep(app, kept.copy(screens = kept.screens + kept.screens[0].copy(id = 2, yaw = 0.8)))
+        showing = true
+        keeper.putBack()
+        idle(1_000)
+        assertEquals(listOf(1, 2), windows.desk.screens.map { it.id })
+        assertEquals(2, windows.windows.size)
+    }
 }

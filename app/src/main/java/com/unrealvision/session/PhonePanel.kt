@@ -135,6 +135,8 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
         watchPocket(live && prefs.pocketLock)
         syncButton(live)
         syncWay()
+        // On the way to 3D and back the glasses change their rate, and the phone has to go along.
+        if (black.shown) black.show(takeTouches = touchesBlocked, rate = host.glassesRate)
         tellBlocked()
         if (live && !litPaceAsked) {
             litPaceAsked = true
