@@ -149,6 +149,15 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `a tap on a window's bar turns to that window`() = desktop("tap", DeskPreset.THREE) {
+        val window = desk.row.first { it !== desk.focused }
+        engine.placeAt(window.bounds.left + window.bounds.width * 0.5f, window.bounds.top + 20f)
+        engine.click()
+        idle(500)
+        assertEquals(window, desk.focused)
+    }
+
+    @Test
     fun `scrolling over a window's bar neither takes the window nor clicks`() = desktop("scroll", DeskPreset.THREE) {
         val window = window("youtube")
         desktop.setZone(window, Zone.LEFT)

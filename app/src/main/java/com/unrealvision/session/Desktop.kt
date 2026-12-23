@@ -630,9 +630,10 @@ class Desktop(
     val holding: Boolean get() = held != null
 
     fun holdWindow(window: VdWindow, grip: Grip) {
-        // A finger that scrolls or only taps there takes hold of nothing.
-        if (window !in windows.windows || !engine.pressed) return
+        if (window !in windows.windows) return
         windows.focus(window)
+        // A finger that scrolls or only taps there takes hold of nothing.
+        if (!engine.pressed) return
         held = Held(window, null, grip)
         if (grip == Grip.MOVE && window.screen == 0) space.heldPlane = Desk.WINDOWS + window.key
     }
