@@ -137,7 +137,7 @@ class WorkspaceKeeper(
         val there = ArrayList<SavedWindow>()
         var focused = -1
         if (level == RestoreLevel.EMPTY) {
-            session.say("Прошлые окна не открыты: приложение несколько раз закрывалось вместе с ними.")
+            session.say("Прошлые окна не вернулись: с ними всё закрывалось.")
         } else {
             saved.windows.forEachIndexed { index, window ->
                 val present = present(window) ?: return@forEachIndexed
@@ -223,7 +223,7 @@ class WorkspaceKeeper(
     fun wake(window: VdWindow) {
         if (window.phase == WindowPhase.LIVE || window.phase == WindowPhase.STARTING || window.remote) return
         if (!PrivilegedClient.isReady) {
-            session.say("Окна откроются, как только запустится доступ.")
+            session.say("Доступ запускается. Окна откроются сразу после этого.")
             PrivilegedClient.ensureStarted(userInitiated = true)
             return
         }

@@ -1,5 +1,6 @@
 package com.unrealvision.preview
 
+import android.view.KeyEvent
 import com.unrealvision.Scenery
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.desk.Zone
@@ -9,6 +10,7 @@ import com.unrealvision.scene.GlassesScene
 import com.unrealvision.scene.WindowCover
 import com.unrealvision.session.VisionSession
 import com.unrealvision.shell.HomeView
+import com.unrealvision.shell.LevelSlider
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -80,6 +82,42 @@ class ShellShots : Stage() {
     @Test
     fun homeSearchNothing() = search("s-home-nothing", "йцукен")
 
+    /** Typed on a keyboard without going to the field first; Enter opens the first one found. */
+    @Test
+    fun homeTyped() = glasses("s-home-typed", scenery = Scenery.NIGHT, late = { scene ->
+        val activity = scene.context as android.app.Activity
+        fun key(code: Int) {
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        }
+        key(KeyEvent.KEYCODE_R)
+        key(KeyEvent.KEYCODE_F)
+        idle(300)
+        save(activity, "s-home-typed-there")
+        VisionSession.prefs.recentApps = emptyList()
+        key(KeyEvent.KEYCODE_ENTER)
+        idle(300)
+        check(VisionSession.prefs.recentApps.firstOrNull() == "demo.maps") { "opened: ${VisionSession.prefs.recentApps}" }
+    })
+
+    /** The size pulled near to a name takes it; the light cannot be reached and does not move. */
+    @Test
+    fun controlsPulled() = glasses("s-controls-pulled", listOf("photos"), Scenery.DUSK, late = { scene ->
+        val slider = all(scene).first { it is LevelSlider && it.contentDescription.toString().startsWith("Размер") }
+        val at = IntArray(2)
+        slider.getLocationInWindow(at)
+        val origin = IntArray(2)
+        scene.getLocationInWindow(origin)
+        val left = at[0] - origin[0].toFloat()
+        val room = slider.width - slider.height
+        val from = left + slider.height / 2f + room * 0.5f
+        drag(from, at[1] - origin[1] + slider.height / 2f, room * (0.84f - 0.5f) - 4f, 0f)
+        check(VisionSession.prefs.windowSize == 1.6f) { "size ${VisionSession.prefs.windowSize}" }
+        idle(600)
+        save(scene.context as android.app.Activity, "s-controls-pulled-there")
+        VisionSession.prefs.windowSize = 1f
+    }) { VisionSession.desktop.toggleControls() }
+
     @Test
     fun running() = glasses("s-running", listOf("notes", "youtube", "code"), Scenery.DUSK) {
         VisionSession.desktop.minimize(window("notes"))
@@ -107,6 +145,21 @@ class ShellShots : Stage() {
     fun messagePlain() = glasses("s-message-plain", listOf("photos", "youtube"), Scenery.DUSK, late = {
         it.showMessage("«Кино» защищает картинку, поэтому открыто на весь экран очков. Это всё, что можно с этим сделать.")
         idle(700)
+    })
+
+    /** With the pointer where it would hang, a message comes lower; its button can be pressed. */
+    @Test
+    fun messageLow() = glasses("s-message-low", listOf("notes", "youtube"), Scenery.AURORA, late = {
+        val window = VisionSession.windows.focused!!
+        engine.placeAt(window.bounds.centerX.toFloat(), window.bounds.top + 40f)
+        var pressed = false
+        it.showMessage("«Музыка» не открылась.", "Ещё раз") { pressed = true }
+        idle(700)
+        save(it.context as android.app.Activity, "s-message-low-there")
+        click(it, "Ещё раз")
+        check(pressed) { "the button did nothing, the pointer is on ${plane()}" }
+        check(!VisionSession.windows.shell.toast) { "it stayed after the click" }
+        check(!it.showMessage("«Музыка» не открылась.")) { "the same was said again" }
     })
 
     /** What stands in for apps that do not draw. */

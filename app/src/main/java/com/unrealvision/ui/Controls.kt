@@ -1,7 +1,6 @@
 package com.unrealvision.ui
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -288,36 +287,5 @@ class Segments(private val ui: Ui, private val titles: List<String>, private val
         val inner = r - pad
         paint.color = ui.p.RAISED
         canvas.drawRoundRect(pad + cell * thumb, pad, pad + cell * (thumb + 1), height - pad, inner, inner, paint)
-    }
-}
-
-/** The dots under a row of pages. */
-class PageDots(context: Context, private val ui: Ui) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    var pages = 1
-        set(value) {
-            if (field == value) return
-            field = value
-            requestLayout()
-            invalidate()
-        }
-    var position = 0f
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
-        setMeasuredDimension(ui.dp(16) * pages, ui.dp(16))
-
-    override fun onDraw(canvas: Canvas) {
-        if (pages < 2) return
-        val step = ui.dp(16).toFloat()
-        for (i in 0 until pages) {
-            val near = (1f - kotlin.math.abs(position - i)).coerceIn(0f, 1f)
-            paint.color = Toggle.blend(ui.p.TEXT_FAINT, ui.p.TEXT, near)
-            canvas.drawCircle(step * (i + 0.5f), height / 2f, ui.dp(3f) * (1f + 0.2f * near), paint)
-        }
     }
 }

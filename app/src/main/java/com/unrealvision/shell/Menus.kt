@@ -322,13 +322,13 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
     }
 
     private fun showPlaces(shown: VdWindow, screen: DeskScreen) {
-        val next = placesOn(screen)
-        if (next.map { it.first } != zones) {
-            zones = next.map { it.first }
+        val next = Zone.places(screen.width, screen.height)
+        if (next != zones) {
+            zones = next
             places.removeAllViews()
-            next.forEachIndexed { index, (zone, title) ->
+            next.forEachIndexed { index, zone ->
                 val sketch = Sketch(listOf(RectF(zone.left, zone.top, zone.right, zone.bottom)), screen.width / screen.height.toFloat(), framed = true)
-                val button = PictureButton(context, ui, sketch, title, named = false, click = leaving { window?.let { desktop.setZone(it, zone) } })
+                val button = PictureButton(context, ui, sketch, nameOf(zone), named = false, click = leaving { window?.let { desktop.setZone(it, zone) } })
                 button.onPointed = { on ->
                     pointed = if (on) index else if (pointed == index) -1 else pointed
                     namePlace()
@@ -402,17 +402,19 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
             Video3d.TB_HALF, Video3d.TB_FULL -> Video3d.TB_HALF
         }
 
-        fun placesOn(screen: DeskScreen): List<Pair<Zone, String>> = when {
-            screen.width < screen.height -> listOf(Zone.FULL to "Весь экран", Zone.TOP to "Верхняя половина", Zone.BOTTOM to "Нижняя половина")
-            screen.width > screen.height * 2 -> listOf(
-                Zone.FULL to "Весь экран", Zone.LEFT to "Левая половина", Zone.RIGHT to "Правая половина",
-                Zone.LEFT_THIRD to "Левая треть", Zone.MIDDLE_THIRD to "Посередине", Zone.RIGHT_THIRD to "Правая треть",
-            )
-            else -> listOf(
-                Zone.FULL to "Весь экран", Zone.LEFT to "Левая половина", Zone.RIGHT to "Правая половина",
-                Zone.TOP_LEFT to "Левый верхний угол", Zone.TOP_RIGHT to "Правый верхний угол",
-                Zone.BOTTOM_LEFT to "Левый нижний угол", Zone.BOTTOM_RIGHT to "Правый нижний угол",
-            )
+        fun nameOf(zone: Zone): String = when (zone) {
+            Zone.FULL -> "Весь экран"
+            Zone.LEFT -> "Левая половина"
+            Zone.RIGHT -> "Правая половина"
+            Zone.TOP -> "Верхняя половина"
+            Zone.BOTTOM -> "Нижняя половина"
+            Zone.LEFT_THIRD -> "Левая треть"
+            Zone.MIDDLE_THIRD -> "Посередине"
+            Zone.RIGHT_THIRD -> "Правая треть"
+            Zone.TOP_LEFT -> "Левый верхний угол"
+            Zone.TOP_RIGHT -> "Правый верхний угол"
+            Zone.BOTTOM_LEFT -> "Левый нижний угол"
+            else -> "Правый нижний угол"
         }
     }
 }

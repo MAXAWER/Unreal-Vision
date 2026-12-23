@@ -28,9 +28,10 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
     private val icon = ImageView(context)
     private val word = ui.label("", D.LEAD, Palette.WHITE, bold = true)
     private var act: () -> Unit = {}
+    private val middle = ui.column()
 
     /** Brings the app back; not there while it comes by itself. */
-    val button = ui.button("") { act() }
+    private val button = ui.button("") { act() }
     private var shown: WindowPhase? = null
 
     init {
@@ -42,7 +43,6 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
         }
         picture.alpha = 0.4f
         addView(picture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        val middle = ui.column()
         middle.clipChildren = false
         middle.gravity = Gravity.CENTER
         middle.addView(icon, ui.lp(D.TILE_ICON, D.TILE_ICON))
@@ -53,6 +53,13 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
         middle.addView(button, ui.lp(Ui.WRAP, top = D.GUTTER))
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         VisionSession.keeper.loadPicture(window) { picture.setImageBitmap(it) }
+    }
+
+    /** The button, when it is at ([x], [y]) of this view. */
+    fun controlAt(x: Float, y: Float): View? {
+        val left = middle.left + button.left
+        val top = middle.top + button.top
+        return button.takeIf { it.visibility == View.VISIBLE && x >= left && x < left + it.width && y >= top && y < top + it.height }
     }
 
     fun sync() {

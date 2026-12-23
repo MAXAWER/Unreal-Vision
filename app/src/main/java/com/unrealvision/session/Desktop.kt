@@ -176,7 +176,7 @@ class Desktop(
     fun press(): Boolean {
         if (!host.inScene) return false
         val key = pointer.key
-        if (shell.panel && key != Desk.PANEL && key != Desk.DOCK) {
+        if (shell.panel && key != Desk.PANEL && key != Desk.DOCK && key != Desk.TOAST) {
             hidePanel()
             return true
         }

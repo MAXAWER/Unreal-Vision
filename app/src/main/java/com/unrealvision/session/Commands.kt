@@ -80,7 +80,7 @@ class Commands(
             Act.LISTEN_START -> host.listen(true)
             Act.LISTEN_STOP -> host.listen(false)
             Act.PHONE_SCREEN -> VisionSession.toggleScreenOff()
-            Act.PAD_TO_APP -> host.say(if (argument == 1) "Геймпад: игра" else "Геймпад: указатель")
+            Act.PAD_TO_APP -> host.say(if (argument == 1) "Геймпад теперь у игры" else "Геймпад ведёт курсор")
         }
     }
 

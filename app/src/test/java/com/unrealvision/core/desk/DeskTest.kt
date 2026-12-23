@@ -487,4 +487,23 @@ class DeskTest {
         again.toggleFill(back)
         assertEquals(1392, back.width)
     }
+
+    @Test
+    fun `the pointer can go to a message only when there is something to press`() {
+        val desk = desk()
+        fun toast() = desk.layout.planes[desk.layout.indexOf(Desk.TOAST)]
+        desk.shell = desk.shell.copy(toast = true)
+        desk.layOut()
+        assertTrue(toast().alpha > 0f && !toast().reachable)
+        val high = toast().pitch
+        desk.shell = desk.shell.copy(toastActs = true, toastLow = true)
+        desk.layOut()
+        assertTrue(toast().reachable)
+        // Where it would cover what is pointed at it hangs above the dock instead.
+        val dock = desk.layout.planes[desk.layout.indexOf(Desk.DOCK)]
+        assertTrue(toast().pitch < 0 && toast().pitch < high && toast().pitch > dock.pitch)
+        desk.shell = desk.shell.copy(toast = false)
+        desk.layOut()
+        assertFalse(toast().reachable)
+    }
 }

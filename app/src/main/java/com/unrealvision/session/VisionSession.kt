@@ -47,6 +47,7 @@ import com.unrealvision.input.CursorEngine
 import com.unrealvision.input.EventDispatcher
 import com.unrealvision.input.MotionEventTarget
 import com.unrealvision.input.PointerTarget
+import com.unrealvision.phone.AccessSetupActivity
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.FocusActivity
 import com.unrealvision.scene.GlassesActivity
@@ -106,6 +107,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private lateinit var keys: KeySender
     private lateinit var commands: Commands
     private val arbiter = PointerArbiter()
+
+    /** What moved the pointer last. */
+    val pointedBy: PointerArbiter.Source get() = arbiter.last
 
     private lateinit var app: Context
     private lateinit var displayManager: DisplayManager
@@ -497,7 +501,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun onVrChanged() {
         if (!::app.isInitialized) return
         if (com.unrealvision.vr.VrPlayback.active && !active) {
-            toast("Запустите вывод на очки, чтобы смотреть в VR-плеере")
+            toast("Сначала подключите очки.")
         }
         syncVr()
         applyGlassesTiming()
@@ -658,7 +662,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             GlassesPresentation(phoneActivity.get() ?: app, display).show()
         } catch (t: Throwable) {
             Log.e(TAG, "presentation failed", t)
-            toast("Не удалось вывести изображение на очки: ${t.message}")
+            toast("Очки не показали картинку. Выньте кабель и вставьте снова.")
         }
     }
 
@@ -1019,7 +1023,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val current = prefs.video3d
         if (current == Video3d.OFF) {
             prefs.video3d = lastVideo3d
-            showMessage("3D-видео: каждый глаз видит свою половину. Формат и смена глаз — в настройках, раздел «3D-видео».")
+            showMessage("3D включено. Если картинка странная — «Поменять глаза» в меню окна.", null, asked = true)
         } else {
             lastVideo3d = current
             prefs.video3d = Video3d.OFF
@@ -1088,7 +1092,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
 
         override fun say(text: String) {
-            scene?.showMessage(text)
+            scene?.showMessage(text, asked = true)
         }
     }
 
@@ -1138,11 +1142,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private val voiceHost = object : Voice.Host {
         override fun onListening(heard: String) {
-            scene?.showMessage(heard.ifEmpty { "Слушаю…" })
+            scene?.showMessage(heard.ifEmpty { "Слушаю…" }, asked = true)
         }
 
         override fun onListened(said: String, used: Boolean) {
-            scene?.showMessage(if (said.isEmpty()) "Не расслышал" else if (used) said else "Не понял: «$said»")
+            scene?.showMessage(if (said.isEmpty()) "Не расслышал" else if (used) said else "Не понял: «$said»", asked = true)
         }
 
         override fun showMessage(text: String) = VisionSession.showMessage(text)
@@ -1228,7 +1232,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         )
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
             stereoUsbExplained = true
-            showMessage("Для объёма и 3D нужен доступ к очкам по USB: разрешите его в уведомлении или переподключите очки.")
+            showMessage("Нет связи с очками. Выньте кабель и вставьте снова.")
         }
         // A mode the glasses turned down is not asked for again until another one was wanted.
         if (wanted != rejectedGlassesMode) rejectedGlassesMode = null
@@ -1238,7 +1242,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 if (pendingGlassesMode == wanted) pendingGlassesMode = null
                 if (!accepted && usb.isConnected) {
                     rejectedGlassesMode = wanted
-                    showMessage("Очки не приняли режим ${wanted.width}×${wanted.height} @ ${wanted.refreshRate} Гц. Обновите прошивку очков или выберите частоту ниже.")
+                    SessionLog.add("очки не приняли ${wanted.width}×${wanted.height} при ${wanted.refreshRate} Гц")
+                    if (stereoTimingWanted) showMessage("Очки не включают 3D. Картинка осталась обычной.")
                 }
                 // Something else may have been chosen while this request was on its way.
                 applyGlassesTiming()
@@ -1313,7 +1318,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     fun launchApp(app: AppEntry) {
         val display = glassesDisplay
         if (display == null || !active) {
-            toast("Очки не подключены")
+            toast("Сначала подключите очки.")
             return
         }
         prefs.noteAppLaunched(app.packageName)
@@ -1327,7 +1332,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (prefs.windowMode == WindowMode.SPACE && app.packageName !in prefs.directApps && !directExplained) {
             // The user expects a window; say why there is none.
             directExplained = true
-            showMessage("Окна появятся, когда запустится доступ. Пока приложение откроется поверх рабочего стола.")
+            showMessage("Для окон нужен доступ.", "Настроить") { startOnPhone(AccessSetupActivity::class.java) }
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
@@ -1340,7 +1345,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun launchDirectly(app: AppEntry, explain: Boolean) {
         val display = glassesDisplay ?: return
         if (explain) {
-            showMessage("«${app.label}» не разрешает показывать себя в окне. Открыто поверх рабочего стола.")
+            showMessage("«${app.label}» защищает картинку, поэтому открыто на весь экран очков.", null, asked = true)
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
@@ -1393,10 +1398,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             Log.w(TAG, "direct start failed: $t")
             if (PrivilegedClient.isReady) {
                 PrivilegedClient.async(false, { it.startActivityOnDisplay(intent, displayId) }) { started ->
-                    if (!started) toast("Не удалось запустить на экране очков")
+                    if (!started) toast("Приложение не открылось. Попробуйте ещё раз.")
                 }
             } else {
-                toast("Телефон не разрешил запуск на экране очков. Настройте встроенный доступ.")
+                toast("Телефон не дал открыть приложение на очках. Для этого нужен доступ.")
             }
         }
     }
@@ -1574,9 +1579,26 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** How other apps on the glasses can be controlled right now, for the setup screen. */
     val canControlApps: Boolean get() = PrivilegedClient.isReady || VisionAccessibilityService.instance != null
 
-    override fun showMessage(text: String) {
-        scene?.showMessage(text)
-        toast(text)
+    override fun showMessage(text: String) = showMessage(text, null)
+
+    /**
+     * Says [text] on the glasses, with a button called [actionTitle] that does [action], and on the
+     * phone. What was said within the last minute is left out unless the user [asked] for it by
+     * something he did.
+     */
+    fun showMessage(text: String, actionTitle: String?, asked: Boolean = false, action: () -> Unit = {}) {
+        if (scene?.showMessage(text, actionTitle, asked, action) != false) toast(text)
+    }
+
+    /** Opens one of our own pages on the phone's screen. */
+    private fun startOnPhone(page: Class<out Activity>) {
+        setScreenOff(false)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle()
+        try {
+            (phoneActivity.get() ?: app).startActivity(Intent(app, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not open $page: $t")
+        }
     }
 
     private fun toast(text: String) {

@@ -100,7 +100,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     private var windowMenu: WindowMenu? = null
     private var screenMenu: ScreenMenu? = null
     private var hovered: View? = null
-    private val hideMessage = Runnable { controller.shell = controller.shell.copy(toast = false) }
+    private val hideMessage: Runnable = Runnable {
+        // Not from under the pointer that is about to press its button.
+        if (controller.pointer.key == Desk.TOAST) waitWithMessage(MESSAGE_WAIT_MS) else controller.shell = controller.shell.copy(toast = false)
+    }
 
     override val backdrop: Backdrop? = if (Build.VERSION.SDK_INT >= 31 && !Backdrop.off) Backdrop(this, this) else null
 
@@ -286,13 +289,32 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         val capsule = message ?: return false
         if (!gate.admits(text, SystemClock.uptimeMillis(), asked)) return false
         capsule.show(text, actionTitle, controller.displaySize.width / 2) {
-            hideMessage.run()
+            removeCallbacks(hideMessage)
+            controller.shell = controller.shell.copy(toast = false)
             action()
         }
-        removeCallbacks(hideMessage)
-        controller.shell = controller.shell.copy(toast = true, toastSize = measured(messageHost, controller.shell.toastSize))
-        postDelayed(hideMessage, MessageGate.readingTime(text, actionTitle != null))
+        val size = measured(messageHost, controller.shell.toastSize)
+        controller.shell = controller.shell.copy(toast = true, toastActs = actionTitle != null, toastLow = false, toastSize = size)
+        // Never over what the pointer is on; above the dock there is room unless a panel is open.
+        if (underMessage() && !controller.shell.panel) controller.shell = controller.shell.copy(toastLow = true)
+        waitWithMessage(MessageGate.readingTime(text, actionTitle != null))
         return true
+    }
+
+    private fun waitWithMessage(ms: Long) {
+        removeCallbacks(hideMessage)
+        postDelayed(hideMessage, ms)
+    }
+
+    /** The message covers, or almost covers, what the pointer points at. */
+    private fun underMessage(): Boolean {
+        val layout = controller.space
+        val index = layout.indexOf(Desk.TOAST)
+        if (index < 0 || !controller.pointer.over) return false
+        val (x, y) = layout.pointAt(index, controller.pointer.heading) ?: return false
+        val rect = layout.rect(index)
+        val near = ui.dp(D.GUTTER)
+        return x > rect.left - near && x < rect.right + near && y > rect.top - near && y < rect.bottom + near
     }
 
     // ------------------------------------------------------------ screens and windows
@@ -587,6 +609,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (x == cursorX && y == cursorY) return
         cursorX = x
         cursorY = y
+        // Only to be read, a message makes way; one with a button waits for the pointer.
+        if (controller.shell.toast && !controller.shell.toastActs && underMessage()) hideMessage.run()
         invalidate()
     }
 
@@ -617,6 +641,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     private fun hoverTarget(x: Float, y: Float): View? {
         fun inside(view: View) = view.alpha > 0f && x >= view.left && x < view.right && y >= view.top && y < view.bottom
         when (controller.pointer.key) {
+            Desk.TOAST -> return deepest(messageHost, x - messageHost.left, y - messageHost.top)
             Desk.DOCK -> return deepest(dockHost, x - dockHost.left, y - dockHost.top)
             Desk.PANEL -> return deepest(panelHost, x - panelHost.left, y - panelHost.top)
             Desk.HOME -> return deepest(homeHost, x - homeHost.left, y - homeHost.top)
@@ -665,6 +690,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     }
 
     private companion object {
+        /** How much longer a message stays while the pointer is on it. */
+        const val MESSAGE_WAIT_MS = 1500L
         /** The surroundings are far away: they turn less than the desktop does. */
         const val SCENERY_TURN = 0.35
 

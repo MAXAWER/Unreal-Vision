@@ -120,7 +120,8 @@ class VdWindowView(
         for (edge in edges.asReversed()) {
             if (edge.visibility == View.VISIBLE && x >= edge.left && x < edge.right && y >= edge.top && y < edge.bottom) return edge
         }
-        return if (title.visibility == View.VISIBLE && y < title.bottom) title.partAt(x) else null
+        if (title.visibility == View.VISIBLE && y < title.bottom) return title.partAt(x)
+        return cover?.controlAt(x, y - content.top)
     }
 
     // ------------------------------------------------------------ in step with the desktop

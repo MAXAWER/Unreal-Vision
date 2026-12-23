@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import com.unrealvision.ControlMode
 import com.unrealvision.Prefs
 import com.unrealvision.R
 import com.unrealvision.Stabilization
+import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.shell.SizeScale
 import com.unrealvision.core.shell.SizeStep
 import com.unrealvision.session.VisionSession
@@ -101,6 +103,19 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
         addView(column, LayoutParams(Ui.WRAP, Ui.WRAP))
     }
 
+    /** The phone's screen, the glasses' light and what leads change without the desktop changing. */
+    private val changed: () -> Unit = { if ((parent as? View)?.alpha != 0f) refresh() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        VisionSession.addListener(changed)
+    }
+
+    override fun onDetachedFromWindow() {
+        VisionSession.removeListener(changed)
+        super.onDetachedFromWindow()
+    }
+
     /** Brings everything in line with how things stand. */
     fun refresh() {
         follow.select(prefs.stabilization.let { if (it == Stabilization.FOLLOW) 0 else if (it == Stabilization.FIXED) 1 else 2 })
@@ -121,11 +136,7 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
             sound.show(it.getStreamVolume(AudioManager.STREAM_MUSIC) / top.toFloat())
         }
         screens.show(R.drawable.uv_displays, VisionSession.windows.desk.preset?.title ?: "По-своему")
-        when (prefs.controlMode) {
-            ControlMode.TOUCHPAD -> control.show(R.drawable.uv_phone, "Тачпад")
-            ControlMode.AIR_MOUSE -> control.show(R.drawable.uv_air, "Указка")
-            ControlMode.HEAD -> control.show(R.drawable.uv_glasses, "Голова")
-        }
+        showControl()
         depth.show(R.drawable.uv_cube, if (prefs.stereoDepth) "Включён" else "Выключен", lit = prefs.stereoDepth)
         if (VisionSession.screenOff) phone.show(R.drawable.uv_phone, "Включить\nтелефон") else phone.show(R.drawable.uv_phone_off, "Погасить\nтелефон")
     }
@@ -156,13 +167,31 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
         }
     }
 
+    /** A click here was answered: until the panel is opened again it shows what was chosen, not whose click it was. */
+    private var chosen = false
+
+    /** Which hand leads now. */
+    private fun showControl() {
+        if ((parent as? View)?.alpha == 0f) chosen = false
+        val hand = VisionSession.pointedBy.takeIf { !chosen }
+        when {
+            hand == PointerArbiter.Source.MOUSE -> control.show(R.drawable.uv_mouse, "Мышь")
+            hand == PointerArbiter.Source.GAMEPAD -> control.show(R.drawable.uv_gamepad, "Геймпад")
+            prefs.controlMode == ControlMode.AIR_MOUSE -> control.show(R.drawable.uv_air, "Указка")
+            prefs.controlMode == ControlMode.HEAD || hand == PointerArbiter.Source.HEAD && VisionSession.headTracked -> control.show(R.drawable.uv_glasses, "Голова")
+            else -> control.show(R.drawable.uv_phone, "Тачпад")
+        }
+    }
+
     /** What the phone is for, one after the other; a mouse or a gamepad works beside any of them. */
     private fun nextControl() {
+        chosen = true
         prefs.controlMode = when (prefs.controlMode) {
             ControlMode.TOUCHPAD -> ControlMode.AIR_MOUSE
             ControlMode.AIR_MOUSE -> ControlMode.HEAD
             ControlMode.HEAD -> ControlMode.TOUCHPAD
         }
+        showControl()
     }
 
     private companion object {

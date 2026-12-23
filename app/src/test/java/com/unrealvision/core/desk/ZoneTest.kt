@@ -21,22 +21,23 @@ class ZoneTest {
     }
 
     @Test
-    fun `every offered division fills the screen without overlaps`() {
+    fun `the offered places cover the screen, the whole of it comes first`() {
         for ((width, height) in listOf(1600 to 900, 2560 to 1080, 900 to 1600, 1200 to 1200)) {
-            for (division in Zone.divisions(width, height)) {
-                var covered = 0.0
-                for ((i, a) in division.withIndex()) {
-                    covered += (a.right - a.left).toDouble() * (a.bottom - a.top)
-                    for (b in division.drop(i + 1)) assertTrue("$a and $b", !a.overlaps(b) && !b.overlaps(a))
-                }
-                assertEquals("$width x $height $division", 1.0, covered, 1e-4)
+            val places = Zone.places(width, height)
+            assertEquals(Zone.FULL, places.first())
+            assertEquals(places.size, places.toSet().size)
+            // For every part of the screen something other than the whole is offered.
+            for (x in 0..9) for (y in 0..9) {
+                assertTrue("$width x $height at $x $y", places.drop(1).any { x / 10f + 0.05f in it.left..it.right && y / 10f + 0.05f in it.top..it.bottom })
             }
         }
+        // On an upright screen halves lie one above the other.
+        assertEquals(listOf(Zone.FULL, Zone.TOP, Zone.BOTTOM), Zone.places(900, 1600))
     }
 
     @Test
     fun `sizes are even because pictures need them to be`() {
-        for (division in Zone.divisions(1600, 900)) for (zone in division) {
+        for (zone in Zone.places(1600, 900) + Zone.places(2560, 1080)) {
             val rect = zone.of(IRect.ofSize(3, 7, 1595, 893), 7)
             assertEquals(0, rect.width % 2)
             assertEquals(0, rect.height % 2)

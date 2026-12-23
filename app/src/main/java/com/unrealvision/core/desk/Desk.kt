@@ -105,6 +105,10 @@ data class ShellState(
     val panel: Boolean = false,
     val overview: Boolean = false,
     val toast: Boolean = false,
+    /** The message has a button, so the pointer can go there. */
+    val toastActs: Boolean = false,
+    /** The message hangs above the dock: at the top it would cover what the pointer is on. */
+    val toastLow: Boolean = false,
     /** The dock steps back while a window fills the view, until the pointer looks for it. */
     val dockHidden: Boolean = false,
     val dockSize: Size = Size(720, 104),
@@ -315,8 +319,10 @@ class Desk<W : DeskWindow> {
             reachable = s.panel, alpha = if (s.panel) 1f else 0f, scale = if (s.panel) 1.0 else 0.94,
         )
         planes += SpacePlane(
-            TOAST, s.toastSize, 0.0, atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
-            reachable = false, alpha = if (s.toast) 1f else 0f,
+            TOAST, s.toastSize, 0.0,
+            if (s.toastLow) -atan((view.height / 2.0 - zone - s.toastSize.height / 2.0) / focal) else atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal),
+            hold = Hold.SHELL, near = NEAR_PANEL,
+            reachable = s.toast && s.toastActs, alpha = if (s.toast) 1f else 0f, scale = if (s.toast) 1.0 else 0.94,
         )
         if (s.overview && !s.home) {
             // Every window by itself, small, the ones put away last.
@@ -1073,7 +1079,7 @@ class Desk<W : DeskWindow> {
         const val WINDOWS = 100
 
         /** The shell's planes the pointer can be on, the uppermost first. */
-        private val SHELL_ORDER = intArrayOf(PANEL, DOCK, HOME)
+        private val SHELL_ORDER = intArrayOf(TOAST, PANEL, DOCK, HOME)
 
         const val MIN_WIDTH = 480
         const val MAX_WIDTH = 3840

@@ -11,7 +11,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.unrealvision.core.Size
 import com.unrealvision.core.desk.DeskPreset
-import com.unrealvision.core.desk.DeskScreen
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 
@@ -161,11 +160,3 @@ private class PresetPicture(context: Context, private val ui: Ui, private val pr
         val BASE = Size(160, 90)
     }
 }
-
-/** The shapes a screen can be given, with what they are good for. */
-val SCREEN_SHAPES: List<Pair<String, (DeskScreen) -> Size>> = listOf(
-    "16:9" to { s -> Size(s.height * 16 / 9, s.height) },
-    "21:9" to { s -> Size(s.height * 21 / 9, s.height) },
-    "32:9" to { s -> Size(s.height * 32 / 9, s.height) },
-    "Книжный" to { s -> Size(s.height * 10 / 16, s.height) },
-)
