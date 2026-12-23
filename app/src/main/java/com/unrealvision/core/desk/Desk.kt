@@ -120,7 +120,7 @@ data class ShellState(
     val toastActs: Boolean = false,
     /** The message hangs above the dock: at the top it would cover what the pointer is on. */
     val toastLow: Boolean = false,
-    /** The dock steps back while a window fills the view, until the pointer looks for it. */
+    /** The dock steps back while something reaches down to its place, until the pointer looks for it. */
     val dockHidden: Boolean = false,
     val dockSize: Size = Size(720, 104),
     val panelSize: Size = Size(620, 700),
@@ -832,24 +832,28 @@ class Desk<W : DeskWindow> {
 
     /** To the right (+1) or left (-1), the top (+1) or bottom (-1) of the view; 0 is the middle. */
     private fun putInCorner(window: DeskWindow, right: Int, up: Int) {
-        val (x, y) = roomInView(window)
+        val (x, high, low) = roomInView(window)
         window.yaw = atan(right * x)
-        window.pitch = atan(up * y)
+        window.pitch = atan(if (up > 0) high else if (up < 0) -low else 0.0)
     }
 
-    /** How far from the middle a pinned window may be, sideways and up, over the distance. */
-    private fun roomInView(window: DeskWindow): Pair<Double, Double> {
+    /**
+     * How far from the middle a pinned window may be, sideways, up and down, over the distance. The
+     * dock would lie before what it is held and closed by, so it stays above that.
+     */
+    private fun roomInView(window: DeskWindow): Triple<Double, Double, Double> {
         val size = outer(window)
         val scale = window.zoom * metrics.seen
         val x = (metrics.view.width / 2.0 - metrics.margin - size.width * scale / 2) / metrics.focal
-        val y = (metrics.view.height / 2.0 - metrics.margin - size.height * scale / 2) / metrics.focal
-        return x.coerceAtLeast(0.0) to y.coerceAtLeast(0.0)
+        val high = (metrics.view.height / 2.0 - metrics.margin - size.height * scale / 2) / metrics.focal
+        val low = (metrics.view.height / 2.0 - dockZone - size.height * scale / 2) / metrics.focal
+        return Triple(x.coerceAtLeast(0.0), high.coerceAtLeast(0.0), low.coerceAtLeast(0.0))
     }
 
     private fun keepInView(window: DeskWindow) {
-        val (x, y) = roomInView(window)
+        val (x, high, low) = roomInView(window)
         window.yaw = atan(tan(window.yaw).coerceIn(-x, x))
-        window.pitch = atan(tan(window.pitch ?: 0.0).coerceIn(-y, y))
+        window.pitch = atan(tan(window.pitch ?: 0.0).coerceIn(-low, high))
     }
 
     /** Puts everything side by side again: screens as they stand, free windows in a row beside them. */

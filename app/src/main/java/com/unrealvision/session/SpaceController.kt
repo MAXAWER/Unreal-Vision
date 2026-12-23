@@ -283,8 +283,9 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         // are looked over by turning the head, and only come along well past their ends.
         anchor.recenterOnLeave = things <= 1 && !headPointer
         val beyond = if (things > 1) max(slack, ROAM_BEYOND) else slack
-        anchor.leashX = if (headPointer) max(roamX + beyond, viewX) else roamX + beyond
-        anchor.leashY = if (headPointer) max(roamY + beyond, viewY) else roamY + beyond
+        // The head that points gets to the edges of what is larger than the view, too.
+        anchor.leashX = if (headPointer) maxOf(roamX + beyond, viewX, reachX) else roamX + beyond
+        anchor.leashY = if (headPointer) maxOf(roamY + beyond, viewY, reachY) else roamY + beyond
     }
 
     // ------------------------------------------------------------ frame by frame

@@ -700,5 +700,9 @@ class DeskTest {
         val pinned = List(4) { desk.open().also { window -> desk.pin(window, true) } }
         assertEquals(4, pinned.map { (it.yaw > 0) to (it.pitch!! > 0) }.toSet().size)
         assertTrue("the first at the top right", pinned[0].yaw > 0 && pinned[0].pitch!! > 0)
+        // The dock is before them, and may be wider than the room between two.
+        val dock = desk.layout.indexOf(Desk.DOCK)
+        val top = desk.layout.rect(dock).let { desk.layout.heading(dock, it.centerX.toFloat(), it.top.toFloat()).rise }
+        for (window in pinned) assertTrue(desk.layout.heading(window.slot, window.bounds.centerX.toFloat(), window.bounds.bottom.toFloat()).rise > top)
     }
 }

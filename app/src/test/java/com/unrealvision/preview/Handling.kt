@@ -1,5 +1,6 @@
 package com.unrealvision.preview
 
+import com.unrealvision.ControlMode
 import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.core.desk.Desk
@@ -96,6 +97,48 @@ class Handling : Stage() {
         move(20, 0f, -10f)
         assertEquals(keyOf("youtube"), pointer.key)
         assertTrue("above it it goes again", desk.shell.dockHidden)
+    }
+
+    @Test
+    fun `the dock is called from a window that ends above it while another is in its way`() = desktop("beside") {
+        desktop.toggleFill(window("youtube"))
+        val code = window("code")
+        engine.placeAt(code.bounds.right - 60f, code.bounds.centerY.toFloat())
+        idle(500)
+        assertTrue(desk.shell.dockHidden)
+        for (step in 0 until 100) if (desk.shell.dockHidden) move(1, 0f, 10f)
+        assertFalse("pushed against the lower edge", desk.shell.dockHidden)
+        idle(300)
+        assertFalse("and it stays", desk.shell.dockHidden)
+        assertEquals(keyOf("code"), pointer.key)
+        engine.placeAt(code.bounds.left + 400f, code.bounds.bottom - 5f)
+        move(5, 0f, 10f)
+        assertEquals("in reach from there", Desk.DOCK, pointer.key)
+        for (step in 0 until 60) if (!desk.shell.dockHidden) move(1, 0f, -10f)
+        assertTrue("above it it goes", desk.shell.dockHidden)
+        assertEquals(keyOf("code"), pointer.key)
+    }
+
+    @Test
+    fun `a slow push against the lower edge calls the dock as well`() = desktop("slow", size = 1.25f) {
+        val b = window("youtube").bounds
+        engine.placeAt(b.centerX.toFloat(), b.bottom - 1f)
+        idle(300)
+        assertTrue(desk.shell.dockHidden)
+        move(80, 0f, 1f)
+        assertFalse(desk.shell.dockHidden)
+    }
+
+    @Test
+    fun `a window put down where the dock is stays under the hand`() = desktop("low") {
+        take("youtube", 0.5f)
+        move(2, 0f, 60f)
+        idle(400)
+        engine.primaryUp()
+        idle(500)
+        assertTrue(desk.dockInTheWay && desk.shell.dockHidden)
+        assertEquals(keyOf("youtube"), pointer.key)
+        assertTrue("on the strip it is held by", pointer.y > desk.contentRect(window("youtube")).bottom)
     }
 
     @Test
@@ -292,5 +335,29 @@ class Handling : Stage() {
         assertEquals(keyOf("notes"), pointer.key)
         assertTrue("$at ${pointer.y}", pointer.x > b.right)
         engine.primaryUp()
+    }
+
+    @Test
+    fun `the head that points gets to the ends of a window larger than the view and calls the dock below it`() = glasses("h-gaze", listOf("notes")) {
+        val prefs = VisionSession.prefs
+        prefs.stabilization = Stabilization.FOLLOW
+        prefs.windowDistanceCm = 70
+        prefs.windowSize = 2f
+        prefs.controlMode = ControlMode.HEAD
+        head = 0f to 0f
+        idle(500)
+        try {
+            assertTrue(VisionSession.space.gazeValid && desk.shell.dockHidden)
+            turnHead(0f, -10f, 3000)
+            assertFalse("past its lower edge", desk.shell.dockHidden)
+            turnHead(0f, 10f, 3000)
+            assertTrue(desk.shell.dockHidden)
+            turnHead(15f, 0f, 3000)
+            assertEquals("on the corner it is pulled larger by", window("notes").bounds.right - 1f, pointer.x, 2f)
+        } finally {
+            head = null
+            prefs.windowSize = 1f
+            prefs.controlMode = ControlMode.TOUCHPAD
+        }
     }
 }

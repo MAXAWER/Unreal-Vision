@@ -158,7 +158,7 @@ class Desktop(
             val on = pointer.plane
             pointer.push(toX, toY, engine.pressed)
             pushed = true
-            val past = if (shell.dockHidden && !engine.pressed && pointer.plane == on) toY - windows.space.rect(on).bottom else 0f
+            val past = if (shell.dockHidden && !engine.pressed && pointer.plane == on && pointer.over) toY - pointer.y else 0f
             pull = if (past > 0) pull + past else 0f
         }
         out[0] = pointer.x
@@ -168,6 +168,9 @@ class Desktop(
 
     /** How far the pointer was pushed against the lower edge of what it is on, where the dock is that stepped aside. */
     private var pull = 0f
+
+    /** The dock was called from an edge that may be above it, and stays while the pointer is there. */
+    private var called = false
 
     private var overKey = -1
 
@@ -291,7 +294,9 @@ class Desktop(
         // What is pressed keeps the pointer, also when the head looks past its edge at something else.
         val beyond = if (engine.pressed && plane != pointer.plane) windows.space.spotSeen(pointer.plane, space.gaze) else null
         if (beyond != null) pointer.push(beyond.first, beyond.second, pressed = true) else pointer.put(plane, x, y)
-        if (shell.dockHidden && desk.callsDock(plane, space.gaze)) windows.shell = shell.copy(dockHidden = false)
+        // A look past the lower edge is what a push against it is.
+        val past = windows.space.spotSeen(plane, space.gaze)?.let { it.second > windows.space.rect(plane).bottom } == true
+        if (shell.dockHidden && desk.callsDock(if (past) -1 else plane, space.gaze)) callDock()
         engine.moveTo(pointer.x, pointer.y)
     }
 
@@ -376,11 +381,22 @@ class Desktop(
     private fun dockShouldHide(): Boolean = when {
         shell.home || shell.overview || shell.panel -> false
         windows.windows.all { it.minimized } -> false
-        pointer.key == Desk.DOCK && pointer.over -> false
+        // What is put down there is not taken out of the hand by the dock.
+        held != null -> desk.dockInTheWay
+        pointer.key == Desk.DOCK || called && atLowerEdge -> false
         else -> desk.dockInTheWay && !desk.callsDock(pointer.plane, pointer.heading)
     }
 
+    /** The pointer is as far down as what it is on goes, or almost. */
+    private val atLowerEdge: Boolean get() = windows.space.rect(pointer.plane).bottom - pointer.y < desk.metrics.margin
+
+    private fun callDock() {
+        called = true
+        windows.shell = shell.copy(dockHidden = false)
+    }
+
     private fun moveDock() {
+        if (pointer.key != Desk.DOCK && !atLowerEdge) called = false
         val hide = dockShouldHide()
         if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
     }
@@ -687,7 +703,7 @@ class Desktop(
     fun frame(dt: Double = 0.0) {
         if (pull > DOCK_PULL) {
             pull = 0f
-            windows.shell = shell.copy(dockHidden = false)
+            callDock()
         }
         if (abs(desk.shellYaw - dockAt) > DOCK_TURN) {
             // It went along with the head, and stands before something else now.
