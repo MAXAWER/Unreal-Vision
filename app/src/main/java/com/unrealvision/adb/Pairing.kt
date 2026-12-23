@@ -65,6 +65,8 @@ object Pairing {
     @Volatile private var attempts = 0
     private const val PAIR_TIMEOUT_MS = 20_000L
     private const val WAIT_FOR_DIALOG_MS = 15_000L
+    private const val WRONG_CODE = "Код не подошёл. Откройте окно с кодом заново: каждый раз он новый."
+    private const val NO_ANSWER = "Окно с кодом не отвечает. Откройте его заново."
 
     fun addListener(listener: () -> Unit) {
         listeners += listener
@@ -93,7 +95,8 @@ object Pairing {
             }.also { it.start() }
         } catch (t: Throwable) {
             Log.e(TAG, "pairing discovery failed", t)
-            set(Step.FAILED, "Не удалось начать поиск: ${t.message}")
+            AccessLog.fail("поиск окна с кодом", t)
+            set(Step.FAILED, "Не вижу окна с кодом. Попробуйте ещё раз.")
         }
     }
 
@@ -104,14 +107,14 @@ object Pairing {
         when {
             step == Step.WORKING -> return
             digits.length != 6 -> {
-                set(step, "В коде сопряжения шесть цифр.")
+                set(step, "В коде шесть цифр.")
                 return
             }
         }
         // Every time the dialog is opened it gets a port of its own; the ones of dialogs that were
         // closed are dead. Newest first, the first one that is open is the dialog on screen.
         val candidates = if (manualPort > 0) listOf(manualPort) else (listOf(port) + seenPorts.reversed()).filter { it > 0 }.distinct()
-        set(Step.WORKING, "Сопряжение…")
+        set(Step.WORKING, "")
         val attempt = ++attempts
         AccessLog.add("— сопряжение: ${if (manualPort > 0) "порт $manualPort (введён вручную)" else "порты окна ${candidates.joinToString().ifEmpty { "ещё не найдены" }}"}")
         if (discovery == null) startDiscovery(appContext)
@@ -136,7 +139,7 @@ object Pairing {
             }
             AccessLog.add("сопряжение выполнено")
             PrivilegedClient.onPaired()
-            mainHandler.post { set(Step.WORKING, "Сопряжено. Запускаю сервер…") }
+            mainHandler.post { set(Step.WORKING, "Код подошёл. Запускаю…") }
             // The daemon needs a moment to register the new key before it accepts it.
             Thread.sleep(800)
             var ok = startHelper()
@@ -148,7 +151,7 @@ object Pairing {
             val failure = PrivilegedClient.lastError
             mainHandler.post {
                 stopDiscovery()
-                if (ok) set(Step.DONE, "") else set(Step.FAILED, failure ?: "Сервер не запустился.")
+                if (ok) set(Step.DONE, "") else set(Step.FAILED, failure ?: "Доступ не включился. Попробуйте ещё раз.")
             }
         }
     }
@@ -171,16 +174,9 @@ object Pairing {
         return 0
     }
 
-    private fun noPortMessage(manualPort: Int): String = when {
-        manualPort == PrivilegedClient.LOCAL_PORT ->
-            "${PrivilegedClient.LOCAL_PORT} — порт для запуска без Wi‑Fi, для сопряжения он не подходит. Нужен порт из " +
-                "окна с кодом: число после двоеточия под кодом${if (port > 0) " (сейчас найден $port)" else ""}. " +
-                "Поле можно оставить пустым — порт найдётся сам."
-        manualPort > 0 ->
-            "На порту $manualPort окна сопряжения нет. Впишите число после двоеточия под кодом или оставьте поле пустым."
-        else ->
-            "Окно с кодом не найдено. Откройте «Подключить устройство с помощью кода» и не закрывайте его, пока вводите код."
-    }
+    private fun noPortMessage(manualPort: Int): String =
+        if (manualPort > 0) "По этому порту окна с кодом нет. Нужно число после двоеточия под самим кодом."
+        else "Не вижу окна с кодом. Не закрывайте его, пока вводите цифры."
 
     /** Abandons the flow, also a pairing that hangs. Main thread. */
     fun cancel() {
@@ -200,14 +196,14 @@ object Pairing {
      */
     private fun pair(context: Context, target: Int, digits: String): String? {
         val link = AdbLink(context)
-        var result: String? = "Нет ответа от окна сопряжения. Откройте его заново и попробуйте ещё раз."
+        var result: String? = NO_ANSWER
         val thread = Thread({
             result = try {
-                if (link.pair(AdbLink.LOCALHOST, target, digits)) null else "Телефон отклонил код."
+                if (link.pair(AdbLink.LOCALHOST, target, digits)) null else WRONG_CODE
             } catch (t: Throwable) {
                 Log.w(TAG, "pairing failed", t)
                 AccessLog.fail("сопряжение", t)
-                "Не получилось: проверьте код (он меняется при каждом открытии окна) и попробуйте ещё раз."
+                WRONG_CODE
             }
         }, "adb-pair")
         thread.isDaemon = true
@@ -218,7 +214,7 @@ object Pairing {
             link.close()
         } catch (ignored: Throwable) {
         }
-        return if (thread.isAlive) "Нет ответа от окна сопряжения. Откройте его заново и попробуйте ещё раз." else result
+        return if (thread.isAlive) NO_ANSWER else result
     }
 
     private fun startHelper(): Boolean {

@@ -14,7 +14,7 @@ ICONS = {
     "uv_back": ("bold", "caret-left"), "uv_check": ("bold", "check"), "uv_close": ("bold", "x"),
     "uv_displays": ("fill", "monitor"), "uv_down": ("bold", "caret-down"),
     "uv_erase": ("fill", "backspace"), "uv_focus": ("bold", "crosshair-simple"),
-    "uv_help": ("bold", "question"), "uv_home": ("fill", "house"), "uv_info": ("fill", "info"),
+    "uv_home": ("fill", "house"), "uv_info": ("fill", "info"),
     "uv_keyboard": ("fill", "keyboard"), "uv_lock": ("fill", "lock-simple"),
     "uv_mark": ("fill", "eyeglasses"), "uv_moon": ("fill", "moon"), "uv_play": ("fill", "play"),
     "uv_resize": ("bold", "arrows-out-simple"), "uv_restore": ("bold", "arrows-in-simple"),
@@ -33,7 +33,7 @@ ICONS = {
     "uv_battery_charge": ("fill", "battery-charging"), "uv_wifi": ("bold", "wifi-high"),
     "uv_glasses": ("fill", "eyeglasses"), "uv_cube": ("fill", "cube"), "uv_space": ("bold", "cube-focus"),
     "uv_scenery": ("fill", "mountains"), "uv_search": ("bold", "magnifying-glass"),
-    "uv_trash": ("fill", "trash"), "uv_overview": ("fill", "grid-four"), "uv_stack": ("fill", "stack"),
+    "uv_trash": ("fill", "trash"), "uv_overview": ("fill", "grid-four"),
     "uv_phone": ("fill", "device-mobile"), "uv_phone_off": ("fill", "device-mobile-slash"),
     "uv_mouse": ("fill", "mouse-simple"), "uv_move": ("bold", "arrows-out-cardinal"),
     "uv_window": ("fill", "app-window"), "uv_split": ("fill", "square-split-horizontal"),
@@ -41,11 +41,12 @@ ICONS = {
     "uv_link": ("bold", "link"), "uv_shield": ("fill", "shield-check"),
     "uv_folder": ("fill", "folder-open"), "uv_reset": ("bold", "arrow-counter-clockwise"),
     "uv_corners": ("bold", "corners-out"), "uv_contrast": ("fill", "circle-half"),
-    "uv_gauge": ("fill", "gauge"), "uv_plug": ("fill", "plugs-connected"), "uv_sparkle": ("fill", "sparkle"),
+    "uv_gauge": ("fill", "gauge"), "uv_sparkle": ("fill", "sparkle"),
     "uv_one": ("fill", "number-circle-one"), "uv_two": ("fill", "number-circle-two"),
-    "uv_three": ("fill", "number-circle-three"), "uv_four": ("fill", "number-circle-four"),
+    "uv_three": ("fill", "number-circle-three"),
     "uv_rewind": ("fill", "rewind"), "uv_ahead": ("fill", "fast-forward"),
     "uv_gamepad": ("fill", "game-controller"), "uv_voice": ("fill", "microphone"), "uv_head": ("fill", "user"),
+    "uv_enter": ("bold", "arrow-elbow-down-left"), "uv_help": ("fill", "question"),
 }
 
 HEAD = """<?xml version="1.0" encoding="utf-8"?>

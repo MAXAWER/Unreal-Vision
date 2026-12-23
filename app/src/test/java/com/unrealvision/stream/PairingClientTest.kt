@@ -102,7 +102,7 @@ class PairingClientTest {
             host.sendChallenge()
             host.reject(UvProtocol.REJECT_TIMED_OUT)
         }
-        assertEquals("Время сопряжения истекло", result.failure)
+        assertEquals(UvMessages.reject(UvProtocol.REJECT_TIMED_OUT), result.failure)
         assertNull(result.pairedId)
         assertNull(result.secret)
     }
@@ -148,7 +148,7 @@ class PairingClientTest {
             host.sendChallenge()
             Thread.sleep(600)
         }
-        assertEquals("Время сопряжения истекло", result.failure)
+        assertEquals(UvMessages.reject(UvProtocol.REJECT_TIMED_OUT), result.failure)
     }
 
     @Test

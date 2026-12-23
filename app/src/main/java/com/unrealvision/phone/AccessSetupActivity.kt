@@ -1,93 +1,109 @@
 package com.unrealvision.phone
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
-import android.widget.EditText
-import android.widget.ScrollView
-import android.widget.Toast
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import com.unrealvision.R
 import com.unrealvision.adb.AccessLog
-import com.unrealvision.adb.Pairing
-import com.unrealvision.adb.PairingService
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.session.SessionLog
+import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.Form
+import com.unrealvision.ui.PhonePage
+import com.unrealvision.ui.Toggle
 import com.unrealvision.ui.Ui
+import com.unrealvision.ui.spread
 
 /**
- * Sets up the built-in privileged access: explains the one-time pairing with the phone's own
- * wireless debugging, starts it, and shows what state the helper process is in afterwards.
+ * The right to open apps in windows, for those who want to know: how it stands, and below, folded
+ * away, the ways to bring it up without Wi-Fi or from a computer, and the journal. Whoever has not
+ * got it yet is led there by [SetupActivity].
  */
 class AccessSetupActivity : Activity() {
     private lateinit var ui: Ui
-    private lateinit var form: Form
-    private val listener: () -> Unit = { rebuild() }
+    private lateinit var sign: ImageView
+    private lateinit var state: TextView
+    private lateinit var line: TextView
+    private lateinit var saying: Swap
+    private lateinit var main: TextView
+    private lateinit var offering: Swap
+    private lateinit var reboot: SwitchRow
+    private lateinit var local: SwitchRow
+    private lateinit var again: View
+    private lateinit var stop: View
+    private lateinit var journal: TextView
+    private lateinit var page: PhonePage
+    private var move: () -> Unit = {}
+    private val listener: () -> Unit = { refresh() }
     private val handler = Handler(Looper.getMainLooper())
-    private var code = ""
-    private var port = ""
-    private var wirelessPort = ""
-    private var notificationsDenied = false
-
-    /** The debugging switches live in Settings and change without telling anyone. */
     private val poll = object : Runnable {
         override fun run() {
-            val now = switches()
-            if (now != lastSwitches) rebuild() else updateJournal()
+            updateJournal()
             handler.postDelayed(this, 1000)
         }
     }
-    private var lastSwitches = ""
-    private var journal: android.widget.TextView? = null
-    private val fields = ArrayList<EditText>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VisionSession.init(this)
         ui = Ui.forPhone(this)
-        form = Form(ui)
-        form.column.setPadding(0, 0, 0, ui.dp(D.END))
-        val scroll = ScrollView(this)
-        scroll.id = android.R.id.list
-        scroll.isVerticalScrollBarEnabled = false
-        scroll.addView(form.column)
-        val root = ui.column()
-        root.setPadding(ui.dp(D.SPACE), ui.dp(D.INSET), ui.dp(D.SPACE), 0)
-        val header = ui.header("Встроенный доступ") { finishAfterTransition() }
-        header.getChildAt(0).transitionName = "accessTitle"
-        root.addView(header, ui.lp(Ui.MATCH, left = D.TINY, right = D.TINY, bottom = D.SPACE))
-        root.addView(scroll, ui.lp(Ui.MATCH, 0, 1f))
-        ui.install(this, root)
-        notificationsDenied = savedInstanceState?.getBoolean("denied") ?: false
-        askedForNotifications = savedInstanceState?.getBoolean("asked") ?: false
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("denied", notificationsDenied)
-        outState.putBoolean("asked", askedForNotifications)
-        super.onSaveInstanceState(outState)
+        page = PhonePage(ui, "Доступ") { finishAfterTransition() }
+        val column = Settling(ui)
+        column.addView(buildState(), ui.lp(Ui.MATCH, bottom = D.INSET))
+        val rows = card()
+        reboot = SwitchRow(rows, "Включать после перезагрузки", "Как только телефон окажется в сети Wi‑Fi.") { PrivilegedClient.startOnBoot = it }
+        column.addView(rows, ui.lp(Ui.MATCH, bottom = D.INSET))
+        val wireless = Fold(ui, "Запуск без Wi‑Fi", buildLocal())
+        val computer = Fold(ui, "С компьютера", buildComputer())
+        val log = Fold(ui, "Журнал", buildJournal())
+        val folds = ui.column()
+        folds.background = ui.card()
+        folds.clipToOutline = true
+        for (fold in listOf(wireless, computer, log)) {
+            if (folds.childCount > 0) folds.addView(ui.rule(), LinearLayout.LayoutParams(Ui.MATCH, 1).also { it.leftMargin = ui.dp(D.SPACE) })
+            folds.addView(fold, ui.lp(Ui.MATCH))
+        }
+        column.addView(folds, ui.lp(Ui.MATCH, bottom = D.INSET))
+        val ends = card()
+        again = plain(ends, "Настроить заново") { startActivity(Intent(this, SetupActivity::class.java)) }
+        stop = plain(ends, "Выключить доступ", danger = true) {
+            Sheet.ask(ui, page, "Выключить доступ?", "Окна на очках закроются. Включить его можно здесь же.", "Выключить", danger = true) { PrivilegedClient.stopHelper() }
+        }
+        column.addView(ends, ui.lp(Ui.MATCH))
+        page.column.addView(column, ui.lp(Ui.MATCH))
+        ui.spread(this, page)
+        when (intent.getStringExtra(PART)) {
+            COMPUTER -> computer.show(true, animate = false)
+            JOURNAL -> log.show(true, animate = false)
+        }
     }
 
     override fun onStart() {
         super.onStart()
         PrivilegedClient.addListener(listener)
-        Pairing.addListener(listener)
     }
 
     override fun onResume() {
         super.onResume()
         PrivilegedClient.refresh()
-        rebuild()
-        handler.postDelayed(poll, 1000)
+        refresh()
+        poll.run()
     }
 
     override fun onPause() {
@@ -97,268 +113,213 @@ class AccessSetupActivity : Activity() {
 
     override fun onStop() {
         PrivilegedClient.removeListener(listener)
-        Pairing.removeListener(listener)
         super.onStop()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS) {
-            notificationsDenied = grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
-            beginPairing()
+    // ------------------------------------------------------------ how it stands
+
+    private fun buildState(): View {
+        val card = card()
+        ui.pad(card, D.GUTTER)
+        val head = ui.row()
+        sign = ImageView(this)
+        head.addView(sign, ui.lp(28, 28))
+        state = ui.label("", D.HEAD, bold = true)
+        head.addView(state, ui.lp(0, Ui.WRAP, 1f, left = D.INSET))
+        card.addView(head, ui.lp(Ui.MATCH))
+        line = ui.label("", D.SMALL, ui.p.TEXT_DIM)
+        card.addView(line, ui.lp(Ui.MATCH, top = D.GAP))
+        main = ui.button("", accent = true, size = D.LEAD) { move() }
+        card.addView(main, ui.lp(Ui.MATCH, top = D.SPACE))
+        saying = Swap(state)
+        offering = Swap(main)
+        return card
+    }
+
+    private fun refresh() {
+        val client = PrivilegedClient
+        val ready = client.isReady
+        val starting = client.state == PrivilegedClient.State.STARTING
+        val title = when {
+            ready -> "Работает"
+            starting -> "Запускаю…"
+            !client.isPaired -> "Не настроен"
+            client.stoppedByUser -> "Выключен"
+            else -> "Не включился"
         }
+        val text = when {
+            ready && !client.isUsbDebuggingOn -> "Пропадёт Wi‑Fi — пропадёт и доступ. Чтобы этого не было, включите «Отладку по USB»."
+            ready -> "Приложения открываются в окнах. До перезагрузки телефона сеть больше не нужна."
+            starting -> "Несколько секунд."
+            else -> client.lastError ?: "Без него приложения не открываются в окнах."
+        }
+        saying.to(title) {
+            state.text = title
+            sign.setImageDrawable(
+                ui.glyph(if (ready) R.drawable.uv_check else if (starting) R.drawable.uv_reset else R.drawable.uv_warning, if (ready) ui.p.OK else if (starting) ui.p.ACCENT else ui.p.WARN, 24),
+            )
+        }
+        if (line.text.toString() != text) line.text = text
+        val offer = when {
+            ready || starting -> ""
+            client.isPaired -> "Включить"
+            else -> "Настроить"
+        }
+        main.visibility = if (offer.isEmpty()) View.GONE else View.VISIBLE
+        if (offer.isNotEmpty()) offering.text(main, offer)
+        move = if (client.isPaired) ({ client.ensureStarted(userInitiated = true) }) else ({ startActivity(Intent(this, SetupActivity::class.java)) })
+
+        // Before the first start the app has no right to switch anything on by itself.
+        reboot.set(client.startOnBoot, possible = client.canStartAlone)
+        local.set(client.localPortWanted, possible = true)
+        stop.visibility = if (ready) View.VISIBLE else View.GONE
+        again.visibility = if (ready) View.GONE else View.VISIBLE
+        updateJournal()
     }
 
-    private fun switches(): String =
-        "${developerOptionsOn()}${PrivilegedClient.isUsbDebuggingOn}${PrivilegedClient.isWirelessDebuggingOn}" +
-            "${PrivilegedClient.canStartAlone}${PrivilegedClient.localPortSeen}"
+    // ------------------------------------------------------------ folded away
 
-    private fun developerOptionsOn(): Boolean = try {
-        Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
-    } catch (t: Throwable) {
-        false
-    }
+    private fun buildLocal(): View {
+        val column = ui.column()
+        local = SwitchRow(column, "Включать и без сети", "До перезагрузки телефона. Порт ${PrivilegedClient.LOCAL_PORT} будет открыт во всех его сетях.") { PrivilegedClient.localPortWanted = it }
+        val port = ui.field("Порт с экрана «Отладка по Wi‑Fi»")
+        port.inputType = InputType.TYPE_CLASS_NUMBER
+        port.filters = arrayOf(InputFilter.LengthFilter(5))
+        if (PrivilegedClient.manualPort > 0) port.setText(PrivilegedClient.manualPort.toString())
+        port.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
 
-    private fun rebuild() {
-        lastSwitches = switches()
-        val focused = fields.indexOfFirst { it === currentFocus }
-        val caret = fields.getOrNull(focused)?.selectionStart ?: 0
-        fields.clear()
-        form.clear()
-        when (PrivilegedClient.state) {
-            PrivilegedClient.State.READY -> buildReady()
-            PrivilegedClient.State.STARTING -> {
-                form.info(R.drawable.uv_reset, ui.p.ACCENT, "Запускаю…", "Шаги видны в журнале внизу.")
-                form.gap()
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+            override fun afterTextChanged(s: Editable) {
+                PrivilegedClient.manualPort = s.toString().toIntOrNull() ?: 0
             }
-            PrivilegedClient.State.STOPPED -> buildStopped()
-            PrivilegedClient.State.UNPAIRED -> {
-                PrivilegedClient.lastError?.let {
-                    form.info(R.drawable.uv_warning, ui.p.WARN, "Не запустился", it)
-                    form.action("Попробовать ещё раз") { PrivilegedClient.ensureStarted(userInitiated = true) }
-                    form.gap()
-                }
-                form.note(
-                    "Открывать приложения в окнах Android разрешает только себе. Unreal Vision получает это право через отладку " +
-                        "вашего же телефона — без компьютера и других приложений.",
-                )
-            }
-        }
-        if (PrivilegedClient.state != PrivilegedClient.State.READY) buildPairing()
-        buildWithoutWifi()
-        buildJournal()
-        fields.getOrNull(focused)?.let {
-            it.requestFocus()
-            it.setSelection(caret.coerceIn(0, it.length()))
-        }
+        })
+        column.addView(ui.label("Если телефон не находится сам, впишите порт.", D.CAPTION, ui.p.TEXT_DIM), inset(top = D.GAP))
+        column.addView(port, inset(top = D.GAP))
+        column.addView(button("Включить сейчас") { PrivilegedClient.ensureStarted(userInitiated = true) }, inset(top = D.INSET, bottom = D.SPACE))
+        return column
     }
 
-    /** The local port and the computer: the two ways that need no Wi‑Fi. */
-    private fun buildWithoutWifi() {
-        form.section("Без Wi‑Fi")
-        form.toggle("Локальный порт ${PrivilegedClient.LOCAL_PORT}", { PrivilegedClient.localPortWanted }) {
-            PrivilegedClient.localPortWanted = it
-            rebuild()
-        }
-        if (PrivilegedClient.state != PrivilegedClient.State.READY) {
-            form.action("Запустить без Wi‑Fi") { PrivilegedClient.ensureStarted(userInitiated = true) }
-        }
-        form.note(
-            "До перезагрузки доступ перезапускается без сети. Подключиться можно только ключом, которому телефон доверяет; если он " +
-                "спросит «Разрешить отладку?», отметьте «Всегда». Порт открыт во всех сетях телефона. " +
-                if (PrivilegedClient.localPortSeen) "Сейчас открыт." else "Сейчас закрыт.",
-        )
+    private fun buildComputer(): View {
+        val column = ui.column()
         val command = PrivilegedClient.computerCommand
-        form.words("С компьютера: подключите телефон кабелем, разрешите отладку и выполните")
-        form.words(command, ui.p.TEXT, D.CAPTION).also {
-            it.typeface = android.graphics.Typeface.MONOSPACE
-            it.setTextIsSelectable(true)
-        }
-        form.action("Скопировать команду") { copy("Команда", command) }
-        form.note("Или «adb tcpip ${PrivilegedClient.LOCAL_PORT}», а затем «Запустить без Wi‑Fi» здесь. Потом кабель можно отключить.")
+        column.addView(ui.label("Подключите телефон кабелем, разрешите отладку и выполните на компьютере:", D.SMALL, ui.p.TEXT_DIM), inset())
+        val shown = ui.label(command, D.CAPTION)
+        shown.typeface = Typeface.MONOSPACE
+        shown.setTextIsSelectable(true)
+        shown.background = ui.rounded(ui.p.FILL, D.CONTROL)
+        ui.pad(shown, D.INSET)
+        column.addView(shown, inset(top = D.INSET))
+        column.addView(button("Скопировать") { copy("Команда", command) }, inset(top = D.INSET, bottom = D.SPACE))
+        return column
     }
 
     /** Every step of the last attempts, for sending along with a question. */
-    private fun buildJournal() {
-        form.section("Журнал")
-        val body = form.words("", size = D.MICRO)
-        body.typeface = D.digits
-        body.setTextIsSelectable(true)
-        journal = body
-        updateJournal()
-        form.action("Скопировать") { copy("Журнал Unreal Vision", journalText()) }
-        form.action("Поделиться") {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
-            try {
-                startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
-            } catch (ignored: Throwable) {
-            }
+    private fun buildJournal(): View {
+        val column = ui.column()
+        journal = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
+        journal.typeface = Typeface.MONOSPACE
+        journal.setTextIsSelectable(true)
+        journal.background = ui.rounded(ui.p.FILL, D.CONTROL)
+        ui.pad(journal, D.INSET)
+        val both = ui.row()
+        both.addView(button("Отправить") { share() }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
+        both.addView(button("Скопировать") { copy("Журнал Unreal Vision", journalText()) }, ui.lp(0, Ui.WRAP, 1f))
+        column.addView(both, inset())
+        column.addView(journal, inset(top = D.INSET))
+        val clear = button("Очистить") {
+            AccessLog.clear()
+            SessionLog.clear()
+            updateJournal()
         }
-        form.action("Очистить", danger = true) { AccessLog.clear(); SessionLog.clear(); updateJournal() }
+        clear.setTextColor(ui.p.DANGER)
+        column.addView(clear, inset(top = D.INSET, bottom = D.SPACE))
+        return column
     }
 
     private fun updateJournal() {
-        val body = journal ?: return
-        if (body.hasSelection()) return
+        if (journal.hasSelection()) return
         val text = AccessLog.tail(JOURNAL_LINES).joinToString("\n").ifEmpty { "Пока пусто." }
-        if (text != body.text.toString()) body.text = text
+        if (text != journal.text.toString()) journal.text = text
     }
 
     private fun journalText(): String =
-        "Unreal Vision ${packageVersion()} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} " +
-            "(SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text() + "\n\nСеанс:\n" + SessionLog.text()
+        "Unreal Vision ${packageManager.getPackageInfo(packageName, 0).versionName} · ${Build.MANUFACTURER} ${Build.MODEL} · " +
+            "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text() + "\n\nСеанс:\n" + SessionLog.text()
 
-    private fun packageVersion(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-    } catch (t: Throwable) {
-        ""
+    private fun share() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
+        startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
     }
 
     private fun copy(label: String, value: String) {
         getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun buildReady() {
-        form.info(R.drawable.uv_check, ui.p.OK, "Работает", "До перезагрузки телефона, с сетью или без.")
-        form.gap()
-        if (!PrivilegedClient.isUsbDebuggingOn) {
-            form.info(
-                R.drawable.uv_warning, ui.p.WARN, "Включите «Отладка по USB»",
-                "Сейчас включена только отладка по Wi‑Fi. Пропадёт сеть — Android остановит и доступ.",
-            )
-            form.action("Открыть настройки") { openDeveloperSettings() }
-            form.gap()
-        }
-        if (PrivilegedClient.canStartAlone) {
-            form.toggle("Запускать после перезагрузки", { PrivilegedClient.startOnBoot }) {
-                PrivilegedClient.startOnBoot = it
-                rebuild()
-            }
-            form.note("Когда телефон окажется в любой сети Wi‑Fi, приложение само на несколько секунд включит отладку. Интернет не нужен.")
-        } else {
-            form.note("После перезагрузки откройте приложение при включённой «Отладке по Wi‑Fi» — доступ запустится снова.")
-        }
-        if (PrivilegedClient.expiryDisabled) {
-            form.note("Android отзывает разрешение отладки через 7 дней без подключения. Приложение это отключило, чтобы не сопрягаться заново.")
-        }
-        form.action("Остановить доступ", danger = true) { PrivilegedClient.stopHelper() }
-    }
-
-    private fun buildStopped() {
-        val reason = PrivilegedClient.lastError
-            ?: if (PrivilegedClient.stoppedByUser) "Вы остановили его. Сам он не запустится." else "Телефон уже знает приложение. Так бывает после перезагрузки."
-        form.info(R.drawable.uv_warning, ui.p.WARN, "Не запущен", reason)
-        form.action("Запустить") { PrivilegedClient.ensureStarted(userInitiated = true) }
-        form.note("После перезагрузки Android требует любую сеть Wi‑Fi (хватит точки доступа другого телефона) или компьютер с кабелем. Обойти это без root нельзя.")
-    }
-
-    private fun buildPairing() {
-        form.section(if (PrivilegedClient.isPaired) "Сопрячь заново" else "Настройка, один раз")
-        step(1, developerOptionsOn(), "Режим разработчика", "Настройки → О телефоне → семь раз нажмите «Номер сборки».")
-        step(2, PrivilegedClient.isUsbDebuggingOn, "Отладка по USB", "Настройки → Система → Для разработчиков.")
-        step(3, PrivilegedClient.isWirelessDebuggingOn, "Отладка по Wi‑Fi", "Там же. Телефон должен быть в сети Wi‑Fi.")
-        step(
-            4, false, "Код",
-            "Нажмите «Начать сопряжение», в «Отладке по Wi‑Fi» выберите «Подключить устройство с помощью кода». Окно не закрывайте: " +
-                "опустите шторку и введите шесть цифр в уведомлении Unreal Vision.",
-        )
-        form.action("Открыть настройки разработчика") { openDeveloperSettings() }
-        form.gap()
-
-        val status = when (Pairing.step) {
-            Pairing.Step.IDLE -> ""
-            Pairing.Step.SEARCHING -> "Жду окно с кодом…"
-            Pairing.Step.CODE_NEEDED -> "Окно с кодом найдено. Введите код в уведомлении или ниже."
-            Pairing.Step.WORKING -> "Работаю…"
-            Pairing.Step.DONE -> "Готово."
-            Pairing.Step.FAILED -> "Не получилось."
-        }
-        val details = listOf(status, Pairing.message).filter { it.isNotEmpty() }.joinToString("\n")
-        if (details.isNotEmpty()) {
-            form.words(details, if (Pairing.step == Pairing.Step.FAILED) ui.p.DANGER else ui.p.ACCENT, D.SMALL)
-            form.gap()
-        }
-        if (notificationsDenied) {
-            form.note("Уведомления запрещены, поэтому код вводите ниже: откройте настройки и это приложение рядом, разделив экран.")
-        }
-        if (Pairing.step == Pairing.Step.WORKING) return
-        form.add(
-            ui.button(if (Pairing.isRunning) "Открыть настройки и ввести код" else "Начать сопряжение", accent = true, size = D.LEAD) { beginPairing() },
-            ui.lp(Ui.MATCH, bottom = if (Pairing.isRunning) D.GAP else D.SPACE),
-        )
-        if (Pairing.isRunning) form.add(ui.button("Отмена") { Pairing.cancel() })
-        buildManualEntry()
-    }
-
-    /** For split-screen use, where the code dialog and this screen are visible together. */
-    private fun buildManualEntry() {
-        form.heading("Ввести код здесь, разделив экран")
-        form.input(field("Код", code, 6) { code = it })
-        form.input(field(if (Pairing.port > 0) "Порт: ${Pairing.port}" else "Порт (обычно не нужен)", port, 5) { port = it })
-        form.action("Сопрячь") { Pairing.submit(this, code, port.toIntOrNull() ?: 0) }
-        form.note("Порт — число после двоеточия под кодом, не ${PrivilegedClient.LOCAL_PORT}.")
-        if (!PrivilegedClient.isPaired) return
-        if (wirelessPort.isEmpty() && PrivilegedClient.manualPort > 0) wirelessPort = PrivilegedClient.manualPort.toString()
-        form.heading("Если служба отладки не находится")
-        form.input(field("Порт с экрана «Отладка по Wi‑Fi»", wirelessPort, 5) { wirelessPort = it })
-        form.action("Запустить через этот порт") {
-            PrivilegedClient.manualPort = wirelessPort.toIntOrNull() ?: 0
-            PrivilegedClient.ensureStarted(userInitiated = true)
-        }
-        form.gap()
-    }
-
-    private fun field(hint: String, value: String, maxLength: Int, onChange: (String) -> Unit): EditText {
-        val field = ui.field(hint)
-        fields += field
-        field.setText(value)
-        field.inputType = InputType.TYPE_CLASS_NUMBER
-        field.filters = arrayOf(android.text.InputFilter.LengthFilter(maxLength))
-        field.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) = onChange(s?.toString().orEmpty())
-        })
-        return field
-    }
-
-    private fun beginPairing() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !askedForNotifications
-        ) {
-            // The code is typed into a notification, so that has to be allowed first.
-            askedForNotifications = true
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-            return
-        }
-        Pairing.acknowledge()
-        if (!PairingService.start(this)) Pairing.begin(this)
-        openDeveloperSettings()
-    }
-
-    private var askedForNotifications = false
-
-    private fun openDeveloperSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (t: Throwable) {
-            try {
-                startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (ignored: Throwable) {
-            }
-        }
+        // Android 13 and later say so by themselves.
+        if (Build.VERSION.SDK_INT < 33) VisionSession.showMessage("Скопировано")
     }
 
     // ------------------------------------------------------------ building blocks
 
-    private fun step(number: Int, done: Boolean, title: String, text: String) =
-        form.info(if (done) R.drawable.uv_check else NUMBERS[number - 1], if (done) ui.p.OK else ui.p.ACCENT, title, if (done) "" else text)
+    private fun card(): LinearLayout = Settling(ui).also {
+        it.background = ui.card()
+        it.clipToOutline = true
+    }
 
-    private companion object {
-        const val REQUEST_NOTIFICATIONS = 2
-        const val JOURNAL_LINES = 60
-        val NUMBERS = intArrayOf(R.drawable.uv_one, R.drawable.uv_two, R.drawable.uv_three, R.drawable.uv_four)
+    private fun inset(top: Int = 0, bottom: Int = 0) = ui.lp(Ui.MATCH, left = D.SPACE, right = D.SPACE, top = top, bottom = bottom)
+
+    private fun button(title: String, run: () -> Unit) = ui.button(title, size = D.SMALL, onClick = run).also { it.minimumHeight = ui.dp(48) }
+
+    private fun plain(on: LinearLayout, title: String, danger: Boolean = false, run: () -> Unit): View {
+        val row = ui.label(title, D.LEAD, if (danger) ui.p.DANGER else ui.p.ACCENT)
+        row.gravity = Gravity.CENTER_VERTICAL
+        ui.pad(row, D.SPACE, 0)
+        row.background = ui.pressable(0, ui.p.FILL, 0f)
+        ui.action(row, run)
+        row.minimumHeight = ui.dp(56)
+        on.addView(row, ui.lp(Ui.MATCH))
+        return row
+    }
+
+    /** A switch with what it is and what comes of it; the whole row answers. */
+    private inner class SwitchRow(on: LinearLayout, title: String, hint: String, private val change: (Boolean) -> Unit) {
+        private val row = ui.row()
+        private val toggle = Toggle(ui, false) { turn() }
+
+        init {
+            ui.pad(row, D.SPACE, D.COMPACT)
+            val words = ui.column()
+            words.addView(ui.label(title, D.LEAD))
+            words.addView(ui.label(hint, D.CAPTION, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.FINE))
+            row.addView(words, ui.lp(0, Ui.WRAP, 1f, right = D.INSET))
+            toggle.contentDescription = title
+            row.addView(toggle)
+            ui.action(row) { turn() }
+            row.minimumHeight = ui.dp(68)
+            on.addView(row, ui.lp(Ui.MATCH))
+        }
+
+        private fun turn() {
+            change(!toggle.isOn)
+            toggle.set(!toggle.isOn)
+        }
+
+        fun set(on: Boolean, possible: Boolean) {
+            toggle.set(on && possible)
+            row.alpha = if (possible) 1f else 0.5f
+            row.isEnabled = possible
+            toggle.isEnabled = possible
+        }
+    }
+
+    companion object {
+        private const val PART = "part"
+        private const val JOURNAL_LINES = 60
+
+        /** Parts of the page that can be opened at once. */
+        const val COMPUTER = "computer"
+        const val JOURNAL = "journal"
+
+        fun at(context: Context, part: String): Intent = Intent(context, AccessSetupActivity::class.java).putExtra(PART, part)
     }
 }

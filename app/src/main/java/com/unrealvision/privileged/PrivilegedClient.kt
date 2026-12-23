@@ -311,7 +311,7 @@ object PrivilegedClient {
                 } catch (t: Throwable) {
                     Log.e(TAG, "helper start failed", t)
                     AccessLog.fail("запуск", t)
-                    "Не удалось запустить: ${t.message ?: t.javaClass.simpleName}"
+                    "Доступ не включился. Попробуйте ещё раз."
                 }
                 ok = error == null
                 AccessLog.add(if (ok) "итог: служебный процесс работает" else "итог: не запущен — $error")
@@ -391,7 +391,7 @@ object PrivilegedClient {
                 "право менять настройки ${yesNo(canStartAlone)}, Android ${android.os.Build.VERSION.SDK_INT}",
         )
         if (globalSetting(Settings.Global.ADB_ENABLED) == 0 && !isWirelessDebuggingOn && !canStartAlone) {
-            return "Отладка выключена. Включите «Отладка по USB» в настройках для разработчиков."
+            return "Доступ выключен в настройках телефона: включите «Отладку по Wi‑Fi»."
         }
 
         // 1. The local port: open after an earlier start (until reboot) or after "adb tcpip" from a computer.
@@ -401,8 +401,7 @@ object PrivilegedClient {
         try {
             if (link == null) {
                 if (!isPaired) {
-                    return "Приложение ещё не сопряжено с отладкой по Wi‑Fi. Выполните сопряжение (нужна любая сеть " +
-                        "Wi‑Fi) или запустите служебный процесс с компьютера — команда ниже."
+                    return "Доступ ещё не настроен. Это три шага, один раз."
                 }
                 // 2. Wireless debugging.
                 val wireless = AdbLink(context)
@@ -413,12 +412,10 @@ object PrivilegedClient {
                     if (!connected) {
                         if (!isWirelessDebuggingOn) {
                             if (!canStartAlone) {
-                                return "Включите «Отладка по Wi‑Fi» в настройках для разработчиков и нажмите «Запустить»."
+                                return "Включите «Отладку по Wi‑Fi» в настройках для разработчиков и попробуйте ещё раз."
                             }
                             if (!awaitWifi(context, if (patient) 25_000 else 0)) {
-                                return "Нет сети Wi‑Fi, а локальный порт adb закрыт (так после перезагрузки). Нужна одна " +
-                                    "любая сеть Wi‑Fi — интернет не обязателен, подойдёт точка доступа другого телефона — " +
-                                    "или компьютер (команда ниже). Дальше до перезагрузки сеть не понадобится."
+                                return "Нужен Wi‑Fi на минуту. Подойдёт любая сеть, даже раздача с другого телефона."
                             }
                             AccessLog.add("включаю отладку по Wi‑Fi")
                             Settings.Global.putInt(context.contentResolver, ADB_WIFI_ENABLED, 1)
@@ -426,17 +423,15 @@ object PrivilegedClient {
                         }
                         val port = AdbPorts.await(context, AdbPorts.CONNECT, 12_000)
                         if (port <= 0) {
-                            return "Телефон не открыл отладку по Wi‑Fi. В новой сети Android сначала спрашивает " +
-                                "разрешение: откройте «Отладка по Wi‑Fi» и разрешите её для этой сети. Если служба так и " +
-                                "не находится, впишите порт из того экрана (после двоеточия) в поле ниже."
+                            return "В новой сети телефон сначала спрашивает: откройте «Отладку по Wi‑Fi» и разрешите её для этой сети."
                         }
                         connected = wireless.tryConnect(port)
                     }
                 } catch (e: AdbPairingRequiredException) {
                     store.edit().putBoolean(KEY_PAIRED, false).apply()
-                    return "Телефон больше не доверяет ключу приложения. Выполните сопряжение ещё раз."
+                    return "Телефон забыл приложение. Введите код ещё раз."
                 }
-                if (!connected) return "Не удалось подключиться к отладке по Wi‑Fi. Подробности — в журнале ниже."
+                if (!connected) return "Телефон не ответил. Попробуйте ещё раз."
             }
 
             if (!startHelperOver(link, context)) return helperFailure
@@ -448,7 +443,7 @@ object PrivilegedClient {
             if (localPortWanted && !AdbLink.portOpen(LOCAL_PORT) && (userInitiated || localPortTrusted)) {
                 link = openLocalPort(context, link, allowPrompt = userInitiated)
                 if (service?.asBinder()?.isBinderAlive != true) {
-                    return helperFailure ?: "Служебный процесс остановился при переключении adb. Нажмите «Запустить» ещё раз."
+                    return helperFailure ?: "Доступ прервался, пока включался. Попробуйте ещё раз."
                 }
             }
             return null
@@ -531,7 +526,7 @@ object PrivilegedClient {
         }
         AccessLog.add("служебный процесс не ответил. Подробности:\n${diagnostics.take(3000).ifEmpty { "нет" }}")
         Log.e(TAG, "helper did not report in. shell: $output; diagnostics: $diagnostics")
-        helperFailure = "Служебный процесс не запустился. Подробности — в журнале ниже; скопируйте его и пришлите."
+        helperFailure = "Доступ не включился. Попробуйте ещё раз, а если не поможет — отправьте журнал."
         return false
     }
 
@@ -620,7 +615,7 @@ object PrivilegedClient {
             try {
                 val dir = context.getExternalFilesDir(null) ?: return@execute
                 val script = "#!/system/bin/sh\n" +
-                    "echo 'Unreal Vision: запускаю служебный процесс'\n" +
+                    "echo 'Unreal Vision: включаю доступ'\n" +
                     startCommand(context, grantSettings = true) + "\n" +
                     "sleep 1\necho 'Готово. Можно отключить кабель.'\n"
                 val file = java.io.File(dir, SCRIPT_NAME)

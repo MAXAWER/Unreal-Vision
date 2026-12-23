@@ -23,12 +23,12 @@ import android.widget.TextView
 import com.unrealvision.session.VisionSession
 
 /** One set of primitives, with independent metrics for the phone and the optical viewport. */
-class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
+class Ui(val context: Context, val density: Float, val phone: Boolean = false, scheme: Scheme? = null) {
     init {
         Fonts.init(context)
     }
 
-    val p = if (phone) Palette.phone(context.resources.configuration) else Palette.glass
+    val p = scheme ?: if (phone) Palette.phone(context.resources.configuration) else Palette.glass
     private val config = context.resources.configuration
     val compact = phone && (config.screenWidthDp < Design.NARROW || config.fontScale > 1.25f)
     val landscape = phone && (config.screenWidthDp >= Design.WIDE ||
@@ -98,13 +98,19 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
     /** What rows and pictures lie on: a pane on the phone, a brighter patch of the panel on the glasses. */
     fun card(radius: Float = Design.PLATE): Drawable = if (phone) glass(radius) else rounded(p.CARD, radius)
 
-    /** Glass over a page of the phone, in a [GlassFrame]; where nothing can be blurred, nearly solid. */
-    fun floating(radius: Float = Design.PLATE): Drawable {
+    /**
+     * Glass over a page of the phone, in a [GlassFrame]; where nothing can be blurred, nearly solid.
+     * [dense] for a pane with text to read on it, whatever lies behind.
+     */
+    fun floating(radius: Float = Design.PLATE, dense: Boolean = false): Drawable {
         if (!phone) return glass(radius)
         val day = p === Palette.day
         return Glass(
             radius * density, density.coerceAtLeast(1f), tint = if (day) 0xFFF6F6F9.toInt() else 0xFF1B1C1F.toInt(),
-            ground = if (day) 0x99FFFFFF.toInt() else 0x5C141519,
+            ground = when {
+                dense -> if (day) 0xDEFFFFFF.toInt() else 0xC2141519.toInt()
+                else -> if (day) 0x99FFFFFF.toInt() else 0x5C141519
+            },
         )
     }
 
@@ -289,8 +295,7 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
             insets
         }
         container.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            val desired = if (limit == Design.REMOTE && VisionSession.screenOff) MATCH
-                else (v.width - v.paddingLeft - v.paddingRight).coerceIn(1, dp(limit))
+            val desired = (v.width - v.paddingLeft - v.paddingRight).coerceIn(1, dp(limit))
             if (content.layoutParams.width != desired) {
                 content.layoutParams = content.layoutParams.apply { width = desired }
             }
@@ -304,6 +309,9 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         fun forPhone(context: Context): Ui = Ui(context, context.resources.displayMetrics.density, true)
+
+        /** For the remote, which lies in dark surroundings: light on black, whatever the phone's theme. */
+        fun forRemote(context: Context): Ui = Ui(context, context.resources.displayMetrics.density, true, Palette.night)
         fun forGlasses(context: Context, viewportHeight: Int, userScale: Float): Ui =
             Ui(context, (viewportHeight / 600f).coerceAtLeast(0.75f) * userScale)
     }

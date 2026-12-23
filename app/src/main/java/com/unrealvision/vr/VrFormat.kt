@@ -54,15 +54,15 @@ data class VrFormat(val projection: VrProjection, val stereo: VrStereo, val full
 
         /** The formats offered to choose from, with their names. */
         val CHOICES: List<Pair<String, VrFormat>> = listOf(
-            "Плоское 2D" to FLAT_2D,
-            "3D SBS" to VrFormat(VrProjection.FLAT, VrStereo.SIDE_BY_SIDE),
-            "3D SBS полное" to VrFormat(VrProjection.FLAT, VrStereo.SIDE_BY_SIDE, fullFrame = true),
-            "3D верх-низ" to VrFormat(VrProjection.FLAT, VrStereo.TOP_BOTTOM),
+            "Обычное" to FLAT_2D,
+            "3D, кадры рядом" to VrFormat(VrProjection.FLAT, VrStereo.SIDE_BY_SIDE),
+            "3D, рядом, полной ширины" to VrFormat(VrProjection.FLAT, VrStereo.SIDE_BY_SIDE, fullFrame = true),
+            "3D, один над другим" to VrFormat(VrProjection.FLAT, VrStereo.TOP_BOTTOM),
             "360°" to VrFormat(VrProjection.SPHERE_360, VrStereo.MONO),
-            "360° 3D верх-низ" to VrFormat(VrProjection.SPHERE_360, VrStereo.TOP_BOTTOM),
-            "360° 3D SBS" to VrFormat(VrProjection.SPHERE_360, VrStereo.SIDE_BY_SIDE),
-            "180° 3D SBS" to VrFormat(VrProjection.SPHERE_180, VrStereo.SIDE_BY_SIDE),
-            "180° 3D верх-низ" to VrFormat(VrProjection.SPHERE_180, VrStereo.TOP_BOTTOM),
+            "360° в 3D, один над другим" to VrFormat(VrProjection.SPHERE_360, VrStereo.TOP_BOTTOM),
+            "360° в 3D, рядом" to VrFormat(VrProjection.SPHERE_360, VrStereo.SIDE_BY_SIDE),
+            "180° в 3D, рядом" to VrFormat(VrProjection.SPHERE_180, VrStereo.SIDE_BY_SIDE),
+            "180° в 3D, один над другим" to VrFormat(VrProjection.SPHERE_180, VrStereo.TOP_BOTTOM),
             "180°" to VrFormat(VrProjection.SPHERE_180, VrStereo.MONO),
         )
 

@@ -1,70 +1,144 @@
 package com.unrealvision.phone
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.TextView
 import com.unrealvision.R
 import com.unrealvision.a11y.VisionAccessibilityService
+import com.unrealvision.core.desk.Workspace
+import com.unrealvision.core.input.NodeKind
+import com.unrealvision.core.start.Access
+import com.unrealvision.core.start.AccessFacts
+import com.unrealvision.core.start.Fault
+import com.unrealvision.core.start.Grant
+import com.unrealvision.core.start.Situation
+import com.unrealvision.core.start.StartMove
+import com.unrealvision.core.start.StartState
+import com.unrealvision.core.start.Words
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.PcLink
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
+import com.unrealvision.ui.PhonePage
 import com.unrealvision.ui.Ui
-import com.unrealvision.ui.title
-import kotlin.math.roundToInt
+import com.unrealvision.ui.spread
+import com.unrealvision.vr.VrPlayback
 
 /**
- * Entry point: shows what is connected and which permissions are in place, offers a button for
- * each missing piece, and starts the session.
+ * The first page: one picture that says how things stand, with the one button that makes sense
+ * now, and below it the ways to everything else. The page is built once; what changes is bound to
+ * it, see [StartState].
  */
 class MainActivity : Activity() {
-    private enum class Level { OK, OPTIONAL, MISSING, INFO }
-
     private lateinit var ui: Ui
-    private lateinit var column: LinearLayout
-    private val sessionListener: () -> Unit = { rebuild() }
-    private val privilegedListener: () -> Unit = { rebuild() }
+    private lateinit var page: PhonePage
+    private lateinit var hero: HeroView
+    private lateinit var words: Settling
+    private lateinit var headline: TextView
+    private lateinit var line: TextView
+    private lateinit var button: StartButton
+    private lateinit var second: TextView
+    private lateinit var saying: Swap
+    private lateinit var telling: Swap
+    private lateinit var offering: Swap
+    private lateinit var faultRow: LinearLayout
+    private lateinit var faultTitle: TextView
+    private lateinit var faultAction: TextView
+    private lateinit var faultSwap: Swap
+    private lateinit var screens: Tile
+    private lateinit var cinema: Tile
+    private lateinit var computer: Tile
+    private lateinit var desk: DeskPicture
+    private lateinit var wifi: WifiWatch
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val listener: () -> Unit = { refresh() }
+    private val later = Runnable { refresh() }
+    private val takeOver = Runnable { if (VisionSession.active) open(ControllerActivity::class.java) }
+    private var state: StartState? = null
+    private var fault: Fault? = null
+
+    /** The desktop that would come back; read when the page comes to the front. */
+    private var saved: Workspace? = null
+
+    /** What the session showed last, and when it was seen to be over. */
+    private var openNames: List<String> = emptyList()
+    private var wasRunning = false
+    private var endedAt = NEVER
+
+    /** Since when nothing has been heard of the access, neither good nor bad. */
+    private var silentSince = NEVER
+
+    /** The glasses were just plugged in, which is what brought the app up. */
+    private var plugged = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_UnrealVision)
         super.onCreate(savedInstanceState)
+        VisionSession.init(this)
         ui = Ui.forPhone(this)
-        column = ui.column()
-        column.setPadding(ui.dp(D.SPACE), ui.dp(D.INSET), ui.dp(D.SPACE), ui.dp(D.END))
-        val scroll = ScrollView(this)
-        scroll.id = android.R.id.list
-        scroll.isVerticalScrollBarEnabled = false
-        scroll.addView(column)
-        ui.install(this, scroll)
+        wifi = WifiWatch(this) {
+            // The one thing that was missing after a restart of the phone.
+            if (wifi.connected && PrivilegedClient.isPaired) PrivilegedClient.ensureStarted(force = true)
+            refresh()
+        }
+        page = PhonePage(ui, "Unreal Vision")
+        page.action(R.drawable.uv_settings, "Настройки") { open(SettingsActivity::class.java) }
+        val picture = buildPicture()
+        val rest = buildRest()
+        if (ui.landscape) {
+            val halves = ui.row(Gravity.TOP)
+            halves.clipChildren = false
+            halves.addView(picture, ui.lp(0, Ui.WRAP, 1f, right = D.INSET))
+            halves.addView(rest, ui.lp(0, Ui.WRAP, 1f))
+            page.column.addView(halves, ui.lp(Ui.MATCH))
+        } else {
+            page.column.addView(picture, ui.lp(Ui.MATCH, bottom = D.INSET))
+            page.column.addView(rest, ui.lp(Ui.MATCH))
+        }
+        ui.spread(this, page)
     }
 
     override fun onStart() {
         super.onStart()
-        VisionSession.addListener(sessionListener)
-        PrivilegedClient.addListener(privilegedListener)
+        wifi.start()
+        VisionSession.addListener(listener)
+        PrivilegedClient.addListener(listener)
+        VrPlayback.addListener(listener)
+        PcLink.addListener(listener)
     }
 
     override fun onResume() {
         super.onResume()
+        saved = SavedDesk.load(this)
+        val scenery = VisionSession.prefs.scenery
+        if (hero.scenery != scenery) {
+            hero.scenery = scenery
+            page.light(scenery)
+        }
         // Reconnects to the helper process, or restarts it after a reboot (rate limited).
         PrivilegedClient.ensureStarted()
         // Attaching the glasses may have opened this activity, which grants access to them.
         if (VisionSession.usb.hasPermission()) VisionSession.usb.connect()
-        if (intent?.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             intent.action = null
+            plugged = true
             VisionSession.onGlassesPlugged()
         }
-
-        rebuild()
+        refresh()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,288 +146,294 @@ class MainActivity : Activity() {
         setIntent(intent)
     }
 
+    override fun onPause() {
+        // The user has gone somewhere else meanwhile: the remote is not to come up over that.
+        plugged = false
+        handler.removeCallbacks(takeOver)
+        super.onPause()
+    }
+
     override fun onStop() {
-        VisionSession.removeListener(sessionListener)
-        PrivilegedClient.removeListener(privilegedListener)
+        wifi.stop()
+        VisionSession.removeListener(listener)
+        PrivilegedClient.removeListener(listener)
+        VrPlayback.removeListener(listener)
+        PcLink.removeListener(listener)
+        handler.removeCallbacksAndMessages(null)
         super.onStop()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        rebuild()
-    }
+    // ------------------------------------------------------------ the picture and its words
 
-    private fun rebuild() {
-        column.removeAllViews()
-        list = null
-        val running = VisionSession.active
-        val mast = ui.row()
-        mast.addView(ui.label("Unreal Vision", D.TITLE, bold = true), ui.lp(0, Ui.WRAP, 1f))
-        mast.addView(ui.icon(R.drawable.uv_settings, "Настройки") {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        })
-        column.addView(mast, ui.lp(Ui.MATCH, left = D.TINY, bottom = D.SPACE))
-        addGlassesItem()
-
-        val launch = ui.button(if (running) "Открыть пульт" else "Начать", true, D.LEAD) { openController() }
-        column.addView(launch, ui.lp(Ui.MATCH, top = D.SPACE))
-        if (running) {
-            column.addView(ui.button("Остановить") { VisionSession.stop() }.apply { setTextColor(ui.p.DANGER) }, ui.lp(Ui.MATCH, top = D.GAP))
-        }
-
-        section("Ещё")
-        addVrItem()
-        addScreensItem()
-
-        section("Готовность")
-        addAccessItem()
-        addUsbItem()
-        addAccessibilityItem()
-        addOverlayItem()
-        addNotificationItem()
-        column.addView(
-            ui.label(
-                "Чтобы начать, хватит очков и встроенного доступа. Остальное добавляет удобства.",
-                D.CAPTION, ui.p.TEXT_DIM,
-            ),
-            ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT, left = D.SPACE, right = D.SPACE),
-        )
-    }
-
-    /** The card the next rows go on. */
-    private var list: LinearLayout? = null
-
-    private fun section(title: String) {
-        list = null
-        column.addView(ui.label(title, D.HEAD, bold = true), ui.lp(Ui.MATCH, left = D.TINY, top = D.SECTION, bottom = D.INSET))
-    }
-
-    private fun openController() {
-        startActivity(Intent(this, ControllerActivity::class.java))
-    }
-
-    // ------------------------------------------------------------ checklist
-
-    private fun addGlassesItem() {
-        val display = VisionSession.glassesDisplay
-        if (display == null) {
-            item(
-                Level.MISSING, GLASSES,
-                "Вставьте кабель очков в USB-C телефона. Подойдёт порт, который умеет выводить видео.",
-            )
-        } else {
-            val size = VisionSession.displaySize
-            item(
-                Level.OK, GLASSES,
-                "${size.width}×${size.height}, ${VisionSession.displayRefreshRate.roundToInt()} Гц",
-            )
-        }
-    }
-
-    private fun addUsbItem() {
-        val usb = VisionSession.usb
-        when {
-            usb.isConnected -> {
-                val details = listOfNotNull(
-                    usb.productName,
-                    usb.firmware?.takeIf { it.isNotEmpty() }?.let { "прошивка $it" },
-                    usb.displayMode?.let { "${it.width}×${it.height} @ ${it.refreshRate} Гц" },
-                )
-                item(Level.OK, "Связь с очками", details.joinToString(", "))
-            }
-            !usb.isPresent -> item(
-                Level.INFO, "Связь с очками",
-                "Появится, когда очки подключены: 120 Гц, объём и повороты головы.",
-            )
-            usb.hasPermission() -> item(Level.OPTIONAL, "Связь с очками", "Доступ есть, подключение…", "Подключить") {
-                usb.connect()
-            }
-            else -> item(
-                Level.OPTIONAL, "Связь с очками",
-                "Для 120 Гц, объёма и поворотов головы.", "Разрешить",
-            ) { usb.requestPermission() }
-        }
-    }
-
-    private fun addAccessItem() {
-        val title = ACCESS_TITLE
-        val open = { startActivity(Intent(this, AccessSetupActivity::class.java)) }
-        when (PrivilegedClient.state) {
-            PrivilegedClient.State.READY -> if (PrivilegedClient.isUsbDebuggingOn) {
-                item(
-                    Level.OK, title,
-                    "Работает.",
-                    "Подробнее", open,
-                )
-            } else {
-                item(
-                    Level.OPTIONAL, title,
-                    "Работает, но без «Отладки по USB» пропадёт вместе с Wi‑Fi.",
-                    "Исправить", open,
-                )
-            }
-            PrivilegedClient.State.STARTING -> item(Level.OPTIONAL, title, "Запуск служебного процесса…", "Журнал", open)
-            PrivilegedClient.State.STOPPED -> item(
-                Level.OPTIONAL, title,
-                PrivilegedClient.lastError ?: "Настроен, но не запущен. Так бывает после перезагрузки.",
-                "Открыть", open,
-            )
-            PrivilegedClient.State.UNPAIRED -> item(
-                Level.OPTIONAL, title,
-                PrivilegedClient.lastError
-                    ?: "Открывает приложения в окнах. Настраивается один раз, без компьютера.",
-                "Настроить", open,
-            )
-        }
-    }
-
-    private fun addScreensItem() {
-        val preset = VisionSession.windows.desk.preset
-        item(
-            Level.INFO, "Экраны",
-            if (VisionSession.active) "Сейчас: ${preset?.title?.lowercase() ?: "своя расстановка"}"
-            else "До шести экранов вокруг вас, и окна между ними.",
-            "Выбрать",
-        ) { startActivity(Intent(this, ScreensActivity::class.java)) }
-    }
-
-    private fun addVrItem() {
-        val playing = com.unrealvision.vr.VrPlayback.active
-        item(
-            if (playing) Level.OK else Level.INFO, "VR-плеер",
-            if (playing) "Играет: ${com.unrealvision.vr.VrPlayback.title}"
-            else "3D-фильмы, видео 360° и VR180 — оглядывайтесь.",
-            if (playing) "Пульт" else "Открыть",
-        ) { startActivity(Intent(this, VrPlayerActivity::class.java)) }
-    }
-
-    private fun addAccessibilityItem() {
-        if (VisionAccessibilityService.instance != null) {
-            item(
-                Level.OK, "Специальные возможности",
-                "Кнопки громкости и мышь управляют курсором.",
-            )
-        } else {
-            item(
-                Level.OPTIONAL, "Специальные возможности",
-                "Для мыши и кнопок громкости. Если Android не даёт включить: «О приложении» → ⋮ → разрешить настройки с ограниченным доступом.",
-                "Включить",
-            ) { startSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-    }
-
-    private fun addOverlayItem() {
-        if (Settings.canDrawOverlays(this)) {
-            item(Level.OK, "Поверх приложений", "Курсор виден и в прямом выводе.")
-        } else {
-            item(
-                Level.OPTIONAL, "Поверх приложений",
-                "Чтобы курсор был виден в прямом выводе.",
-                "Разрешить",
-            ) {
-                startSafely(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            }
-        }
-    }
-
-    private fun addNotificationItem() {
-        if (Build.VERSION.SDK_INT < 33) return
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-        item(
-            Level.OPTIONAL, "Уведомления",
-            "Быстрый возврат к пульту и включение экрана.", "Разрешить",
-        ) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) }
-    }
-
-    /**
-     * A row: what it is, how it stands, and what a tap on it does. Things that are in place are
-     * only ticked off; whatever wants doing says so on the right.
-     */
-    private fun item(level: Level, title: String, text: String, actionText: String? = null, action: (() -> Unit)? = null) {
-        if (title == GLASSES) {
-            addHero(level == Level.OK, text)
-            return
-        }
-        val card = list ?: ui.column().also {
-            it.background = ui.rounded(ui.p.CARD, D.PLATE)
-            column.addView(it, ui.lp(Ui.MATCH))
-            list = it
-        }
-        if (card.childCount > 0) card.addView(ui.rule(), LinearLayout.LayoutParams(Ui.MATCH, 1).also { it.leftMargin = ui.dp(62) })
-        val row = ui.row()
-        ui.pad(row, D.SPACE, D.INSET)
-        val (icon, tint) = BADGES[title] ?: (R.drawable.uv_info to 0xFF6C7486.toInt())
-        row.addView(ui.badge(icon, tint), ui.lp(32, 32))
-        val words = ui.column()
-        words.addView(ui.label(title, D.BODY, bold = true))
-        // What is in order needs no explanation.
-        val settled = level == Level.OK && title != ACCESS_TITLE
-        words.addView(ui.label(text, D.CAPTION, ui.p.TEXT_DIM).also { if (settled) it.maxLines = 2 }, ui.lp(Ui.MATCH, top = D.FINE))
-        row.addView(words, ui.lp(0, Ui.WRAP, 1f, left = D.OFFSET, right = D.GAP))
-        if (level == Level.OK || action == null) {
-            val mark = ImageView(this)
-            val (symbol, color) = when (level) {
-                Level.OK -> R.drawable.uv_check to ui.p.OK
-                Level.MISSING -> R.drawable.uv_warning to ui.p.DANGER
-                else -> R.drawable.uv_minus to ui.p.TEXT_FAINT
-            }
-            mark.setImageDrawable(ui.glyph(symbol, color, 18))
-            row.addView(mark)
-        } else if (level == Level.INFO) {
-            val arrow = ImageView(this)
-            arrow.setImageDrawable(ui.glyph(R.drawable.uv_forward, ui.p.TEXT_FAINT, 14))
-            row.addView(arrow)
-        } else {
-            row.addView(ui.label(actionText ?: "", D.SMALL, ui.p.ACCENT, bold = true))
-        }
-        if (action != null) {
-            row.contentDescription = "$title. $text"
-            row.background = ui.pressable(0, ui.p.CARD_PRESSED, D.PLATE)
-            ui.action(row, action)
-        }
-        card.addView(row, ui.lp(Ui.MATCH))
-    }
-
-    private fun addHero(connected: Boolean, text: String) {
+    private fun buildPicture(): View {
         val plate = FrameLayout(this)
         plate.clipToOutline = true
-        plate.background = ui.rounded(0xFF0E0B18.toInt(), D.WINDOW)
-        val hero = ui.dp(if (ui.short) D.HERO_LOW else D.HERO)
-        plate.addView(HeroView(this, ui), FrameLayout.LayoutParams(Ui.MATCH, hero + ui.dp(104)))
-        val words = ui.column()
-        ui.pad(words, D.GUTTER, D.SPACE)
-        val headline = ui.label(if (connected) "Очки подключены" else "Подключите очки", D.LEAD, Palette.WHITE, bold = true)
-        headline.setCompoundDrawables(ui.glyph(if (connected) R.drawable.uv_check else R.drawable.uv_glasses, if (connected) Palette.night.OK else Palette.WHITE, 20), null, null, null)
-        headline.compoundDrawablePadding = ui.dp(D.GAP)
-        words.addView(headline)
-        words.addView(ui.label(text, D.SMALL, 0xCCFFFFFF.toInt()), ui.lp(Ui.MATCH, top = D.TINY))
-        plate.addView(words, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, android.view.Gravity.BOTTOM))
-        column.addView(plate, ui.lp(Ui.MATCH))
+        plate.background = ui.rounded(0xFF10121C.toInt(), D.END.toFloat())
+        hero = HeroView(ui, VisionSession.prefs.scenery)
+        plate.addView(hero, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+
+        words = object : Settling(ui) {
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                hero.wordsTop = headline.top
+            }
+        }
+        words.gravity = Gravity.BOTTOM
+        // The picture keeps its room when the words need more of it: the card grows.
+        val room = if (ui.short) 120 else 190
+        words.setPadding(ui.dp(D.GUTTER), ui.dp(room), ui.dp(D.GUTTER), ui.dp(D.GUTTER))
+        headline = ui.label("", D.SECTION.toFloat(), Palette.WHITE, bold = true)
+        line = ui.label("", D.SMALL, 0xCCFFFFFF.toInt())
+        words.addView(headline, ui.lp(Ui.MATCH))
+        words.addView(line, ui.lp(Ui.MATCH, top = D.DENSE))
+        button = StartButton(ui) { state?.button?.let { act(it) } }
+        words.addView(button, ui.lp(Ui.MATCH, top = D.GUTTER))
+        second = ui.label("", D.SMALL, Palette.WHITE, bold = true)
+        second.gravity = Gravity.CENTER
+        ui.action(second) { state?.second?.let { act(it) } }
+        second.minimumHeight = ui.dp(48)
+        give(second)
+        words.addView(second, ui.lp(Ui.MATCH, top = D.TINY))
+        saying = Swap(headline)
+        telling = Swap(line)
+        offering = Swap(second)
+        plate.addView(words, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        words.minimumHeight = ui.dp(if (ui.short) 250 else (resources.configuration.screenHeightDp / 2).coerceIn(380, 470))
+        return plate
     }
 
-    private fun openUrl(url: String) = startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    private fun say(next: StartState) {
+        val before = state
+        state = next
+        hero.light(next.lit)
+        saying.text(headline, next.title)
+        telling.text(line, next.line)
+        if (next.button != null || next.busy) button.show(next.button?.title.orEmpty(), next.busy)
+        button.visibility = if (next.button != null || next.busy) View.VISIBLE else View.GONE
+        next.second?.let { offering.text(second, it.title) }
+        second.visibility = if (next.second != null) View.VISIBLE else View.GONE
+        if (before == null || before.title != next.title) headline.announceForAccessibility("${next.title}. ${next.line}")
+    }
 
-    private fun startSafely(intent: Intent) {
+    // ------------------------------------------------------------ what lies below
+
+    private fun buildRest(): View {
+        val rest = Settling(ui)
+        faultRow = ui.row()
+        faultRow.background = ui.card(D.PLATE)
+        ui.pad(faultRow, D.SPACE, D.GAP)
+        val sign = ImageView(this)
+        sign.setImageDrawable(ui.glyph(R.drawable.uv_warning, ui.p.WARN, 22))
+        faultRow.addView(sign)
+        faultTitle = ui.label("", D.SMALL, bold = true)
+        faultRow.addView(faultTitle, ui.lp(0, Ui.WRAP, 1f, left = D.INSET, right = D.INSET))
+        faultAction = ui.label("", D.SMALL, ui.p.ACCENT, bold = true)
+        faultRow.addView(faultAction)
+        ui.action(faultRow) { fault?.let { mend(it) } }
+        faultRow.minimumHeight = ui.dp(56)
+        faultRow.visibility = View.GONE
+        faultSwap = Swap(faultRow)
+        give(faultRow)
+        rest.addView(faultRow, ui.lp(Ui.MATCH, bottom = D.INSET))
+
+        desk = DeskPicture(ui)
+        screens = Tile("Экраны", null) { open(ScreensActivity::class.java) }
+        rest.addView(screens.wide(desk), ui.lp(Ui.MATCH, bottom = D.INSET))
+        cinema = Tile("Кино и VR", R.drawable.uv_film) { open(VrPlayerActivity::class.java) }
+        computer = Tile("Компьютер", R.drawable.uv_computer) { open(PcActivity::class.java) }
+        val pair = ui.row(Gravity.TOP)
+        pair.clipChildren = false
+        pair.addView(cinema.upright(), ui.lp(0, Ui.MATCH, 1f, right = D.INSET))
+        pair.addView(computer.upright(), ui.lp(0, Ui.MATCH, 1f))
+        rest.addView(pair, ui.lp(Ui.MATCH))
+        return rest
+    }
+
+    /** A card that leads somewhere, with a line on how things stand there. */
+    private inner class Tile(private val name: String, private val icon: Int?, private val open: () -> Unit) {
+        private val hint = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
+        private val swap = Swap(hint)
+        private lateinit var card: LinearLayout
+
+        private fun card(row: Boolean): LinearLayout = (if (row) ui.row() else ui.column()).also {
+            it.background = ui.card(24f)
+            ui.pad(it, D.SPACE)
+            ui.action(it, open)
+            give(it)
+            card = it
+        }
+
+        fun wide(picture: View): View = card(row = true).also {
+            it.addView(texts(), ui.lp(0, Ui.WRAP, 1f, right = D.SPACE))
+            it.addView(picture, ui.lp(148, 72))
+        }
+
+        fun upright(): View = card(row = false).also {
+            icon?.let { id -> it.addView(ui.mark(id), ui.lp(40, 40, bottom = D.INSET)) }
+            it.addView(texts(), ui.lp(Ui.MATCH))
+        }
+
+        private fun texts(): View = ui.column().also {
+            it.addView(ui.label(name, D.LEAD, bold = true))
+            it.addView(hint, ui.lp(Ui.MATCH, top = D.TINY))
+        }
+
+        fun say(text: String) {
+            swap.text(hint, text)
+            card.contentDescription = "$name. $text"
+        }
+    }
+
+    // ------------------------------------------------------------ how things stand
+
+    private fun refresh() {
+        val now = SystemClock.uptimeMillis()
+        val running = VisionSession.active
+        if (running) {
+            val windows = VisionSession.windows
+            openNames = (listOfNotNull(windows.focused) + windows.windows.filter { it !== windows.focused }).map { it.title.ifEmpty { "Окно" } }
+        } else if (wasRunning) {
+            endedAt = now
+            saved = SavedDesk.load(this)
+        }
+        wasRunning = running
+        val ended = endedAt != NEVER && now - endedAt < StartState.ENDED_MS
+        val comesBack = VisionSession.prefs.restoreDesk
+        val coming = saved?.takeIf { comesBack }?.let { desk ->
+            val front = desk.windows.getOrNull(desk.focused)
+            (listOfNotNull(front) + desk.windows.asReversed().filter { it !== front }).map { it.title.ifEmpty { "Окно" } }
+        }.orEmpty()
+
+        val access = access(now)
+        say(
+            StartState.of(
+                Situation(
+                    access, glasses = VisionSession.glassesDisplay != null, running = running, ended = ended,
+                    windows = if (running || ended && comesBack) openNames else coming, autoStart = VisionSession.prefs.autoStart,
+                    reason = PrivilegedClient.lastError,
+                ),
+            ),
+        )
+        show(Fault.worst(faults(access, running)))
+        sayWhatIsBelow(running)
+
+        handler.removeCallbacks(later)
+        if (ended) handler.postDelayed(later, endedAt + StartState.ENDED_MS - now)
+        else if (silentSince != NEVER) handler.postDelayed(later, SILENCE_MS)
+        if (plugged && running) {
+            // The picture lights up first, then the phone becomes the remote.
+            plugged = false
+            handler.postDelayed(takeOver, LIGHT_UP_MS)
+        }
+    }
+
+    private fun access(now: Long): Access {
+        val client = PrivilegedClient
+        val silent = client.state == PrivilegedClient.State.STOPPED && client.lastError == null && !client.stoppedByUser
+        if (!silent) silentSince = NEVER else if (silentSince == NEVER) silentSince = now
+        return AccessFacts(
+            ready = client.isReady, starting = client.state == PrivilegedClient.State.STARTING, paired = client.isPaired,
+            workedOnce = client.canStartAlone, stoppedByUser = client.stoppedByUser, wifi = wifi.connected,
+            reachable = client.localPortSeen, failed = client.lastError != null, overdue = silent && now - silentSince >= SILENCE_MS,
+        ).access
+    }
+
+    private fun faults(access: Access, running: Boolean): Set<Fault> {
+        val found = HashSet<Fault>()
+        val usb = VisionSession.usb
+        val prefs = VisionSession.prefs
+        if (running && access != Access.READY && access != Access.STARTING) found += Fault.ACCESS
+        if (usb.isPresent && !usb.isConnected && !usb.hasPermission()) found += Fault.GLASSES
+        val wanted = prefs.volumeKeysAsButtons || VisionSession.devices.devices.any { !it.taken && (it.kind == NodeKind.MOUSE || it.kind == NodeKind.TOUCHPAD) }
+        // With the right to change settings the app sees to this service by itself.
+        if (wanted && VisionAccessibilityService.instance == null && !PrivilegedClient.canStartAlone) found += Fault.CONTROLS
+        if (access == Access.READY) for (grant in AutoSetup.due(this, prefs)) found += when (grant) {
+            Grant.NOTIFICATIONS -> Fault.NOTIFICATIONS
+            Grant.OVERLAY -> Fault.OVERLAY
+        }
+        return found
+    }
+
+    private fun show(next: Fault?) {
+        if (next == fault) return
+        fault = next
+        faultRow.visibility = if (next == null) View.GONE else View.VISIBLE
+        next ?: return
+        faultSwap.to(next) {
+            faultTitle.text = next.title
+            faultAction.text = next.action
+            faultRow.contentDescription = "${next.title}. ${next.action}"
+        }
+    }
+
+    private fun sayWhatIsBelow(running: Boolean) {
+        val shown = when {
+            running -> VisionSession.windows.desk.screens
+            saved == null || !VisionSession.prefs.restoreDesk -> DeskPicture.screensOf(VisionSession.prefs.firstScreens)
+            else -> saved?.screens.orEmpty()
+        }
+        desk.screens = shown
+        screens.say(if (shown.isEmpty()) "Окна стоят сами по себе" else Words.count(shown.size, "экран", "экрана", "экранов") + (if (shown.size == 1) " перед вами" else " вокруг вас"))
+        cinema.say(if (VrPlayback.active) "Сейчас: ${VrPlayback.title.ifEmpty { "видео" }}" else "Фильмы в 3D и видео вокруг вас")
+        computer.say(if (PcLink.connected) "Подключён «${PcLink.host?.name.orEmpty()}»" else "Экран ПК в очках")
+    }
+
+    // ------------------------------------------------------------ what can be done
+
+    private fun act(move: StartMove) = when (move) {
+        StartMove.SET_UP -> open(SetupActivity::class.java)
+        StartMove.LOOK, StartMove.BEGIN, StartMove.RESUME, StartMove.REMOTE -> open(ControllerActivity::class.java)
+        StartMove.WIFI -> openSettings(Intent(Settings.Panel.ACTION_WIFI))
+        StartMove.COMPUTER -> startActivity(AccessSetupActivity.at(this, AccessSetupActivity.COMPUTER))
+        StartMove.REASON -> startActivity(AccessSetupActivity.at(this, AccessSetupActivity.JOURNAL))
+        StartMove.SWITCH_ON, StartMove.RETRY -> PrivilegedClient.ensureStarted(userInitiated = true)
+        StartMove.AFRESH -> {
+            SavedDesk.forget(this)
+            open(ControllerActivity::class.java)
+        }
+        StartMove.END -> VisionSession.stop()
+    }
+
+    private fun mend(what: Fault) {
+        when (what) {
+            Fault.ACCESS -> open(if (PrivilegedClient.isPaired) AccessSetupActivity::class.java else SetupActivity::class.java)
+            Fault.GLASSES -> VisionSession.usb.requestPermission()
+            Fault.CONTROLS -> openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Fault.OVERLAY -> allow(Grant.OVERLAY, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            Fault.NOTIFICATIONS ->
+                allow(Grant.NOTIFICATIONS, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    /** Takes [grant] itself, or leads to the [page] of the phone's settings where the user gives it. */
+    private fun allow(grant: Grant, page: Intent) {
+        val prefs = VisionSession.prefs
+        AutoSetup.give(this, prefs, listOf(grant)) {
+            if (isDestroyed) return@give
+            if (!AutoSetup.has(this, grant)) {
+                // From here on it is the user's decision, and not brought up again.
+                prefs.grantsGiven = Grant.remember(prefs.grantsGiven, listOf(grant))
+                openSettings(page)
+            }
+            refresh()
+        }
+    }
+
+    private fun open(page: Class<out Activity>) = startActivity(Intent(this, page))
+
+    private fun openSettings(intent: Intent) {
         try {
             startActivity(intent)
-        } catch (t: Throwable) {
-            VisionSession.showMessage("Не удалось открыть: ${t.message}")
+        } catch (e: android.content.ActivityNotFoundException) {
+            VisionSession.showMessage("Этой страницы настроек на телефоне нет.")
         }
     }
 
     private companion object {
-        const val ACCESS_TITLE = "Встроенный доступ"
-        const val GLASSES = "Очки"
+        const val NEVER = -1L
 
-        /** The symbol and colour each row is known by. */
-        val BADGES = mapOf(
-            "VR-плеер" to (R.drawable.uv_headset to 0xFFE0457B.toInt()),
-            "Экраны" to (R.drawable.uv_displays to 0xFF4B7BFF.toInt()),
-            ACCESS_TITLE to (R.drawable.uv_shield to 0xFF2BB673.toInt()),
-            "Связь с очками" to (R.drawable.uv_plug to 0xFFFF8A34.toInt()),
-            "Специальные возможности" to (R.drawable.uv_air to 0xFF7A6BF2.toInt()),
-            "Поверх приложений" to (R.drawable.uv_stack to 0xFF14A8C4.toInt()),
-            "Уведомления" to (R.drawable.uv_info to 0xFFE5534B.toInt()),
-        )
+        /** Finding a helper that runs already takes no longer. */
+        const val SILENCE_MS = 6_000L
+        const val LIGHT_UP_MS = 900L
     }
 }

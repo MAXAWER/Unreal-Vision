@@ -86,7 +86,7 @@ object VrPlayback {
 
             override fun onPlayerError(failure: PlaybackException) {
                 Log.w(TAG, "VR playback failed", failure)
-                error = "Не удалось воспроизвести: ${failure.errorCodeName}"
+                error = "Это видео не открывается. Попробуйте другое."
                 notifyListeners()
             }
         })

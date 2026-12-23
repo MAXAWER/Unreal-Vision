@@ -19,6 +19,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
 import com.unrealvision.R
+import com.unrealvision.Scenery
 import com.unrealvision.core.motion.Feel
 import com.unrealvision.core.motion.Spring
 import com.unrealvision.session.VisionSession
@@ -28,11 +29,12 @@ import kotlin.math.abs
 /**
  * A page of the phone. Its large title scrolls away with the rest and comes back small, in a
  * capsule of glass that floats over the page together with the round buttons beside it. What the
- * page shows goes into [column]; [leave] makes a way back at its left.
+ * page shows goes into [column]; [leave] makes a way back at its left. The first page of all has
+ * none, and its title stands in one line with the buttons.
  */
 @SuppressLint("ViewConstructor")
 class PhonePage private constructor(
-    private val ui: Ui, title: String, leave: (() -> Unit)?, private val scroll: ScrollView,
+    private val ui: Ui, title: String, private val leave: (() -> Unit)?, private val scroll: ScrollView,
 ) : GlassFrame(ui.context, scroll, ui.p === Palette.day, ui.density) {
     constructor(ui: Ui, title: String, leave: (() -> Unit)? = null) : this(ui, title, leave, ScrollView(ui.context))
 
@@ -54,6 +56,10 @@ class PhonePage private constructor(
         scroll.clipChildren = false
         column.clipChildren = false
         column.addView(large, ui.lp(Ui.MATCH, left = D.TINY, bottom = D.SPACE))
+        if (leave == null) {
+            large.gravity = Gravity.CENTER_VERTICAL
+            large.minimumHeight = ui.dp(ROUND)
+        }
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         scroll.setOnScrollChangeListener { _, _, y, _, _ -> shown.on(y > large.bottom - column.paddingTop + ui.dp(D.GAP)) }
 
@@ -71,6 +77,13 @@ class PhonePage private constructor(
             settle(insets)
             insets
         }
+    }
+
+    /** The light the page lies on, after the user has chosen other surroundings while it was not in front. */
+    fun light(scenery: Scenery) {
+        val day = ui.p === Palette.day
+        ground = Ambient(day, scenery).also { it.setBounds(0, 0, width, height) }
+        background = Ambient(day, scenery)
     }
 
     /** A round button of glass at the right end of the head. */
@@ -98,7 +111,7 @@ class PhonePage private constructor(
     /** The page reaches behind the system's bars; what is on it keeps clear of them. */
     private fun place(width: Int) {
         val side = maxOf(sideInset + ui.dp(D.GUTTER), (width - ui.dp(D.READING)) / 2)
-        val top = topInset + ui.dp(ROUND + D.INSET + D.SPACE)
+        val top = topInset + ui.dp(if (leave == null) D.GAP else ROUND + D.INSET + D.SPACE)
         val bottom = bottomInset + ui.dp(D.END)
         if (column.paddingLeft != side || column.paddingTop != top || column.paddingBottom != bottom) column.setPadding(side, top, side, bottom)
         scroll.setFadingEdgeLength(topInset + ui.dp(D.GAP))
@@ -116,7 +129,7 @@ class PhonePage private constructor(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean = !leaving && super.dispatchTouchEvent(event)
 
     private companion object {
-        const val ROUND = 46
+        const val ROUND = 48
     }
 }
 

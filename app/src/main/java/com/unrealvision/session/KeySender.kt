@@ -3,6 +3,7 @@ package com.unrealvision.session
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -88,6 +89,36 @@ class KeySender(context: Context) {
         return true
     }
 
+    /**
+     * What is being typed on the phone, passed on while it is typed: [erase] characters go, then
+     * [add] comes. Since Android 14 a window's display keeps a focus of its own ([ownFocus]), so the
+     * phone's keyboard stays with the phone's field meanwhile. Letters a keyboard has are typed,
+     * others are pasted.
+     */
+    fun edit(displayId: Int, erase: Int, add: String, ownFocus: Boolean) {
+        handler.post {
+            call { service ->
+                fun press(code: Int) {
+                    val now = SystemClock.uptimeMillis()
+                    for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                        service.injectKey(KeyEvent(now, now, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD), displayId)
+                    }
+                }
+                if (!ownFocus || Build.VERSION.SDK_INT < 34) service.focusDisplay(displayId)
+                repeat(erase) { press(KeyEvent.KEYCODE_DEL) }
+                val strokes = if (add.isEmpty()) null else KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(add.toCharArray())
+                if (strokes != null) {
+                    for (stroke in strokes) service.injectKey(stroke, displayId)
+                } else if (add.isNotEmpty()) {
+                    app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", add))
+                    press(KeyEvent.KEYCODE_PASTE)
+                    // The app reads it when it gets to the key; the next word must not be there yet.
+                    Thread.sleep(PASTE_MS)
+                }
+            }
+        }
+    }
+
     /** The session ends: nothing is to be typed into any more. */
     fun stop() {
         followed = NOWHERE
@@ -100,5 +131,6 @@ class KeySender(context: Context) {
         const val NOWHERE = -1
         const val SETTLE_MS = 50L
         const val CHECK_MS = 1500L
+        const val PASTE_MS = 80L
     }
 }
