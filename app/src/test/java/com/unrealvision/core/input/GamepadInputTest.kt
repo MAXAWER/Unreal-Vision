@@ -112,6 +112,24 @@ class GamepadInputTest {
     }
 
     @Test
+    fun `a stick whose way back was lost does not run on when something else is reported`() {
+        pad.report(abs(Ev.ABS_X) to 65535)
+        pad.release()
+        pad.report(abs(Ev.ABS_GAS) to 1023)
+        assertFalse(pad.busy)
+        assertEquals("and a trigger nobody has heard of is not pulled", listOf("press PRIMARY"), seen.take())
+        pad.report(abs(Ev.ABS_X) to 65535)
+        assertTrue(pad.busy)
+    }
+
+    @Test
+    fun `after losing reports the directional pad works as before`() {
+        pad.release()
+        pad.report(abs(Ev.ABS_HAT0Y) to -1)
+        assertEquals(listOf("KEY 19"), seen.take())
+    }
+
+    @Test
     fun `a pad whose triggers rest half way has them in the wrong place`() {
         val half = AbsInfo(128, 0, 255, 15)
         val axes = listOf(Ev.ABS_X, Ev.ABS_Y, Ev.ABS_Z, Ev.ABS_RZ, Ev.ABS_RX, Ev.ABS_RY)

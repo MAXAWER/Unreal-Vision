@@ -69,7 +69,12 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
 
     /** Asks once what the phone can recognise, so that the first [start] need not wait for it. */
     fun prepare() {
-        if (!prefs.voice || onDevice != null || Build.VERSION.SDK_INT < 33) return
+        if (!prefs.voice) {
+            // Switched off: that counts at once, also for what is being said.
+            release()
+            return
+        }
+        if (onDevice != null || Build.VERSION.SDK_INT < 33) return
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
             onDevice = false
             note("распознавания на самом телефоне нет, есть обычное: ${SpeechRecognizer.isRecognitionAvailable(app)}")
@@ -122,7 +127,7 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
         val hindrance = when {
             !prefs.voice -> "Голос выключен. Включите его в настройках управления."
             app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
-                "Нет разрешения на микрофон. Его спросят, если включить голос в настройках."
+                NO_MICROPHONE
             onDevice != true && !SpeechRecognizer.isRecognitionAvailable(app) -> "На телефоне нет распознавания речи."
             else -> null
         }
@@ -201,21 +206,29 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
 
         override fun onError(error: Int) {
             if (!current) return
+            var trouble: String? = null
             when (error) {
                 // Nothing was said, or nothing that makes words: no fault of anybody.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {}
                 ERROR_LANGUAGE_NOT_SUPPORTED, ERROR_LANGUAGE_UNAVAILABLE -> {
                     note("${if (onDevice == true) "на телефоне" else "обычное распознавание"}: нет $LANGUAGE (ошибка $error)")
-                    if (onDevice == true) onDevice = false else complain("Распознавание не знает русского языка. Скачайте его в настройках голосового ввода телефона.")
+                    if (onDevice == true) onDevice = false else trouble = "Распознавание не знает русского языка. Скачайте его в настройках голосового ввода телефона."
                 }
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
                     note("нет связи (ошибка $error)")
-                    complain("Распознавание речи этого телефона не работает без интернета.")
+                    trouble = "Распознавание речи этого телефона не работает без интернета."
+                }
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    val allowed = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                    note("микрофон не дали (ошибка $error), разрешение ${if (allowed) "есть" else "нет"}")
+                    trouble = if (allowed) "Телефон не дал включить микрофон." else NO_MICROPHONE
                 }
                 else -> note("ошибка $error")
             }
             finish(heard, used = false)
             drop()
+            // Last, or "not understood" would cover it.
+            trouble?.let { complain(it) }
         }
 
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -256,6 +269,8 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
     }
 
     private fun open(name: String, said: String) = AppRepository.load(app) { apps ->
+        // The apps may take a while to be read, and the session may have ended meanwhile.
+        if (!listening) return@load
         val found = apps.getOrNull(AppNames.find(name, apps.map { it.label }))
         // "Open the window, please" is no app but may well be something to type.
         val used = if (found != null) {
@@ -278,6 +293,7 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
     private companion object {
         const val LANGUAGE = "ru-RU"
         const val LIMIT_MS = 20_000L
+        const val NO_MICROPHONE = "Нет разрешения на микрофон. Выключите голос в настройках и включите снова: телефон его спросит."
 
         // SpeechRecognizer has names for these from Android 12 on.
         const val ERROR_LANGUAGE_NOT_SUPPORTED = 12

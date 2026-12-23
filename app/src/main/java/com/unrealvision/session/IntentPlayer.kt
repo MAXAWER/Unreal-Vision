@@ -9,10 +9,16 @@ class IntentPlayer(private val handler: Handler, private val sink: IntentSink) {
     private val steps = ArrayDeque<() -> Unit>()
     private val next = Runnable { step() }
 
+    /** The button this has pressed and not let go yet. */
+    private var held: PointerButton? = null
+
     fun click(button: PointerButton, times: Int = 1) {
         repeat(times) {
-            steps += { sink.press(button) }
-            steps += { sink.release(button) }
+            steps += {
+                held = button
+                sink.press(button)
+            }
+            steps += { letGo() }
         }
         begin()
     }
@@ -37,7 +43,13 @@ class IntentPlayer(private val handler: Handler, private val sink: IntentSink) {
     fun stop() {
         handler.removeCallbacks(next)
         steps.clear()
-        for (button in PointerButton.entries) sink.release(button)
+        letGo()
+    }
+
+    /** What a hand holds meanwhile is none of our business. */
+    private fun letGo() {
+        held?.let { sink.release(it) }
+        held = null
     }
 
     private companion object {

@@ -149,7 +149,6 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
     /** Scratch for [Host.constrainCursor]. */
     private val constrained = FloatArray(2)
 
-
     /** A scroll or a pinch is under way: fingers on the touchpad, a wheel, a button that scrolls. */
     val gesturing: Boolean get() = scrolling || pinching || wheeling
 
@@ -255,7 +254,6 @@ class CursorEngine(private val prefs: Prefs, private val host: Host) : TouchpadG
             y = toY.coerceIn(bounds.top.toFloat(), bounds.bottom - 1f)
         }
     }
-
 
     /**
      * Says where a pointer that knows where it points (the head) points right now, to be called

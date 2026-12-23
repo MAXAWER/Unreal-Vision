@@ -131,7 +131,7 @@ class StickCurve(var deadZone: Float = 0.14f, var exponent: Float = 2.2f, var li
 }
 
 /** A gamepad that steers the desktop: left stick points, right stick scrolls, buttons act. */
-class GamepadInput(node: InputNode, private val sink: IntentSink) {
+class GamepadInput(private val node: InputNode, private val sink: IntentSink) {
     private val layout = PadLayout.of(node)
     private val held = HashSet<PadButton>()
     private val axis = HashMap<Int, Int>()
@@ -171,13 +171,13 @@ class GamepadInput(node: InputNode, private val sink: IntentSink) {
         val r = layout.triggerR()
         if (l >= 0) {
             val seen = (0 until count).count { ids[it] == Ev.id(Ev.ABS, l) || ids[it] == Ev.id(Ev.ABS, r) }
-            if (seen == 2) layout.checkTriggers(axis[l] ?: 0, axis[r] ?: 0)
-            trigger(PadButton.LT, layout.trigger(layout.triggerL(), axis[layout.triggerL()] ?: 0))
-            trigger(PadButton.RT, layout.trigger(layout.triggerR(), axis[layout.triggerR()] ?: 0))
+            if (seen == 2) layout.checkTriggers(place(l), place(r))
+            trigger(PadButton.LT, layout.trigger(layout.triggerL(), place(layout.triggerL())))
+            trigger(PadButton.RT, layout.trigger(layout.triggerR(), place(layout.triggerR())))
         }
         pointer.set(stick(layout.leftX()), stick(layout.leftY()))
         wheel.set(stick(layout.rightX()), stick(layout.rightY()))
-        if (Ev.ABS_HAT0X in axis) {
+        if (Ev.ABS_HAT0X in node.axes) {
             val x = axis[Ev.ABS_HAT0X] ?: 0
             val y = axis[Ev.ABS_HAT0Y] ?: 0
             button(PadButton.LEFT, x < 0)
@@ -186,6 +186,9 @@ class GamepadInput(node: InputNode, private val sink: IntentSink) {
             button(PadButton.DOWN, y > 0)
         }
     }
+
+    /** Where a trigger is; one that has not been heard of is not pulled. */
+    private fun place(trigger: Int): Int = axis[trigger] ?: node.axes[trigger]?.min ?: 0
 
     /** An axis nobody has touched yet reads 0, which for an unsigned one is not its middle. */
     private val touched = HashSet<Int>()
@@ -279,6 +282,9 @@ class GamepadInput(node: InputNode, private val sink: IntentSink) {
         pointer.set(0f, 0f)
         wheel.set(0f, 0f)
         chordFor = -1f
+        // The way back of a stick may be among what was lost, and is not reported again.
+        axis.clear()
+        touched.clear()
     }
 
     private companion object {

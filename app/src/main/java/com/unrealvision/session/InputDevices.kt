@@ -74,7 +74,10 @@ class InputDevices(
         /** Width of what the display shows, in pixels of the scene. */
         val viewWidth: Int
 
-        /** The pointer is where the user can see it. */
+        /**
+         * The pointer is on a screen the user looks at. One that only hides because nothing moved
+         * it for a while counts as well: it comes back where it was.
+         */
         val pointerInSight: Boolean
 
         /** Brings the pointer to the middle of what the user looks at. */
@@ -157,8 +160,8 @@ class InputDevices(
 
     /** Who has the pointer, and what the glasses' buttons are for, follows from what is there. */
     private fun syncHands() {
-        val pad = pads.values.any { !it.input.givenAway }
-        arbiter.handDevice = live && (mice.isNotEmpty() || pad || fallbackPointer || host.touchpadLit)
+        // A gamepad that plays is in somebody's hands, too: a nod in a game is no click.
+        arbiter.handDevice = live && (mice.isNotEmpty() || pads.isNotEmpty() || fallbackPointer || host.touchpadLit)
         val act = live && when (prefs.glassesButtons) {
             GlassesButtons.BRIGHTNESS -> false
             GlassesButtons.CONTROL -> true
@@ -330,30 +333,37 @@ class InputDevices(
     private inner class Hand(private val source: PointerArbiter.Source, private val id: Int) : IntentSink {
         private val isMouse = source == PointerArbiter.Source.MOUSE
 
-        override fun move(dx: Float, dy: Float) {
-            val now = SystemClock.uptimeMillis()
+        /** The pointer is this hand's now, also when it only presses or turns the wheel. */
+        private fun take() {
             host.pointedBy(source)
-            if (arbiter.fetchPointer(now, host.pointerInSight)) host.fetchPointer()
-            arbiter.moved(source, now)
+            arbiter.moved(source, SystemClock.uptimeMillis())
+        }
+
+        override fun move(dx: Float, dy: Float) {
+            if (arbiter.fetchPointer(SystemClock.uptimeMillis(), host.pointerInSight)) host.fetchPointer()
+            take()
             sink.move(dx, dy)
         }
 
         override fun press(button: PointerButton) {
-            if (isMouse && button == PointerButton.SECONDARY && prefs.mouseRightIsBack) sink.act(Act.BACK) else sink.press(button)
+            if (isMouse && button == PointerButton.SECONDARY && prefs.mouseRightIsBack) {
+                sink.act(Act.BACK)
+                return
+            }
+            take()
+            sink.press(button)
         }
 
         override fun release(button: PointerButton) = sink.release(button)
 
         override fun scroll(horizontal: Float, vertical: Float) {
+            take()
             val sign = if (isMouse && prefs.mouseNaturalScroll) -1f else 1f
             sink.scroll(horizontal * sign, vertical * sign)
         }
 
         override fun act(act: Act, argument: Int) {
-            if (act == Act.PAD_TO_APP) {
-                PrivilegedClient.call(Unit) { it.setNodeGrabbed(id, argument == 0) }
-                syncHands()
-            }
+            if (act == Act.PAD_TO_APP) PrivilegedClient.call(Unit) { it.setNodeGrabbed(id, argument == 0) }
             sink.act(act, argument)
         }
     }
@@ -551,11 +561,22 @@ class InputDevices(
             serviceTried = true
             switchServiceOn()
         }
+        val left = live && service == null && !serviceTried && leftToAndroid(NodeKind.MOUSE)
+        if (!left) handler.removeCallbacks(mouseLeft) else if (!handler.hasCallbacks(mouseLeft)) handler.postDelayed(mouseLeft, TAKEOVER_MS)
+    }
+
+    /** The helper has had its time to take the mouse over and did not, or there is no helper. */
+    private val mouseLeft = Runnable {
+        serviceTried = true
+        switchServiceOn()
     }
 
     private val serviceNeeded: Boolean
-        get() = hasKeyboard || prefs.volumeKeysAsButtons || prefs.voice ||
-            (prefs.externalMouse && devices.any { !it.taken && it.kind == NodeKind.TOUCHPAD })
+        get() = hasKeyboard || prefs.volumeKeysAsButtons || prefs.voice || leftToAndroid(NodeKind.TOUCHPAD)
+
+    /** There is a device of this [kind] which only the service can bring to the glasses. */
+    private fun leftToAndroid(kind: NodeKind): Boolean =
+        Build.VERSION.SDK_INT >= 34 && prefs.externalMouse && devices.any { !it.taken && it.kind == kind }
 
     /** With the right the helper gave this app there is no need to send the user to the settings. */
     private fun switchServiceOn() {
@@ -591,6 +612,9 @@ class InputDevices(
         const val FIRST_FRAME_SECONDS = 1f / 120
         const val SETTLE_MS = 300L
         const val SERVICE_CHECK_MS = 2500L
+
+        /** Finding a mouse and taking it takes the helper less than a second; starting it, a few. */
+        const val TAKEOVER_MS = 6000L
 
         val BUTTONS = listOf(
             MotionEvent.BUTTON_PRIMARY to PointerButton.PRIMARY,
