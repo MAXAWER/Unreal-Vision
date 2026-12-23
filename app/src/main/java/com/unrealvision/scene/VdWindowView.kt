@@ -135,7 +135,8 @@ class VdWindowView(
         val above = if (titled) metrics.title else 0
         margins(body, 0, below)
         margins(content, above, 0)
-        height(title, metrics.title)
+        // A little over the picture, whose own edge is ragged when it is seen at an angle.
+        height(title, metrics.title + SEAM)
         height(handle, metrics.handle)
         height(label, metrics.label)
         show(title, titled)
@@ -288,6 +289,7 @@ class VdWindowView(
 
     private companion object {
         const val PICTURE_WIDTH = 640
+        const val SEAM = 2
 
         /** The frame of the window that is being chosen, dp. */
         const val CHOSEN_DP = 4f
