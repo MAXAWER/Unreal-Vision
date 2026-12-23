@@ -21,7 +21,10 @@ class TaskWatch(private val settleMs: Long = 700L, private val startMs: Long = 9
     }
 
     private val emptySince = HashMap<Int, Long>()
-    private val sentHome = HashMap<Int, Long>()
+
+    /** The strays that were spoken of already, for as long as they stay where they are. */
+    private val sentHome = HashSet<Int>()
+    private var seatsBefore = 0
 
     /** When to look again even if nothing is said to have changed by then; null: no need. */
     var again: Long? = null
@@ -31,7 +34,10 @@ class TaskWatch(private val settleMs: Long = 700L, private val startMs: Long = 9
     fun look(seats: List<Seat>, tasks: List<TaskLine>, now: Long, standsAlone: (String) -> Boolean): List<Event> {
         val events = ArrayList<Event>()
         again = null
-        sentHome.values.removeAll { now - it > SENT_MS }
+        // With a window less there may be room now for one that had to stay.
+        if (seats.size < seatsBefore) sentHome.clear()
+        seatsBefore = seats.size
+        val astray = HashSet<Int>()
         emptySince.keys.retainAll(seats.map { it.key }.toSet())
         for (seat in seats) {
             val here = tasks.filter { it.running && it.display == seat.display }
@@ -41,7 +47,10 @@ class TaskWatch(private val settleMs: Long = 700L, private val startMs: Long = 9
                     // What an app leaves behind in its place, having gone itself, stays there.
                     (seats.any { it.packageName == task.packageName } || own != null && standsAlone(task.packageName))
             }
-            for (stray in strays) if (sentHome.put(stray.id, now) == null) events += Event.Stray(stray.id, stray.packageName)
+            for (stray in strays) {
+                astray += stray.id
+                if (sentHome.add(stray.id)) events += Event.Stray(stray.id, stray.packageName)
+            }
             if (staying.isNotEmpty()) {
                 emptySince -= seat.key
                 events += Event.Runs(seat.key, (own ?: staying.first()).id)
@@ -56,13 +65,11 @@ class TaskWatch(private val settleMs: Long = 700L, private val startMs: Long = 9
             emptySince -= seat.key
             events += Event.Left(seat.key, tasks.any { it.packageName == seat.packageName && it.running && it.visible && it.display == PHONE })
         }
+        sentHome.retainAll(astray)
         return events
     }
 
     private companion object {
         const val PHONE = 0
-
-        /** So long a task that was sent to its own window is given to get there. */
-        const val SENT_MS = 3_000L
     }
 }
