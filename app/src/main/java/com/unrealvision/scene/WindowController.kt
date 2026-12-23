@@ -31,6 +31,9 @@ class VdWindow(key: Int) : DeskWindow(key) {
     var displayId = -1
     var released = false
 
+    /** Released only because the session ended: its display stays with the helper, for the next one. */
+    var left = false
+
     /** Resolution and density of the virtual display. */
     var contentWidth = 0
     var contentHeight = 0
@@ -345,7 +348,7 @@ class WindowController(private val prefs: Prefs) {
             }
             // Closed in the meantime, or asked for once more by a helper that has gone since.
             if (window.released || window.life != life) {
-                if (id >= 0) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(id, false) })
+                if (id >= 0 && !window.left) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(id, false) })
                 return@async
             }
             window.creating = false
@@ -434,6 +437,7 @@ class WindowController(private val prefs: Prefs) {
     fun leaveAll() {
         for (window in windows) {
             window.released = true
+            window.left = true
             if (window.remote) remoteHost?.onRemoteClosed(window)
         }
         change { clear() }

@@ -227,4 +227,19 @@ class WorkspaceKeeperTest {
         assertEquals(displays.keys, windows.windows.map { it.displayId }.toSet())
         assertEquals(listOf(WindowPhase.LIVE, WindowPhase.LIVE), windows.windows.map { it.phase })
     }
+
+    @Test
+    fun `a window that was being made as the session ended is found by the next one`() {
+        begin()
+        windows.launch(AppEntry("Notes", ComponentName("a.notes", ".Main")), 0.0, 0.0)
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName("a.notes", "a.notes.Main"))
+        keeper.changed()
+        keeper.end()
+        windows.leaveAll()
+        keeper.begin()
+        keeper.putBack()
+        idle(25_000)
+        val notes = windows.windows.first { it.packageName == "a.notes" }
+        assertEquals("UnrealVision#${notes.key}", displays[notes.displayId])
+    }
 }
