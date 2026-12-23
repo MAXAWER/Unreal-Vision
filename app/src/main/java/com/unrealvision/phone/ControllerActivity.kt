@@ -177,7 +177,7 @@ class ControllerActivity : Activity() {
             keys.addView(key, if (side) ui.lp(Ui.MATCH, 0, share) else ui.lp(0, Ui.MATCH, share))
         }
         key(R.drawable.uv_back, "Назад", KeyFeel.BACK, 1f) { VisionSession.goBack() }
-        key(R.drawable.uv_home, "Дом", KeyFeel.HOME, 1.2f) { VisionSession.goHome() }
+        key(R.drawable.uv_home, "Домой", KeyFeel.HOME, 1.2f) { VisionSession.goHome() }
         key(R.drawable.uv_tasks, "Окна", KeyFeel.WINDOWS, 1f) { VisionSession.showAppSwitcher() }
 
         val above = ui.column()
@@ -606,7 +606,7 @@ class ControllerActivity : Activity() {
             "Вести двумя пальцами" to "Прокрутить",
             "Развести два пальца" to "Увеличить",
             "От края внутрь" to "Назад",
-            "Снизу вверх" to "Дом",
+            "Снизу вверх" to "Домой",
             "Снизу вверх и задержать" to "Все окна",
             "Тремя пальцами вбок" to "Другое окно",
             "Подержать три пальца" to "Погасить телефон",
