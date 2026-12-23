@@ -181,7 +181,7 @@ class AccessSetupActivity : Activity() {
 
     private fun buildLocal(): View {
         val column = ui.column()
-        local = SwitchRow(column, "Включать и без сети", "До перезагрузки телефона. Порт ${PrivilegedClient.LOCAL_PORT} будет открыт во всех его сетях.") { PrivilegedClient.localPortWanted = it }
+        local = SwitchRow(column, "Включать и без сети", "Открывает порт ${PrivilegedClient.LOCAL_PORT} во всех сетях телефона. Закроется он только с перезагрузкой.") { PrivilegedClient.localPortWanted = it }
         val port = ui.field("Порт с экрана «Отладка по Wi‑Fi»")
         port.inputType = InputType.TYPE_CLASS_NUMBER
         port.filters = arrayOf(InputFilter.LengthFilter(5))

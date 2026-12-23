@@ -12,6 +12,14 @@ class VoiceCommandsTest {
         assertEquals(Spoken.Click(PointerButton.PRIMARY, 2), VoiceCommands.parse("двойной клик"))
     }
 
+    /** An arrow of the keyboard would take a window that lies on a half to a quarter instead. */
+    @Test
+    fun `a size is asked for by its name, not step by step`() {
+        assertEquals(Spoken.Do(Act.WINDOW_SIZE, 1), VoiceCommands.parse("На весь экран"))
+        assertEquals(Spoken.Do(Act.WINDOW_SIZE, 0), VoiceCommands.parse("обычный размер"))
+        assertEquals(Spoken.Do(Act.WINDOW_SIZE, -1), VoiceCommands.parse("сверни"))
+    }
+
     @Test
     fun `an app is opened by its name`() {
         assertEquals(Spoken.Open("ютуб"), VoiceCommands.parse("Открой Ютуб"))

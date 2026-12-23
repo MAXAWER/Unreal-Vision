@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import com.unrealvision.BuildConfig
+import com.unrealvision.core.layout.Video3d
 import com.unrealvision.phone.AccessSetupActivity
 import com.unrealvision.phone.onPhone
 import com.unrealvision.privileged.PrivilegedClient
@@ -81,7 +82,7 @@ private val LICENCES = listOf(
 )
 
 internal val systemSettings = listOf(
-    Setting(SettingsPage.SYSTEM, "Доступ", "разрешение отладка права wi-fi wifi вайфай порт перезагрузка запуск не работает adb") {
+    Setting(SettingsPage.SYSTEM, "Доступ", "разрешение отладка права wi-fi wifi вайфай порт перезагрузка запуск не работает adb журнал лог") {
         form.link("Доступ", ::accessNow, hint = "Нужен, чтобы открывать окна.") {
             ui.onPhone(Intent(ui.context, AccessSetupActivity::class.java), "Доступ открыт на телефоне")
         }
@@ -91,7 +92,7 @@ internal val systemSettings = listOf(
     Setting(SettingsPage.SYSTEM, "О приложении", "версия лицензии автор") { link(SettingsPage.ABOUT, { BuildConfig.VERSION_NAME }) },
     Setting(SettingsPage.SYSTEM, "Вернуть обычные настройки", "сбросить сброс по умолчанию как было исходные") {
         form.gap()
-        form.question("Вернуть обычные настройки", "Окна, доступ и док останутся как есть.", "Вернуть") {
+        form.question("Вернуть обычные настройки", "Экраны, открытые окна, доступ и док останутся.", "Вернуть") {
             prefs.reset()
             VisionSession.showMessage("Настройки снова обычные")
         }
@@ -104,7 +105,7 @@ internal val systemSettings = listOf(
         form.readout("Частота") { if (there()) "${VisionSession.displayRefreshRate.roundToInt()} Гц" else "Пока неизвестно" }
         form.gap()
     },
-    Setting(SettingsPage.GLASSES, "Яркость очков", "светлее темнее слепит тускло") {
+    Setting(SettingsPage.GLASSES, "Яркость очков", "светлее темнее ярче темно слепит тускло подсветка") {
         form.slider(
             "Яркость очков", 0..100, 1, { "$it %" }, { ((VisionSession.glassesBrightness ?: 0f) * 100).roundToInt() },
             ready = { VisionSession.glassesBrightness != null }, why = "Нет связи",
@@ -117,11 +118,15 @@ internal val systemSettings = listOf(
     },
     Setting(SettingsPage.TROUBLE, "Двоится", "две картинки раздваивается расплывается мутно нечётко болят глаза объём 3d 3д", control = MEETING) {
         form.trouble("Двоится") {
-            if (prefs.stereoDepth) "Двигайте, пока два края не станут одним." else "«Объём» выключен, значит дело в посадке: поправьте очки на носу."
+            when {
+                prefs.video3d != Video3d.OFF -> "Включено 3D-видео. Для обычной картинки выключите 3D в меню окна."
+                prefs.stereoDepth -> "Двигайте, пока два края не станут одним."
+                else -> "«Объём» выключен, значит дело в посадке: поправьте очки на носу."
+            }
         }
         meeting("")
     },
-    Setting(SettingsPage.TROUBLE, "Дрожит", "дёргается дергаются трясется скачет прыгает рывки", control = STEADYING) {
+    Setting(SettingsPage.TROUBLE, "Дрожит", "дёргается дергаются трясется тряска скачет прыгает рывки", control = STEADYING) {
         form.trouble("Дрожит") { "Сильнее сглаживать — спокойнее, но чуть ленивее." }
         steadying("")
     },

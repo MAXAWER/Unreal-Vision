@@ -98,10 +98,10 @@ class ScreensPanel(context: Context, private val ui: Ui, titled: Boolean = !ui.p
         val room = choice.canAdd
         more.isEnabled = room
         more.alpha = if (room) 1f else 0.4f
-        val text = if (index < 0) {
-            "Сейчас по-своему: ${Words.count(choice.screens.size, "экран", "экрана", "экранов")}. Экран двигают за полоску под ним, растягивают за уголок."
-        } else {
-            "Окно берут за заголовок: к краю — половина, к углу — четверть, к верху — весь экран."
+        val text = when {
+            index < 0 -> "Сейчас по-своему: ${Words.count(choice.screens.size, "экран", "экрана", "экранов")}. Экран двигают за полоску под ним, растягивают за уголок."
+            ORDER[index] == DeskPreset.FREE -> "Окна стоят сами по себе. Окно двигают за полоску под ним, растягивают за уголок."
+            else -> "Окно берут за заголовок: к краю — половина, к углу — четверть, к верху — весь экран."
         }
         if (now.text.toString() != text) now.text = text
     }

@@ -33,6 +33,7 @@ import com.unrealvision.ui.GlassFrame
 import com.unrealvision.ui.Motion
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Ui
+import com.unrealvision.ui.settings.SettingsPage
 import com.unrealvision.ui.spread
 
 /**
@@ -275,7 +276,7 @@ class ControllerActivity : Activity() {
             VisionSession.headPointerWaiting -> "Нет связи с очками. Пока курсор ведёт палец."
             prefs.remoteVisits > VISITS_WITH_HINTS -> ""
             prefs.controlMode == ControlMode.AIR_MOUSE -> "Наводите телефон, касание нажимает"
-            prefs.controlMode == ControlMode.HEAD -> "Кивните, чтобы показать курсор"
+            prefs.controlMode == ControlMode.HEAD -> "Курсор ведёт голова, палец прокручивает"
             else -> "Палец ведёт курсор, касание нажимает"
         }
         applyDarkness(VisionSession.screenOff, VisionSession.softBlackout)
@@ -492,7 +493,7 @@ class ControllerActivity : Activity() {
         more.row(R.drawable.uv_apps, "Приложения") { open(AppsSheet(ui, frame) { VisionSession.launchApp(it) }.sheet) }
         more.row(R.drawable.uv_air, "Чем управлять", controlName(prefs.controlMode)) { showControls() }
         more.row(R.drawable.uv_voice, "Сказать", if (prefs.voice) "" else "Выключено") {
-            if (prefs.voice) VisionSession.voice.start() else startActivity(Intent(this, SettingsActivity::class.java))
+            if (prefs.voice) VisionSession.voice.start() else SettingsActivity.open(this, SettingsPage.VOICE)
         }
         more.row(R.drawable.uv_focus, "По центру") { VisionSession.recenterView() }
         more.row(R.drawable.uv_moon, "Погасить телефон") { darken() }
@@ -521,7 +522,7 @@ class ControllerActivity : Activity() {
         }
         option(ControlMode.TOUCHPAD, R.drawable.uv_air, "Палец водит курсор")
         option(ControlMode.AIR_MOUSE, R.drawable.uv_phone, "Телефон как пульт")
-        option(ControlMode.HEAD, R.drawable.uv_glasses, "Кивок нажимает")
+        option(ControlMode.HEAD, R.drawable.uv_glasses, "Курсор там, куда смотрите")
         choice.column.addView(ui.label("Жесты", D.SMALL, ui.p.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, left = D.GUTTER, top = D.GUTTER, bottom = D.GAP))
         for ((gesture, does) in GESTURES) {
             val row = ui.row(Gravity.TOP)

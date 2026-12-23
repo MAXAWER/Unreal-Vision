@@ -32,9 +32,10 @@ class SetupStepTest {
     }
 
     @Test
-    fun nobodyIsToldToPlugInWhatIsPluggedIn() {
-        assertEquals("Можно начинать.", SetupStep.afterwards(glasses = true))
-        assertTrue("Подключите" in SetupStep.afterwards(glasses = false))
+    fun theLastPageAsksForNothingThatIsThereAlready() {
+        assertEquals("Подключите очки, и всё начнётся само.", SetupStep.next(glasses = false, autoStart = true))
+        assertEquals("Подключите очки и нажмите «Начать».", SetupStep.next(glasses = false, autoStart = false))
+        assertEquals("Очки подключены, можно начинать.", SetupStep.next(glasses = true, autoStart = true))
     }
 
     // ------------------------------------------------------------ what the app gives itself

@@ -47,25 +47,25 @@ private fun Rows.directApps() {
         shown = null
         form.refresh()
     }
-    form.note("В окне они были бы чёрными. Уберите — попробуют снова.")
+    form.note("Банки и кино в окне чёрные. Уберите приложение — оно снова попробует открыться окном.")
 }
 
 private fun nameOf(packageName: String): String = AppRepository.find(packageName)?.label ?: packageName
 
 internal val moreSettings = listOf(
-    Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея греется 120 90 60 обновление", PICTURE) {
+    Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея заряд греется нагрев 120 90 60 обновление", PICTURE) {
         form.choice(
-            "Частота", listOf("120 Гц" to 120, "90 Гц" to 90, "72 Гц" to 72, "60 Гц" to 60), { prefs.refreshRate }, "Меньше — дольше батарея.",
+            "Частота", listOf("120 Гц" to 120, "90 Гц" to 90, "72 Гц" to 72, "60 Гц" to 60), { prefs.refreshRate }, "Меньше — батареи хватит дольше.",
         ) { prefs.refreshRate = it }
     },
     trembling,
     Setting(SettingsPage.MORE, "Плавность следования", "идут за мной догоняют быстро медленно", PICTURE) {
-        form.near("Плавность следования", listOf("Быстрее" to 0.15f, "Обычно" to 0.3f, "Плавнее" to 0.7f), { prefs.stabFollowTime }) {
+        form.near("Плавность следования", listOf("Быстрее" to 0.15f, "Обычно" to 0.3f, "Плавнее" to 0.7f), { prefs.stabFollowTime }, "Когда окна «Идут за мной».") {
             prefs.stabFollowTime = it.toFloat()
         }
     },
     Setting(SettingsPage.MORE, "Свободный поворот", "идут за мной сдвинуть голову стоят порог", PICTURE) {
-        form.near("Свободный поворот", listOf("Меньше" to 3, "Обычно" to 6, "Больше" to 12), { prefs.stabDeadZone }, "Насколько повернуться, чтобы окна пошли следом.") {
+        form.near("Свободный поворот", listOf("Меньше" to 3, "Обычно" to 6, "Больше" to 12), { prefs.stabDeadZone }, "Если перед вами одно окно или экран: насколько отвернуться, чтобы пошло следом.") {
             prefs.stabDeadZone = it.toInt()
         }
     },
@@ -95,8 +95,8 @@ internal val moreSettings = listOf(
         ) { prefs.pinnedEye = it }
     },
 
-    Setting(SettingsPage.MORE, "Ускорение курсора", "быстрое движение мышь тачпад", STEERING) {
-        form.toggle("Ускорение курсора", { prefs.touchpadAcceleration > 0f }, "Быстрое движение ведёт дальше.") {
+    Setting(SettingsPage.MORE, "Ускорение курсора", "быстрое движение палец тачпад", STEERING) {
+        form.toggle("Ускорение курсора", { prefs.touchpadAcceleration > 0f }, "Быстрое движение пальца ведёт дальше.") {
             prefs.touchpadAcceleration = if (it) 1f else 0f
         }
     },
@@ -172,22 +172,22 @@ internal val moreSettings = listOf(
                 spaceWindowHeight = it.height
             }
         }
-        form.gap()
+        form.note("Для окон, которые стоят сами по себе. На экране новое окно занимает всё свободное место.")
     },
     Setting(SettingsPage.MORE, "Промежуток между окнами", "расстояние рядом вплотную щель", APPS) {
-        form.near("Промежуток между окнами", listOf("Вплотную" to 0, "Обычный" to 2, "Широкий" to 5), { prefs.spaceGap }) { prefs.spaceGap = it.toInt() }
+        form.near("Промежуток между окнами", listOf("Вплотную" to 0, "Обычный" to 2, "Широкий" to 5), { prefs.spaceGap }, "И между экранами. Чтобы увидеть сразу, нажмите «Выровнять окна» в пункте управления.") { prefs.spaceGap = it.toInt() }
     },
     Setting(SettingsPage.MORE, "Открываются прямо на очках", "чёрное окно защита банк кино netflix список", APPS) {
         link(SettingsPage.DIRECT, { prefs.directApps.size.let { if (it == 0) "Нет" else "$it" } })
     },
     Setting(SettingsPage.DIRECT, "") { directApps() },
     Setting(SettingsPage.MORE, "Приложения чувствуют поворот головы", "видео 360 гироскоп датчики vr", APPS) {
-        form.toggle("Приложения чувствуют поворот головы", { prefs.headSensorsForApps }, "Для видео 360°. Опыт, работает не везде.") {
+        form.toggle("Приложения чувствуют поворот головы", { prefs.headSensorsForApps }, "Для видео 360°, в новых окнах. Опыт, работает не везде.") {
             prefs.headSensorsForApps = it
         }
     },
-    Setting(SettingsPage.MORE, "Всё прямо на очках", "без окон напрямую защищённое видео 120 игры", APPS) {
-        form.toggle("Всё прямо на очках", { prefs.windowMode == WindowMode.NATIVE }, "Без окон, зато 120 Гц и любое видео.") {
+    Setting(SettingsPage.MORE, "Всё прямо на очках", "без окон напрямую защищённое видео игры", APPS) {
+        form.toggle("Всё прямо на очках", { prefs.windowMode == WindowMode.NATIVE }, "Окон не будет, зато видно и защищённое видео.") {
             prefs.windowMode = if (it) WindowMode.NATIVE else WindowMode.SPACE
         }
     },

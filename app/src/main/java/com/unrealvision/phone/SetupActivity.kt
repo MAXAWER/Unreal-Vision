@@ -315,7 +315,7 @@ class SetupActivity : Activity() {
 
     private fun buildDone(body: Settling, text: TextView, spread: () -> Unit) {
         val due = AutoSetup.due(this, VisionSession.prefs)
-        text.text = if (due.isEmpty()) SetupStep.afterwards(VisionSession.glassesDisplay != null)
+        text.text = if (due.isEmpty()) SetupStep.next(VisionSession.glassesDisplay != null, VisionSession.prefs.autoStart)
         else "Остальное включу сам: ${due.joinToString(" и ") { it.title.lowercase() }}."
         val choices = ui.column()
         choices.background = ui.card()

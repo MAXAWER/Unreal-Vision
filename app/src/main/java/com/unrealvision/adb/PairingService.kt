@@ -131,7 +131,7 @@ class PairingService : Service() {
         var text = step.place
         when {
             step == SetupStep.DONE -> {
-                text = SetupStep.afterwards(VisionSession.glassesDisplay != null)
+                text = SetupStep.next(VisionSession.glassesDisplay != null, VisionSession.prefs.autoStart)
                 builder.setAutoCancel(true).setContentIntent(back())
             }
             Pairing.step == Pairing.Step.FAILED -> {

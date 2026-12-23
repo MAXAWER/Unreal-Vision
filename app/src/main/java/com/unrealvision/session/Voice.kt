@@ -293,7 +293,7 @@ class Voice(context: Context, private val prefs: Prefs, private val sink: Intent
     private companion object {
         const val LANGUAGE = "ru-RU"
         const val LIMIT_MS = 20_000L
-        const val NO_MICROPHONE = "Нет разрешения на микрофон. Выключите голос в настройках и включите снова: телефон его спросит."
+        const val NO_MICROPHONE = "Нет разрешения на микрофон. Включите голос в настройках ещё раз, и телефон спросит о нём."
 
         // SpeechRecognizer has names for these from Android 12 on.
         const val ERROR_LANGUAGE_NOT_SUPPORTED = 12

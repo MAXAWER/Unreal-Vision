@@ -27,6 +27,9 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     /** The row to come belongs to the one above it: no line between them. */
     private var joined = false
 
+    /** What the last [trouble] was called: a control without a name of its own is read out by it. */
+    private var about = ""
+
     init {
         // What is pressed grows a little, and the drop above a slider stands over its line.
         column.clipChildren = false
@@ -159,7 +162,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
             val mark = ImageView(ui.context)
             mark.setImageDrawable(ui.glyph(R.drawable.uv_check, ui.p.ACCENT, 20))
             row.addView(mark)
-            row.contentDescription = title
+            row.contentDescription = "$title. $hint"
             pressed(row) { set(value) }
             row to Appear(mark)
         }
@@ -215,7 +218,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
             if (done && value != get()) set(value)
         }
         control.says = { format(value(it)) }
-        control.contentDescription = title
+        control.contentDescription = title.ifEmpty { about }
         row.addView(control, ui.lp(Ui.MATCH))
         live {
             val value = get()
@@ -284,7 +287,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         val arrow = ImageView(ui.context)
         arrow.setImageDrawable(ui.glyph(R.drawable.uv_forward, ui.p.TEXT_FAINT, 14))
         row.addView(arrow, ui.lp(left = D.GAP))
-        row.contentDescription = title
+        row.contentDescription = if (hint.isEmpty()) title else "$title. $hint"
         pressed(row, run)
         live {
             val now = value()
@@ -327,6 +330,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     /** Something that went wrong, in the user's words; the row after it is what helps. */
     fun trouble(title: String, text: () -> String) {
         gap()
+        about = title
         val row = row(vertical = true)
         row.addView(ui.label(title, ui.rowSize, bold = true), ui.lp(Ui.MATCH))
         val said = ui.label("", D.SMALL, ui.p.TEXT_DIM)
