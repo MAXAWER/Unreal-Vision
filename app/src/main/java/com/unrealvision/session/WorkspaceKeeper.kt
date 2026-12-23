@@ -153,6 +153,7 @@ class WorkspaceKeeper(
         if (!running || !session.showing) return
         waiting = null
         if (saved.isEmpty) {
+            forgetPictures()
             // Nothing kept yet: the screens the user had before, or one to begin with.
             windows.change { apply(prefs.firstScreens) }
             session.onPutBack()
@@ -177,6 +178,7 @@ class WorkspaceKeeper(
             }
         }
         windows.putBack(saved.copy(windows = there, focused = focused))
+        forgetPictures()
         session.onPutBack()
         onHelper()
     }
@@ -402,6 +404,12 @@ class WorkspaceKeeper(
                 bitmap.recycle()
             }
         }
+    }
+
+    /** A new window may get the number of one that is gone, but must not show its picture. */
+    private fun forgetPictures() {
+        val kept = windows.windows.map { picture(it.key) }.toSet()
+        files.execute { pictures.listFiles()?.forEach { if (it !in kept) it.delete() } }
     }
 
     fun loadPicture(window: VdWindow, done: (Bitmap) -> Unit) {

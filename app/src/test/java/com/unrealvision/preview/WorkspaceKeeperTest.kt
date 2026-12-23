@@ -46,6 +46,7 @@ class WorkspaceKeeperTest {
             "listVirtualDisplays" -> displays.map { "${it.key}\t${it.value}\t800\t600\t200" }
             "listTasks" -> tasks.entries.mapIndexed { id, (name, display) -> "$id\t$display\t$name\t1\t1" }
             "startActivityOnDisplay" -> true.also { tasks[(args[0] as Intent).component!!.packageName] = args[1] as Int }
+            "bringTask" -> true.also { tasks[tasks.keys.elementAt(args[0] as Int)] = args[1] as Int }
             "asBinder" -> Binder()
             else -> when (method.returnType) {
                 java.lang.Boolean.TYPE -> true
@@ -147,6 +148,34 @@ class WorkspaceKeeperTest {
         assertEquals(3, windows.windows.map { it.key }.toSet().size)
         assertEquals(3, windows.windows.map { it.displayId }.toSet().size)
         assertEquals(3, displays.size)
+    }
+
+    @Test
+    fun `an app in use on the phone is not taken away by the next helper`() {
+        begin()
+        tasks["a.maps"] = 0
+        idle(6_000)
+        assertEquals(listOf(WindowPhase.LIVE, WindowPhase.ELSEWHERE), windows.windows.map { it.phase })
+        // The helper dies, and its displays drop their apps on the phone's screen.
+        set("service", null)
+        windows.onPrivilegesLost()
+        keeper.onHelper()
+        displays.clear()
+        tasks["a.mail"] = 0
+        set("service", helper)
+        keeper.onHelper()
+        idle(25_000)
+        assertEquals(listOf(WindowPhase.LIVE, WindowPhase.ELSEWHERE), windows.windows.map { it.phase })
+        assertEquals(0, tasks["a.maps"])
+    }
+
+    @Test
+    fun `a picture is not taken over by another window of the same number`() {
+        val pictures = File(folder, "pictures").also { it.mkdirs() }
+        for (key in listOf(3, 9)) File(pictures, "$key.webp").writeText("")
+        begin()
+        Thread.sleep(300)
+        assertEquals(listOf("3.webp"), pictures.list()!!.toList())
     }
 
     @Test

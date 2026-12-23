@@ -448,7 +448,8 @@ class WindowController(private val prefs: Prefs) {
 
     /**
      * The helper is gone and took every virtual display with it. The windows keep their places,
-     * asleep; their apps went to the phone's screen and are fetched when it is back.
+     * asleep; their apps went to the phone's screen and are fetched when it is back. One that was in
+     * use there all along, or had closed by itself, still waits to be asked for.
      */
     fun onPrivilegesLost() {
         var changed = false
@@ -458,8 +459,10 @@ class WindowController(private val prefs: Prefs) {
             window.headSensors = false
             window.creating = false
             window.life++
-            window.fell = true
-            window.phase = WindowPhase.ASLEEP
+            if (window.phase == WindowPhase.LIVE || window.phase == WindowPhase.STARTING) {
+                window.fell = true
+                window.phase = WindowPhase.ASLEEP
+            }
             changed = true
         }
         if (changed) listener?.onWindowsChanged()
