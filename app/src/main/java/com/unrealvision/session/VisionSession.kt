@@ -2,12 +2,14 @@ package com.unrealvision.session
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -225,6 +227,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             app.registerReceiver(packagesChanged, packages)
         }
 
+        (app as Application).registerActivityLifecycleCallbacks(phonePages)
         PrivilegedClient.init(app)
         PrivilegedClient.addListener { onPrivilegesChanged() }
         prefs.addListener { applySettings() }
@@ -393,6 +396,25 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // The touchpad lit up or went away.
         devices.sync(active && glassesDisplay != null)
         updateAirMouse()
+    }
+
+    /** From a page that is not in front Android drops a start without a word, so one that goes is forgotten. */
+    private val phonePages = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPaused(activity: Activity) {
+            if (phoneActivity.get() === activity) setPhoneActivity(null)
+        }
+
+        override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+
+        override fun onActivityStarted(activity: Activity) {}
+
+        override fun onActivityResumed(activity: Activity) {}
+
+        override fun onActivityStopped(activity: Activity) {}
+
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+
+        override fun onActivityDestroyed(activity: Activity) {}
     }
 
     // ------------------------------------------------------------ the glasses' display

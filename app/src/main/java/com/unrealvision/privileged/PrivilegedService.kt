@@ -879,13 +879,11 @@ class PrivilegedService(private val appUid: Int, private val appPackage: String)
     override fun startActivityOnDisplay(intent: Intent?, displayId: Int): Boolean {
         intent ?: return false
         val packageName = intent.component?.packageName ?: intent.`package`
-        // This app's own screens are not open to the shell; trying would only move the task of
-        // its remote control to the glasses.
-        if (packageName == appPackage) return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // An app that already runs elsewhere (on the phone, on another window) would only be
         // brought forward there, leaving this display black: its task is moved here first.
-        if (packageName != null) moveTasksToDisplay(packageName, displayId)
+        // Not this app's own, which would carry the phone's remote control along.
+        if (packageName != null && packageName != appPackage) moveTasksToDisplay(packageName, displayId)
         val options: Bundle = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         try {
             val activityManager = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)!!
