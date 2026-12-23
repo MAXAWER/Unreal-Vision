@@ -48,7 +48,7 @@ internal val viewSettings = listOf(
         form.label("Окна")
         form.pictures(FOLLOWING, picture(ui) + 8, { prefs.stabilization }) { prefs.stabilization = it }
     },
-    Setting(SettingsPage.VIEW, "Текст в окнах", "мелко крупно шрифт буквы читать плохо видно масштаб dpi") {
+    Setting(SettingsPage.VIEW, "Текст в окнах", "мелко крупно больше меньше шрифт буквы читать плохо видно масштаб dpi") {
         form.label("Текст в окнах")
         form.pictures(TEXTS, picture(ui), { TEXTS.minBy { abs(it.value - prefs.spaceWindowDpi) }.value }) { prefs.spaceWindowDpi = it }
     },

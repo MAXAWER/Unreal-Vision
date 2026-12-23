@@ -5,13 +5,17 @@ class Findable(title: String, words: String = "", place: String = "") {
     internal val title = Search.words(title)
     internal val others = Search.words(words)
     internal val place = Search.words(place)
+
+    /** How many words the name has, «и» and the like left out. */
+    internal val length = this.title.count { it.length > 1 }
 }
 
 /**
  * Finds settings by the words of everyday life. A word of the query counts when it begins one of the
  * words a setting is known by, wherever that stands, or is the same word with another ending. What
  * is known by all the words is found, or failing that what is known by most of them, long words
- * counting for more than short ones: so «как» and «всё» do no harm.
+ * counting for more than short ones: so «как» and «всё» do no harm. What is to be done, «выключить»,
+ * counts for next to nothing beside what it is to be done with.
  */
 object Search {
     /** [among] what matches [query], best matches first; equally good ones stay in their order. */
@@ -19,12 +23,12 @@ object Search {
         val asked = words(query)
         if (asked.isEmpty()) return emptyList()
         val known = among.map { it to by(it) }
-        val hits = known.map { (_, entry) -> asked.sumOf { if (cost(it, entry) == NONE) 0 else it.length } }
+        val hits = known.map { (_, entry) -> asked.sumOf { if (cost(it, entry) == NONE) 0 else if (it in DOING) 1 else it.length } }
         val most = hits.maxOrNull() ?: 0
         if (most == 0) return emptyList()
         return known.filterIndexed { index, _ -> hits[index] == most }.sortedBy { (_, entry) ->
             // Of two names that begin alike the shorter one is meant.
-            asked.sumOf { maxOf(cost(it, entry), 0) } * LONGEST_NAME + entry.title.size.coerceAtMost(LONGEST_NAME - 1)
+            asked.sumOf { maxOf(cost(it, entry), 0) } * LONGEST_NAME + entry.length.coerceAtMost(LONGEST_NAME - 1)
         }.map { it.first }
     }
 
@@ -50,6 +54,8 @@ object Search {
     }
 
     private val BETWEEN = Regex("[^\\p{L}\\p{N}]+")
+
+    private val DOING = "включить включи выключить выключи отключить отключи сделать поменять изменить настроить".split(' ').toHashSet()
 
     /** What a word may end in, or nothing after its stem. */
     private val ENDINGS = (

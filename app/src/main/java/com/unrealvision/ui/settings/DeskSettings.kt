@@ -32,7 +32,7 @@ internal val deskSettings = listOf(
     Setting(SettingsPage.DESK, "Возвращать окна", "восстановить открыть снова запомнить сохранить как было") {
         form.toggle("Возвращать окна", { prefs.restoreDesk }, "Всё откроется там, где было.") { prefs.restoreDesk = it }
     },
-    Setting(SettingsPage.DESK, "Начинать, когда подключены очки", "сам автоматически запуск старт кабель включать") {
+    Setting(SettingsPage.DESK, "Начинать, когда подключены очки", "сам автоматически автозапуск запуск старт кабель включать") {
         form.toggle("Начинать, когда подключены очки", { prefs.autoStart }) { prefs.autoStart = it }
     },
     Setting(SettingsPage.DESK, "Уведомления в очках", "сообщения звонок звонки письма оповещения показывать мессенджер") {

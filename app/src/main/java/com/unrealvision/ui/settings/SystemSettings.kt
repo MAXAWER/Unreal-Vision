@@ -81,7 +81,7 @@ private val LICENCES = listOf(
 )
 
 internal val systemSettings = listOf(
-    Setting(SettingsPage.SYSTEM, "Доступ", "разрешение отладка права wi-fi wifi вайфай порт перезагрузка запуск не работает adb") {
+    Setting(SettingsPage.SYSTEM, "Доступ", "разрешение отладка права wi-fi wifi вайфай порт перезагрузка запуск не работает adb журнал лог") {
         form.link("Доступ", ::accessNow, hint = "Нужен, чтобы открывать окна.") {
             ui.onPhone(Intent(ui.context, AccessSetupActivity::class.java), "Доступ открыт на телефоне")
         }
@@ -104,7 +104,7 @@ internal val systemSettings = listOf(
         form.readout("Частота") { if (there()) "${VisionSession.displayRefreshRate.roundToInt()} Гц" else "Пока неизвестно" }
         form.gap()
     },
-    Setting(SettingsPage.GLASSES, "Яркость очков", "светлее темнее слепит тускло") {
+    Setting(SettingsPage.GLASSES, "Яркость очков", "светлее темнее ярче темно слепит тускло подсветка") {
         form.slider(
             "Яркость очков", 0..100, 1, { "$it %" }, { ((VisionSession.glassesBrightness ?: 0f) * 100).roundToInt() },
             ready = { VisionSession.glassesBrightness != null }, why = "Нет связи",
@@ -121,7 +121,7 @@ internal val systemSettings = listOf(
         }
         meeting("")
     },
-    Setting(SettingsPage.TROUBLE, "Дрожит", "дёргается дергаются трясется скачет прыгает рывки", control = STEADYING) {
+    Setting(SettingsPage.TROUBLE, "Дрожит", "дёргается дергаются трясется тряска скачет прыгает рывки", control = STEADYING) {
         form.trouble("Дрожит") { "Сильнее сглаживать — спокойнее, но чуть ленивее." }
         steadying("")
     },

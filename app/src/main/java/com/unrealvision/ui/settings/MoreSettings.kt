@@ -53,7 +53,7 @@ private fun Rows.directApps() {
 private fun nameOf(packageName: String): String = AppRepository.find(packageName)?.label ?: packageName
 
 internal val moreSettings = listOf(
-    Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея греется 120 90 60 обновление", PICTURE) {
+    Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея заряд греется нагрев 120 90 60 обновление", PICTURE) {
         form.choice(
             "Частота", listOf("120 Гц" to 120, "90 Гц" to 90, "72 Гц" to 72, "60 Гц" to 60), { prefs.refreshRate }, "Меньше — дольше батарея.",
         ) { prefs.refreshRate = it }
@@ -186,7 +186,7 @@ internal val moreSettings = listOf(
             prefs.headSensorsForApps = it
         }
     },
-    Setting(SettingsPage.MORE, "Всё прямо на очках", "без окон напрямую защищённое видео 120 игры", APPS) {
+    Setting(SettingsPage.MORE, "Всё прямо на очках", "без окон напрямую защищённое видео игры", APPS) {
         form.toggle("Всё прямо на очках", { prefs.windowMode == WindowMode.NATIVE }, "Без окон, зато 120 Гц и любое видео.") {
             prefs.windowMode = if (it) WindowMode.NATIVE else WindowMode.SPACE
         }

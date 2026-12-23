@@ -3,7 +3,7 @@ package com.unrealvision.ui.settings
 internal val phoneSettings = listOf(
     Setting(
         SettingsPage.PHONE, "Кнопка блокировки гасит только телефон",
-        "кнопка питания выключить погасить экран power блокировка очки гаснут погасли выключаются",
+        "кнопка питания выключить отключить погасить экран power блокировка очки гаснут погасли выключаются",
     ) {
         form.toggle("Кнопка блокировки гасит только телефон", { prefs.lockButton }, "Очки продолжают работать.") { prefs.lockButton = it }
     },
