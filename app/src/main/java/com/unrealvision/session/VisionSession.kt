@@ -868,6 +868,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** True when the head is meant to point but the glasses' sensor is not heard. */
     val headPointerWaiting: Boolean get() = active && prefs.controlMode == ControlMode.HEAD && !headTracked
 
+    /** How following the head with the phone's camera is going, in the user's words; null when there is nothing to say. */
+    val headState: String? get() = null
+
     /** Everything that follows from the session running, or not, with the glasses attached. */
     private fun syncHelpers() {
         panel.sync()
