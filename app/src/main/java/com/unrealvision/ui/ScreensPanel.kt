@@ -46,6 +46,8 @@ class ScreensPanel(context: Context, private val ui: Ui, titled: Boolean = !ui.p
 
     init {
         isVerticalScrollBarEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        setFadingEdgeLength(ui.dp(D.SECTION))
         clipToPadding = false
         clipChildren = false
         column.clipChildren = false
@@ -60,7 +62,7 @@ class ScreensPanel(context: Context, private val ui: Ui, titled: Boolean = !ui.p
         column.addView(grid, ui.lp(Ui.MATCH))
         column.addView(now, ui.lp(Ui.MATCH, left = D.TINY, right = D.TINY, top = D.SPACE))
         val tidy = ui.row(Gravity.START)
-        tidy.addView(ui.button("Расставить ровно") { choice.tidy(); mark() })
+        tidy.addView(ui.button("Выровнять") { choice.tidy(); mark() })
         column.addView(tidy, ui.lp(Ui.MATCH, top = D.SPACE, bottom = D.SPACE))
         addView(column, LayoutParams(Ui.MATCH, Ui.WRAP))
         refresh()

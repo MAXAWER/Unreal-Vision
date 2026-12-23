@@ -2,7 +2,7 @@
 <resources>
     <color name="panel">#F3F3F7</color>
     <color name="black">#000000</color>
-    <color name="accent">#0A6CEB</color>
+    <color name="accent">#0864DA</color>
     <color name="alert">#FFFFFF</color>
     <!-- Behind the symbol on the launch screen. -->
     <color name="icon_background">#3A5BE8</color>

@@ -35,9 +35,15 @@ object Palette {
     const val CARD_PRESSED = 0x38FFFFFF
     const val STROKE = 0x1FFFFFFF
     const val TEXT = 0xFFFFFFFF.toInt()
-    const val TEXT_DIM = 0xA8FFFFFF.toInt()
+    const val TEXT_DIM = 0xB0FFFFFF.toInt()
+
+    /** [TEXT_DIM] on a button of the glasses, which is lighter than the pane it lies on. */
+    const val TEXT_DIM_RAISED = 0xD9FFFFFF.toInt()
     const val TEXT_FAINT = 0x70FFFFFF
     const val ACCENT = 0xFF2E8BFF.toInt()
+
+    /** The accent as words on the glasses: the one of signs is too dark to be read before a bright sky. */
+    const val ACCENT_WORDS = 0xFFA3CDFF.toInt()
     const val INK = 0xFFFFFFFF.toInt()
     const val SCRIM = 0x00000000
     const val HANDLE = 0xB3FFFFFF.toInt()
@@ -57,9 +63,9 @@ object Palette {
     )
     val day = Scheme(
         PANEL = 0xFFF3F3F7.toInt(), CARD = WHITE, CARD_PRESSED = 0xFFE4E4EA.toInt(), STROKE = 0x1F1B1C1F,
-        TEXT = 0xFF141518.toInt(), TEXT_DIM = 0xFF5F6068.toInt(), ACCENT = 0xFF0A6CEB.toInt(), OK = 0xFF1E9E4A.toInt(),
-        WARN = 0xFFB86200.toInt(), DANGER = 0xFFD9342B.toInt(), KEY = 0xFF0A6CEB.toInt(), DOWN = 0xFF0855BC.toInt(), INK = WHITE,
-        GRID = 0xFFE0E0E6.toInt(), RIM = 0xFF0A6CEB.toInt(),
+        TEXT = 0xFF141518.toInt(), TEXT_DIM = 0xFF5F6068.toInt(), ACCENT = 0xFF0864DA.toInt(), OK = 0xFF1E9E4A.toInt(),
+        WARN = 0xFFB86200.toInt(), DANGER = 0xFFC92A22.toInt(), KEY = 0xFF0864DA.toInt(), DOWN = 0xFF0855BC.toInt(), INK = WHITE,
+        GRID = 0xFFE0E0E6.toInt(), RIM = 0xFF0864DA.toInt(),
         FILL = 0xFFEBEBF0.toInt(), FILL_PRESSED = 0xFFDADAE1.toInt(), TEXT_FAINT = 0xFF9A9BA3.toInt(), RAISED = WHITE,
         ON_RAISED = 0xFF141518.toInt(),
     )
@@ -67,7 +73,7 @@ object Palette {
     /** The glasses: glass, whatever the phone's theme. */
     val glass = Scheme(
         PANEL, CARD, CARD_PRESSED, STROKE, TEXT, TEXT_DIM, 0xFF6DB1FF.toInt(), 0xFF3DDC7C.toInt(),
-        0xFFFFB454.toInt(), 0xFFFF6B63.toInt(), ACCENT, 0xFF1F6FD8.toInt(), INK, 0x24FFFFFF, WHITE,
+        0xFFFFB454.toInt(), 0xFFFFA29B.toInt(), ACCENT, 0xFF1F6FD8.toInt(), INK, 0x24FFFFFF, WHITE,
         FILL = 0x24FFFFFF, FILL_PRESSED = 0x47FFFFFF, TEXT_FAINT = TEXT_FAINT, RAISED = 0xFFE6E8EC.toInt(),
         ON_RAISED = 0xFF1B1C20.toInt(),
     )

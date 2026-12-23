@@ -190,6 +190,8 @@ class SetupActivity : Activity() {
         val scroll = ScrollView(this)
         scroll.isFillViewport = true
         scroll.isVerticalScrollBarEnabled = false
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(ui.dp(D.SECTION))
         val picture = SetupPicture(ui, which)
         val plate = FrameLayout(this)
         plate.background = ui.card(D.END.toFloat())

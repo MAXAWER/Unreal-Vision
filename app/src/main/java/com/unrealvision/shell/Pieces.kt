@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Glide
+import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
 import kotlin.math.abs
@@ -161,7 +162,7 @@ class RoundButton(context: Context, private val ui: Ui, private val icon: Int, t
 class StateTile(context: Context, private val ui: Ui, private val title: String, click: () -> Unit) : LinearLayout(context) {
     private val image = ImageView(context)
     private val name = ui.singleLine(ui.label(title, D.SMALL, bold = true))
-    private val word = ui.singleLine(ui.label("", D.SMALL, ui.p.TEXT_DIM))
+    private val word = ui.singleLine(ui.label("", D.SMALL, Palette.TEXT_DIM_RAISED))
     private var symbol = 0
     private var on: Boolean? = null
 
@@ -189,7 +190,7 @@ class StateTile(context: Context, private val ui: Ui, private val title: String,
         background = if (lit) ui.pressable(LIT, LIT_PRESSED, D.PLATE) else ui.pressable(ui.p.FILL, ui.p.FILL_PRESSED, D.PLATE)
         image.setImageDrawable(ui.glyph(icon, if (lit) ON_LIT else ui.p.TEXT, 24))
         name.setTextColor(if (lit) ON_LIT else ui.p.TEXT)
-        word.setTextColor(if (lit) ON_LIT_DIM else ui.p.TEXT_DIM)
+        word.setTextColor(if (lit) ON_LIT_DIM else Palette.TEXT_DIM_RAISED)
     }
 
     private companion object {

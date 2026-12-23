@@ -48,6 +48,8 @@ class AppsSheet(private val ui: Ui, host: GlassFrame, private val open: (AppEntr
         grid.columnWidth = ui.dp(if (ui.compact) 92 else 80)
         grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
         grid.isVerticalScrollBarEnabled = false
+        grid.isVerticalFadingEdgeEnabled = true
+        grid.setFadingEdgeLength(ui.dp(D.SECTION))
         grid.clipToPadding = false
         grid.selector = ui.rounded(0)
         ui.pad(grid, D.INSET, D.TINY)

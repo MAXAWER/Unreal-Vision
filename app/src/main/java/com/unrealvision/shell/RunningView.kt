@@ -52,6 +52,8 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
         column.addView(recent.title, ui.lp(Ui.MATCH, top = D.INSET, bottom = D.GAP))
         column.addView(recent.cards, ui.lp(Ui.MATCH, bottom = D.INSET))
         scroll.isVerticalScrollBarEnabled = false
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(ui.dp(D.SECTION))
         scroll.clipChildren = false
         scroll.addView(column, LayoutParams(Ui.MATCH, Ui.WRAP))
         addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -113,7 +115,7 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
             name.say(title)
             note.say(state.orEmpty())
             note.show(!state.isNullOrEmpty())
-            note.setTextColor(if (front) ui.p.ACCENT else ui.p.TEXT_DIM)
+            note.setTextColor(if (front) ui.accentWords else ui.p.TEXT_DIM)
             contentDescription = title
             cross.contentDescription = "Закрыть $title"
             cross.show(end != null)

@@ -88,6 +88,8 @@ class Sheet(private val ui: Ui, private val host: GlassFrame, private val title:
         } else {
             val scroll = ScrollView(context)
             scroll.isVerticalScrollBarEnabled = false
+            scroll.isVerticalFadingEdgeEnabled = true
+            scroll.setFadingEdgeLength(ui.dp(D.SECTION))
             scroll.addView(column, ViewGroup.LayoutParams(Ui.MATCH, Ui.WRAP))
             inside.addView(scroll, ui.lp(Ui.MATCH, Ui.WRAP, 1f))
         }
