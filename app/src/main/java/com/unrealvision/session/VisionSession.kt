@@ -264,13 +264,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             PrivilegedClient.ensureStarted()
         }
         refreshDisplay()
-        if (usb.isPresent && !usb.isConnected) {
-            if (usb.hasPermission()) {
-                usb.connect()
-            } else if (!usbPermissionAsked) {
-                usbPermissionAsked = true
-                usb.requestPermission()
-            }
+        if (usb.isPresent) {
+            // The end of the last session may still be closing it: then it is opened again after that.
+            if (usb.hasPermission()) usb.connect() else if (PrivilegedClient.isReady) allowGlassesUsb() else askForUsb()
         }
         if (fresh) {
             applyGlassesTiming()
@@ -290,6 +286,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             keeper.onHelper()
         }
         notifyChanged()
+    }
+
+    private fun askForUsb() {
+        if (usbPermissionAsked) return
+        usbPermissionAsked = true
+        usb.requestPermission()
     }
 
     /** False while the app comes up: glasses that were there already did not just arrive. */
@@ -493,7 +495,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             desktop.pointAtFront()
             if (!active && (ready || SystemClock.uptimeMillis() < pluggedUntil)) handler.post { autoStart() }
             if (active) {
-                if (usb.hasPermission()) usb.connect()
+                if (usb.hasPermission()) usb.connect() else if (PrivilegedClient.isReady) allowGlassesUsb()
                 applyNativeDensity()
                 applyNativeImePolicy()
                 // A scene that outlived the previous display sits on the phone now; starting the
@@ -894,7 +896,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (usb.hasPermission()) return
         PrivilegedClient.async(false, { it.allowUsb(device) }) { allowed ->
             Log.i(TAG, "USB access through the helper: $allowed")
-            if (allowed && active) usb.connect()
+            if (!active) return@async
+            if (allowed) usb.connect() else askForUsb()
         }
     }
 
