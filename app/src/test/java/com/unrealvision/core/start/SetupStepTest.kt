@@ -31,6 +31,13 @@ class SetupStepTest {
         assertEquals(listOf("Шаг 1 из 3", "Шаг 2 из 3", "Шаг 3 из 3", ""), SetupStep.entries.map { it.place })
     }
 
+    @Test
+    fun theLastPageAsksForNothingThatIsThereAlready() {
+        assertEquals("Подключите очки, и всё начнётся само.", SetupStep.next(glasses = false, autoStart = true))
+        assertEquals("Подключите очки и нажмите «Начать».", SetupStep.next(glasses = false, autoStart = false))
+        assertEquals("Очки подключены, можно начинать.", SetupStep.next(glasses = true, autoStart = true))
+    }
+
     // ------------------------------------------------------------ what the app gives itself
 
     @Test

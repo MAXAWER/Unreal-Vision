@@ -18,6 +18,7 @@ import com.unrealvision.R
 import com.unrealvision.core.start.SetupStep
 import com.unrealvision.phone.SetupActivity
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.VisionSession
 
 /**
  * Guides through the set-up while the user is in the phone's settings: a notification that always
@@ -130,7 +131,7 @@ class PairingService : Service() {
         var text = step.place
         when {
             step == SetupStep.DONE -> {
-                text = "Подключите очки, и всё начнётся."
+                text = SetupStep.next(VisionSession.glassesDisplay != null, VisionSession.prefs.autoStart)
                 builder.setAutoCancel(true).setContentIntent(back())
             }
             Pairing.step == Pairing.Step.FAILED -> {
