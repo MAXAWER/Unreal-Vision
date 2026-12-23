@@ -55,6 +55,9 @@ abstract class Stage {
     fun steadyFrames() {
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        // What was still moving when the last picture was taken waits for frames that never come.
+        com.unrealvision.ui.Motion::class.java.getDeclaredField("running").also { it.isAccessible = true }.set(com.unrealvision.ui.Motion, false)
+        (com.unrealvision.ui.Motion::class.java.getDeclaredField("moving").also { it.isAccessible = true }.get(com.unrealvision.ui.Motion) as MutableList<*>).clear()
     }
 
     /** Lets [ms] go by frame by frame: in one leap only the last of the frames would be drawn. */
@@ -243,8 +246,8 @@ abstract class Stage {
         return plane()
     }
 
-    /** Clicks the control of the shell called [title]. */
-    protected fun click(scene: GlassesScene, title: String) {
+    /** Clicks the control of the shell called [title], and lets [ms] go by. */
+    protected fun click(scene: GlassesScene, title: String, ms: Long = 900) {
         val view = all(scene).first { it.isShown && it.isClickable && (it.contentDescription?.toString() == title || (it as? android.widget.TextView)?.text?.toString() == title) }
         val at = IntArray(2)
         view.getLocationInWindow(at)
@@ -253,7 +256,7 @@ abstract class Stage {
         engine.placeAt(at[0] - origin[0] + view.width / 2f, at[1] - origin[1] + view.height / 2f)
         idle(50)
         engine.click()
-        idle(900)
+        idle(ms)
     }
 
     /** The head turns at [yaw] and [pitch] degrees a second for [ms]: right and up are positive. */

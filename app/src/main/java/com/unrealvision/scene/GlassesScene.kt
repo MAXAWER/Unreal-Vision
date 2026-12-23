@@ -7,12 +7,12 @@ import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
 import com.unrealvision.PinnedEye
 import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
@@ -21,6 +21,7 @@ import com.unrealvision.core.layout.SpaceFrame
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.layout.Stereo3d
 import com.unrealvision.core.layout.Video3d
+import com.unrealvision.core.shell.MessageGate
 import com.unrealvision.input.Dock
 import com.unrealvision.input.DockAction
 import com.unrealvision.input.EventDispatcher
@@ -28,6 +29,7 @@ import com.unrealvision.session.VisionSession
 import com.unrealvision.shell.ControlPanel
 import com.unrealvision.shell.DockBar
 import com.unrealvision.shell.HomeView
+import com.unrealvision.shell.MessageCapsule
 import com.unrealvision.shell.SceneryView
 import com.unrealvision.shell.ScreenMenu
 import com.unrealvision.shell.WindowMenu
@@ -80,12 +82,17 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     private val homeHost = FrameLayout(context)
     private val panelHost = FrameLayout(context)
     private val dockHost = FrameLayout(context)
-    private val message = TextView(context)
+    private val messageHost = FrameLayout(context)
+    private var message: MessageCapsule? = null
+    private val gate = MessageGate()
     private val dockView = DockView(context)
     private val cursor = CursorView(context)
 
     private var ui = Ui(context, 1f)
     private var builtDensity = 0f
+
+    /** What opens above the dock is never larger than the room there. */
+    private var panelUi = ui
     private var home: HomeView? = null
     private var homeDensity = 0f
     private var dockBar: DockBar? = null
@@ -124,13 +131,12 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         addView(windowLayer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         snapView.alpha = 0f
         addView(snapView, LayoutParams(1, 1))
-        for (host in arrayOf(homeHost, panelHost, dockHost)) {
+        for (host in arrayOf(homeHost, panelHost, dockHost, messageHost)) {
             host.clipChildren = false
             addView(host, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }
         // A click beside what is on Home puts it away.
         homeHost.setOnClickListener { VisionSession.desktop.showHome(false) }
-        addView(message, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(dockView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         cursor.visibility = View.INVISIBLE
         addView(cursor, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
@@ -168,6 +174,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (density != builtDensity || home == null) {
             builtDensity = density
             ui = Ui(context, density)
+            val view = controller.displaySize
+            panelUi = Ui(context, minOf(density, view.width / PANEL_WIDTH, (view.height - PANEL_BELOW * density) / PANEL_HEIGHT).coerceAtLeast(0.25f))
             if (Build.VERSION.SDK_INT >= 31) backdrop?.density = density
             // Views built for another density are replaced; their windows live on in the controller.
             windowLayer.removeAllViews()
@@ -180,15 +188,10 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
             controls = null
             windowMenu = null
             screenMenu = null
-            message.setTextColor(Palette.TEXT)
-            message.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, D.BODY * density)
-            message.typeface = com.unrealvision.ui.Fonts.get(500, D.BODY)
-            message.background = ui.glass(D.PLATE)
-            message.gravity = Gravity.CENTER
-            message.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), ui.dp(D.INSET))
+            messageHost.removeAllViews()
+            message = MessageCapsule(context, ui).also { messageHost.addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)) }
             snapView.background = ui.rounded(SNAP_FILL, D.CUT, SNAP_EDGE, 1.5f)
         }
-        message.maxWidth = controller.displaySize.width * 7 / 10
         val room = controller.planeRect(controller.shellPlane(Desk.HOME))
         // On a small picture there must still be room for a few rows of apps.
         val scale = minOf(density, room.width / D.OPTICAL_WIDTH, room.height / D.OPTICAL_HEIGHT).coerceAtLeast(0.25f)
@@ -217,9 +220,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
             val menuFor = desktop.menuWindow
             val screen = desktop.menuScreen
             val panel: View = when {
-                menuFor != null -> (windowMenu ?: WindowMenu(context, ui).also { windowMenu = it }).also { it.show(menuFor) }
-                screen != 0 -> (screenMenu ?: ScreenMenu(context, ui).also { screenMenu = it }).also { it.show(screen) }
-                else -> (controls ?: ControlPanel(context, ui).also { controls = it }).also { it.refresh() }
+                menuFor != null -> (windowMenu ?: WindowMenu(context, panelUi).also { windowMenu = it }).also { it.show(menuFor) }
+                screen != 0 -> (screenMenu ?: ScreenMenu(context, panelUi).also { screenMenu = it }).also { it.show(screen) }
+                else -> (controls ?: ControlPanel(context, panelUi).also { controls = it }).also { it.refresh() }
             }
             if (panelHost.getChildAt(0) !== panel) {
                 panelHost.removeAllViews()
@@ -250,7 +253,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         }
         put(dockHost, Desk.DOCK)
         put(panelHost, Desk.PANEL)
-        put(message, Desk.TOAST)
+        put(messageHost, Desk.TOAST)
         put(homeHost, Desk.HOME, fill = true)
         place(sceneryView, IRect(0, 0, controller.displaySize.width, controller.displaySize.height))
         applySceneSize()
@@ -274,12 +277,22 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (controller.shell.home) home?.refresh()
     }
 
-    fun showMessage(text: String) {
-        message.text = text
+    /**
+     * Shows [text] for as long as it takes to read, with a button called [actionTitle] that does
+     * [action]. What was said within the last minute is not said again, unless the user has [asked]
+     * for it by something he did; returns whether it was shown.
+     */
+    fun showMessage(text: String, actionTitle: String? = null, asked: Boolean = false, action: () -> Unit = {}): Boolean {
+        val capsule = message ?: return false
+        if (!gate.admits(text, SystemClock.uptimeMillis(), asked)) return false
+        capsule.show(text, actionTitle, controller.displaySize.width / 2) {
+            hideMessage.run()
+            action()
+        }
         removeCallbacks(hideMessage)
-        controller.shell = controller.shell.copy(toast = true, toastSize = measured(message, controller.shell.toastSize))
-        // Long enough to be read: about a dozen letters a second.
-        postDelayed(hideMessage, (MESSAGE_DURATION_MS + text.length * 45L).coerceAtMost(12_000L))
+        controller.shell = controller.shell.copy(toast = true, toastSize = measured(messageHost, controller.shell.toastSize))
+        postDelayed(hideMessage, MessageGate.readingTime(text, actionTitle != null))
+        return true
     }
 
     // ------------------------------------------------------------ screens and windows
@@ -378,7 +391,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         solid(homeHost, Desk.HOME)
         solid(panelHost, Desk.PANEL)
         solid(dockHost, Desk.DOCK)
-        solid(message, Desk.TOAST)
+        solid(messageHost, Desk.TOAST)
         arrival.show(panelHost.getChildAt(0), panelHost.alpha)
         val space = VisionSession.space
         sceneryView.look(space.lookYaw + layout.frontYaw * SCENERY_TURN, space.lookPitch, layout.focal)
@@ -433,7 +446,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (upTo < WITH_ALL) return
         shell(canvas, planes, layout, panelHost, Desk.PANEL)
         shell(canvas, planes, layout, dockHost, Desk.DOCK)
-        shell(canvas, planes, layout, message, Desk.TOAST)
+        shell(canvas, planes, layout, messageHost, Desk.TOAST)
         val on = controller.pointer.plane
         if (on !in 0 until layout.count) return
         through(canvas, planes, on, dockView) { drawChild(canvas, dockView, drawingTime) }
@@ -516,7 +529,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     override fun levelBehind(child: View): Int = when (child) {
         screenLayer -> 0
         homeHost, dockHost, dockView -> 1
-        panelHost, message -> if (shows(homeHost)) 2 else 1
+        panelHost, messageHost -> if (shows(homeHost)) 2 else 1
         else -> -1
     }
 
@@ -538,7 +551,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
             homeHost -> layout.indexOf(Desk.HOME)
             panelHost -> layout.indexOf(Desk.PANEL)
             dockHost -> layout.indexOf(Desk.DOCK)
-            message -> layout.indexOf(Desk.TOAST)
+            messageHost -> layout.indexOf(Desk.TOAST)
             dockView -> controller.pointer.plane
             else -> return null
         }
@@ -569,6 +582,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         cursor.setSize(size)
         cursor.arrowShape = VisionSession.prefs.cursorArrow
         cursor.setPressed(pressed, redraw = true)
+        cursor.setOver(hovered != null)
         cursor.setProgress(progress)
         if (x == cursorX && y == cursorY) return
         cursorX = x
@@ -651,10 +665,13 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     }
 
     private companion object {
-        const val MESSAGE_DURATION_MS = 4000L
-
         /** The surroundings are far away: they turn less than the desktop does. */
         const val SCENERY_TURN = 0.35
+
+        // The widest and the highest of the panels, and what the dock takes below them, dp.
+        const val PANEL_WIDTH = 880f
+        const val PANEL_HEIGHT = 510f
+        const val PANEL_BELOW = 90f
         const val SNAP_FILL = 0x33FFFFFF
         const val SNAP_EDGE = 0x99FFFFFF.toInt()
 
