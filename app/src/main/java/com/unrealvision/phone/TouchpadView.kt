@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.text.LineBreaker
 import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
@@ -284,7 +285,7 @@ class TouchpadView(private val ui: Ui) : View(ui.context), Motion.Moving {
         val layout = hintLayout ?: StaticLayout.Builder.obtain(hint, 0, hint.length, textPaint, textWidth)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .setLineSpacing(density * D.TINY, 1f)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED)
+            .setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED)
             .build().also { hintLayout = it }
         textPaint.alpha = ((HINT ushr 24) * presence).toInt()
         canvas.save()
