@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -17,7 +18,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.unrealvision.R
 import com.unrealvision.session.VisionSession
-import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.PhonePage
 import com.unrealvision.ui.Slider
@@ -26,6 +26,7 @@ import com.unrealvision.ui.spread
 import com.unrealvision.vr.VrFormat
 import com.unrealvision.vr.VrPlayback
 import java.util.Locale
+import com.unrealvision.ui.Design as D
 
 /**
  * The phone's remote for the cinema: open a file or a link, choose how the picture is laid out,
@@ -74,12 +75,12 @@ class VrPlayerActivity : Activity() {
             page.column.addView(right, ui.lp(Ui.MATCH))
         }
         ui.spread(this, page)
-        if (savedInstanceState == null) intent?.data?.let { open(it) }
+        if (savedInstanceState == null) intent?.data?.let { openLent(it) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.data?.let { open(it) }
+        intent.data?.let { openLent(it) }
     }
 
     override fun onResume() {
@@ -235,6 +236,19 @@ class VrPlayerActivity : Activity() {
     ) { text ->
         if (text.isNotEmpty()) open(Uri.parse(text))
         text.isNotEmpty()
+    }
+
+    /**
+     * A film from another app is lent to this page only, but the player goes on when the page is
+     * closed and reads it anew at every jump: the app passes the loan on to itself.
+     */
+    private fun openLent(uri: Uri) {
+        try {
+            if (uri.scheme == "content") grantUriPermission(packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            Log.i("UnrealVision", "the film may not be passed on: $e")
+        }
+        open(uri)
     }
 
     private fun open(uri: Uri) = VrPlayback.open(this, uri, displayName(uri))
