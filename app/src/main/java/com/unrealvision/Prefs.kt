@@ -278,6 +278,9 @@ class Prefs(context: Context) {
             changed()
         }
 
+    /** The phone's notifications appear on the glasses for a moment. */
+    var notices: Boolean by boolPref("notices", false)
+
     /** Not a setting: the screens to set up while no desktop has been kept yet. */
     var firstScreens: DeskPreset by enumPref("first_screens", DeskPreset.ONE)
 

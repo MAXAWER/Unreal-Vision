@@ -146,6 +146,17 @@
                 android:value="Keeps an external display session (wearable glasses) and its remote control running" />
         </service>
 
+        <!-- The phone's notifications on the glasses, off by default. -->
+        <service
+            android:name=".session.NoticeService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".a11y.VisionAccessibilityService"
             android:exported="true"

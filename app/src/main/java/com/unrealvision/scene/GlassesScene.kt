@@ -282,6 +282,11 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         postDelayed(hideMessage, (MESSAGE_DURATION_MS + text.length * 45L).coerceAtMost(12_000L))
     }
 
+    /** One of the phone's notifications: [icon] of its app, who and what, and [open] behind [action]. */
+    fun showNotice(icon: android.graphics.Bitmap?, title: String, text: String, action: String, open: () -> Unit) {
+        showMessage(if (text.isEmpty()) title else "$title: $text")
+    }
+
     // ------------------------------------------------------------ screens and windows
 
     /** Brings the views in line with the desktop: which exist, where, in what order. */

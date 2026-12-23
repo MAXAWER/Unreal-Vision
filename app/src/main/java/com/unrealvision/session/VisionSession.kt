@@ -40,6 +40,7 @@ import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.SceneLayout
 import com.unrealvision.core.layout.Video3d
+import com.unrealvision.core.notice.Notice
 import com.unrealvision.core.workspace.WindowPhase
 import com.unrealvision.glasses.NrealAirUsb
 import com.unrealvision.input.AirMouseController
@@ -908,6 +909,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         updateAirMouse()
         syncSpace()
         follower.sync()
+        syncNotices()
     }
 
     // ------------------------------------------------------------ the desktop in space
@@ -1562,6 +1564,46 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         engine.wake()
     }
 
+    // ------------------------------------------------------------ the phone's notifications
+
+    /** A notification whose app has to be opened first: its package, its key and itself. */
+    private var opening: Triple<String, String, android.app.Notification>? = null
+
+    private fun syncNotices() {
+        Notices.show = if (active && scene != null && prefs.notices) ::showNotice else null
+    }
+
+    private fun showNotice(notice: Notice, notification: android.app.Notification) {
+        val current = scene ?: return
+        if (!sceneFront) return
+        val app = AppRepository.find(notice.packageName)
+        val from = app?.label ?: notice.title
+        if (notice.call) {
+            current.showNotice(app?.icon, from, "Звонок: ${notice.title}", "Телефон") { setScreenOff(false) }
+            return
+        }
+        val title = if (notice.secret) from else notice.title.ifEmpty { from }
+        val text = if (notice.secret) "Новое уведомление" else notice.text
+        current.showNotice(app?.icon, title, text, "Открыть") { openNotice(notice, notification) }
+    }
+
+    private fun openNotice(notice: Notice, notification: android.app.Notification) {
+        val window = windows.windows.firstOrNull { it.packageName == notice.packageName }
+        val app = AppRepository.find(notice.packageName)
+        when {
+            window != null && window.displayId >= 0 -> {
+                desktop.activate(window)
+                Notices.open(this.app, notice.key, notification, window.displayId)
+            }
+            app != null && windows.hosting -> {
+                // Its window first; what the notification is about is opened in it.
+                opening = Triple(notice.packageName, notice.key, notification)
+                launchApp(app)
+            }
+            else -> Notices.open(this.app, notice.key, notification, glassesDisplay?.displayId ?: -1)
+        }
+    }
+
     // ------------------------------------------------------------ the phone's screen
 
     fun toggleScreenOff() = panel.toggle()
@@ -1812,6 +1854,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         keeper.onSettled(window)
         // An app that starts takes the keyboard along to its own window, also when another is in use.
         if (window.phase == WindowPhase.LIVE) followFocus(always = true)
+        val (name, key, notification) = opening ?: return
+        if (window.packageName != name || window.phase == WindowPhase.STARTING) return
+        opening = null
+        if (window.phase == WindowPhase.LIVE) Notices.open(app, key, notification, window.displayId)
     }
 
     override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
