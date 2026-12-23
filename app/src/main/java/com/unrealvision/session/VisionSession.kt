@@ -700,10 +700,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The glasses activity landed on the phone's screen (or never started). */
     fun onSceneMisplaced() {
         if (presentationFallback) return
+        // Switching to 3D takes the display away for a moment: then it is not the phone that refuses.
+        val display = glassesDisplay ?: return
         Log.w(TAG, "activity could not be shown on the glasses; falling back to a presentation")
         presentationFallback = true
         cancelSceneCheck()
-        val display = glassesDisplay ?: return
         if (active && scene == null) showPresentation(display)
     }
 
