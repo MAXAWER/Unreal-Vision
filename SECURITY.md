@@ -37,4 +37,6 @@ recognised by the phone's own service: on the phone where Russian is installed f
 recogniser, which may send the sound to the internet, for example to Google. The camera (following
 the head from the desk), the microphone (voice) and the notifications (shown on the glasses) are off until you
 switch them on, are used only while a session runs, and nothing of them is stored. Small pictures of the last
-windows are kept in the app's private storage to bring the desktop back, and go when a window is closed.
+windows are kept in the app's private storage to bring the desktop back, and go when a window is closed. The
+shortcuts of an attached keyboard are caught by the app's own accessibility service, which it switches on when it
+is needed; keys reach it only while a session runs, and it does not read what is on the screen.
