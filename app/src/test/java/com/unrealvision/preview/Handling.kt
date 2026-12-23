@@ -4,6 +4,7 @@ import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskPreset
+import com.unrealvision.core.desk.Zone
 import com.unrealvision.scene.GlassesScene
 import com.unrealvision.session.VisionSession
 import org.junit.Assert.assertEquals
@@ -71,7 +72,7 @@ class Handling : Stage() {
         assertFalse("called at the lower edge", desk.shell.dockHidden)
         val steps = generateSequence { move(1, 0f, -5f); pointer.key }.take(60).toList()
         assertTrue("and in reach there", Desk.DOCK in steps)
-        while (pointer.key == Desk.DOCK) move(1, 0f, -10f)
+        for (step in 0 until 60) if (pointer.key == Desk.DOCK) move(1, 0f, -10f)
         move(5, 0f, -10f)
         assertTrue("gone again above it", desk.shell.dockHidden)
     }
@@ -101,6 +102,19 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `up and down something higher than the view it goes along, too, and is level again after`() = desktop("high", DeskPreset.FOUR, 1.5f) {
+        desktop.pointAtFront()
+        move(80, 0f, -30f)
+        assertInPicture("the top of the upper row")
+        assertTrue(VisionSession.space.lookPitch > Math.toRadians(5.0))
+        move(160, 0f, 30f)
+        assertInPicture("the bottom of the lower row")
+        desktop.showHome(true)
+        idle(1000)
+        assertEquals(0.0, VisionSession.space.lookPitch, 1e-3)
+    }
+
+    @Test
     fun `a window that is closed in the hand's grip is gone`() = desktop("close", DeskPreset.THREE) {
         take("youtube")
         move(10, 5f, 5f)
@@ -124,12 +138,100 @@ class Handling : Stage() {
         desktop.toggleFill(window)
         idle(300)
         take("youtube", 0.05f)
+        idle(600)
         val (x, y) = drawnAt
         move(3, 10f, -10f)
         assertEquals("as large as before it filled the view", width, window.width)
         idle(600)
         assertEquals(x + 30f, drawnAt.first, 45f)
         assertEquals(y - 30f, drawnAt.second, 45f)
+        engine.primaryUp()
+    }
+
+    @Test
+    fun `scrolling over a window's bar neither takes the window nor clicks`() = desktop("scroll", DeskPreset.THREE) {
+        val window = window("youtube")
+        desktop.setZone(window, Zone.LEFT)
+        idle(300)
+        engine.placeAt(window.bounds.left + 200f, window.bounds.top + 20f)
+        repeat(4) {
+            engine.wheel(0f, 40f)
+            assertFalse(desktop.holding)
+            idle(200)
+        }
+        assertEquals(Zone.LEFT, window.zone)
+    }
+
+    @Test
+    fun `let go beyond the edge the pointer is not on the window any more`() = desktop("beyond") {
+        val b = window("code").bounds
+        engine.placeAt(b.right - 200f, b.top + 300f)
+        engine.primaryDown()
+        move(20, 8f, -20f)
+        assertEquals("pressed it stays with the window", keyOf("code"), pointer.key)
+        engine.primaryUp()
+        assertFalse(pointer.over)
+        // The next click there is on nothing, wherever that is on the canvas.
+        val used = desk.focused
+        engine.click()
+        idle(100)
+        assertEquals(used, desk.focused)
+        val at = drawnAt
+        move(1, -5f, 0f)
+        assertEquals("it goes on from there", at.first - 5f, drawnAt.first, 3f)
+        engine.placeAt(b.right - 200f, b.top + 300f)
+        engine.primaryDown()
+        move(20, 0f, 100f)
+        engine.primaryUp()
+        assertInPicture("not left behind far below")
+    }
+
+    /** With the glasses' sensors, the desktop standing still in the room. */
+    private fun room(name: String, run: () -> Unit) = glasses("h-$name", listOf("notes", "youtube", "code")) {
+        VisionSession.prefs.stabilization = Stabilization.FIXED
+        VisionSession.prefs.windowDistanceCm = 70
+        VisionSession.prefs.headWhenAway = false
+        head = 0f to 0f
+        idle(500)
+        assertTrue(VisionSession.space.stabilizing)
+        try {
+            run()
+        } finally {
+            head = null
+        }
+    }
+
+    @Test
+    fun `with the head turned the pointer goes onto a window where that is seen`() = room("parallax") {
+        val pinned = window("code")
+        desktop.togglePin(pinned)
+        turnHead(-18f, 0f, 1000)
+        idle(1500)
+        val x = pinned.bounds.left + 4f
+        val y = pinned.bounds.bottom - 200f
+        val edge = VisionSession.space.picture.middle[pinned.slot].let { m -> (m[0] * x + m[1] * y + m[2]) / (m[6] * x + m[7] * y + m[8]) }
+        val beside = space.seen(pinned.slot, x - 60f, y)
+        val plane = desk.planeUnder(beside)
+        val behind = space.spotSeen(plane, beside)!!
+        engine.placeAt(behind.first, behind.second)
+        assertTrue(pointer.plane == plane && plane != pinned.slot && pointer.key >= Desk.WINDOWS)
+        val before = drawnAt.first
+        assertTrue("$before $edge", before < edge)
+        for (step in 0 until 100) if (pointer.plane == plane) move(1, 3f, 0f)
+        assertEquals(keyOf("code"), pointer.key)
+        assertEquals(edge, drawnAt.first, 8f)
+    }
+
+    @Test
+    fun `what is pressed keeps the pointer when the head looks past its edge`() = room("press") {
+        val notes = window("notes")
+        val b = notes.bounds
+        engine.placeAt(b.centerX.toFloat(), b.top + 200f)
+        engine.primaryDown()
+        val at = pointer.y
+        desktop.gaze(window("code").slot, window("code").bounds.centerX.toFloat(), window("code").bounds.centerY.toFloat())
+        assertEquals(keyOf("notes"), pointer.key)
+        assertTrue("$at ${pointer.y}", pointer.x > b.right)
         engine.primaryUp()
     }
 }

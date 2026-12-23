@@ -15,6 +15,7 @@ import com.unrealvision.core.desk.ShellState
 import com.unrealvision.core.desk.Zone
 import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.Heading
+import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceArranger
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.motion.GestureVelocity
@@ -26,8 +27,10 @@ import com.unrealvision.scene.WindowController
 import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppRepository
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.tan
 
 /**
  * Runs the desktop on the glasses: what the shell shows, which way the space is turned, what the
@@ -161,12 +164,22 @@ class Desktop(
 
     private var overKey = -1
 
+    /** What the pointer is over is being pressed. */
+    private var pressing = false
+
     /** The user pushed the pointer since the last frame. */
     private var pushed = false
 
     /** The pointer was moved: what it is over may have changed. */
     fun onPointerMoved() {
-        if (!host.inScene || held != null) return
+        if (!host.inScene) return
+        // Let go beyond the edge of what was pressed, or behind something else, it is not on that any more.
+        if (pressing && !engine.pressed) {
+            pressing = false
+            settlePointer()
+        }
+        pressing = engine.pressed
+        if (held != null) return
         val key = pointer.key
         if (key != overKey) {
             overKey = key
@@ -177,12 +190,16 @@ class Desktop(
         if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
     }
 
-    /** What is wider than the view is seen by pushing the pointer along it, while there is no head to look with. */
+    /** What is wider or higher than the view is seen by pushing the pointer along it, while there is no head to look with. */
     private fun lookAlong() {
-        if (!pushed) return
+        val moved = pushed
         pushed = false
-        if (space.stabilizing || !pointer.over || windows.space.planes[pointer.plane].attached) return
-        turnBy(SpaceArranger.turnToShow(pointer.heading.around, SIGHT, halfView))
+        val hold = windows.space.planes.getOrNull(pointer.plane)?.hold ?: return
+        if (space.stabilizing || hold == Hold.VIEW) return
+        val at = pointer.heading
+        // Up and down only as far as it takes, and level again as soon as the pointer is seen from there.
+        space.nod = if (hold == Hold.SHELL) 0.0 else SpaceArranger.turnToShow(atan2(at.rise, cos(at.around)), SIGHT, halfHeight)
+        if (moved && pointer.over && hold == Hold.SPACE) turnBy(SpaceArranger.turnToShow(at.around, SIGHT, halfView))
     }
 
     /**
@@ -191,6 +208,7 @@ class Desktop(
      */
     fun press(): Boolean {
         if (!host.inScene) return false
+        settlePointer()
         val key = pointer.key
         if (shell.panel && key != Desk.PANEL && key != Desk.DOCK && key != Desk.TOAST) {
             hidePanel()
@@ -202,10 +220,13 @@ class Desktop(
     }
 
     /**
-     * Another button than the first at ([x], [y]): apps have menus of their own for it, what is ours
+     * Another button than the first: apps have menus of their own for it, what is ours
      * has the window's or the screen's. True when it was used up here.
      */
-    fun pressOther(x: Float, y: Float, button: PointerButton): Boolean {
+    fun pressOther(button: PointerButton): Boolean {
+        settlePointer()
+        val x = pointer.x
+        val y = pointer.y
         if (pointer.key < Desk.SCREENS || shell.overview) return true
         val window = desk.windowAt(x, y)
         if (window != null && desk.contentRect(window).contains(x, y)) return false
@@ -213,6 +234,13 @@ class Desktop(
             if (window != null) openWindowMenu(window) else desk.screenOnPlane(pointer.plane)?.let { openScreenMenu(it.id) }
         }
         return true
+    }
+
+    /** What is about to be pressed is what is seen under the pointer, though the head turned since that was moved. */
+    private fun settlePointer() {
+        if (held != null || engine.pressed) return
+        pointer.settle()
+        syncPointer()
     }
 
     /** There is something under the pointer that can be pointed at. */
@@ -228,6 +256,8 @@ class Desktop(
                 ?: windows.planeRect(windows.shellPlane(Desk.DOCK))
         }
         pointer.put(rect.centerX.toFloat(), rect.centerY.toFloat())
+        // An open panel may be before it.
+        pointer.settle()
         overKey = pointer.key
         syncPointer()
     }
@@ -237,7 +267,7 @@ class Desktop(
         if (!host.inScene || !space.stabilizing || held != null || engine.pressed) return
         if (space.visible(windows.space, pointer.plane) || space.facing < 0) return
         val rect = windows.planeRect(space.facing)
-        val aim = windows.space.pointAt(space.facing, space.gaze)
+        val aim = windows.space.spotSeen(space.facing, space.gaze)
         pointer.put(space.facing, aim?.first ?: rect.centerX.toFloat(), aim?.second ?: rect.centerY.toFloat())
         syncPointer()
     }
@@ -248,7 +278,9 @@ class Desktop(
             followGaze()
             return
         }
-        pointer.put(plane, x, y)
+        // What is pressed keeps the pointer, also when the head looks past its edge at something else.
+        val beyond = if (engine.pressed && plane != pointer.plane) windows.space.spotSeen(pointer.plane, space.gaze) else null
+        if (beyond != null) pointer.push(beyond.first, beyond.second, pressed = true) else pointer.put(plane, x, y)
         engine.moveTo(pointer.x, pointer.y)
     }
 
@@ -330,10 +362,11 @@ class Desktop(
         if (shell.home || shell.overview || shell.panel) return false
         val window = windows.focused ?: return false
         if (window.screen != 0 || !window.fills) return false
-        if (pointer.key == Desk.DOCK) return false
+        val plane = windows.shellPlane(Desk.DOCK)
+        if (pointer.plane == plane) return false
         if (pointer.plane != window.slot) return true
         // Below where it would be the dock is called back, and it stays until the pointer is above it.
-        val dock = windows.space.rect(windows.shellPlane(Desk.DOCK))
+        val dock = windows.space.rect(plane)
         val reach = desk.metrics.margin + if (shell.dockHidden) 0 else dock.height
         return pointer.y < window.bounds.bottom - desk.metrics.handle - reach / windows.space.planes[window.slot].scale
     }
@@ -372,6 +405,9 @@ class Desktop(
 
     /** Half of what is seen from side to side, as an angle. */
     private val halfView: Double get() = atan(windows.displaySize.width / 2.0 / windows.space.focal)
+
+    /** The same from top to bottom. */
+    private val halfHeight: Double get() = atan(windows.displaySize.height / 2.0 / windows.space.focal)
 
     private fun turnBy(turn: Double) {
         if (turn == 0.0) return
@@ -594,7 +630,8 @@ class Desktop(
     val holding: Boolean get() = held != null
 
     fun holdWindow(window: VdWindow, grip: Grip) {
-        if (window !in windows.windows) return
+        // A finger that scrolls or only taps there takes hold of nothing.
+        if (window !in windows.windows || !engine.pressed) return
         windows.focus(window)
         held = Held(window, null, grip)
         if (grip == Grip.MOVE && window.screen == 0) space.heldPlane = Desk.WINDOWS + window.key
@@ -602,6 +639,7 @@ class Desktop(
 
     fun holdScreen(id: Int, grip: Grip) {
         val screen = desk.screen(id) ?: return
+        if (!engine.pressed) return
         held = Held(null, screen, grip)
         if (grip == Grip.MOVE) space.heldPlane = Desk.SCREENS + id
     }
@@ -614,15 +652,14 @@ class Desktop(
         var rise = h.aim.rise - dy * h.scale
         if (h.grip == Grip.MOVE && !space.stabilizing) {
             // Nobody can look after what is carried out of the picture; at its sides the view goes along instead.
-            around = around.within(halfView, h.aim.around)
-            rise = rise.within(windows.displaySize.height / 2.0 / windows.space.focal * cos(around), h.aim.rise)
+            around = around.coerceIn(minOf(-halfView, h.aim.around), maxOf(halfView, h.aim.around))
+            val low = tan(space.nod - halfHeight) * cos(around)
+            val high = tan(space.nod + halfHeight) * cos(around)
+            rise = rise.coerceIn(minOf(low, h.aim.rise), maxOf(high, h.aim.rise))
         }
         h.aim = Heading(around, rise)
         h.changed = true
     }
-
-    /** No further than [limit] to either side, or than [now] where that is further out already. */
-    private fun Double.within(limit: Double, now: Double): Double = coerceIn(minOf(-limit, now), maxOf(limit, now))
 
     private fun followGaze() {
         val h = held ?: return
@@ -822,7 +859,7 @@ class Desktop(
         const val EDGE_SPEED = 0.9
 
         /** This much around the pointer stays in the picture, radians. */
-        val SIGHT = Math.toRadians(1.5)
+        val SIGHT = Math.toRadians(0.4)
 
         /** The furthest a thing lands from where it was let go. */
         val THROW = Math.toRadians(8.0)

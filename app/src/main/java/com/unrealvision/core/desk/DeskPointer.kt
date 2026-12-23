@@ -65,21 +65,21 @@ class DeskPointer(private val desk: Desk<*>) {
         }
         // On a thing it moves with the thing's pixels; in the air, where a wall seen aslant would
         // slow it down, by the angle that many pixels are when looked at squarely.
-        val aim = if (over) layout.heading(plane, toX, toY) else {
+        val aim = if (over) layout.seen(plane, toX, toY) else {
             val angle = layout.planes[plane].scale / layout.focal
-            heading.let { Heading(it.around + (toX - x) * angle, it.rise - (toY - y) * angle) }
+            layout.seen(plane, x, y).let { Heading(it.around + (toX - x) * angle, it.rise - (toY - y) * angle) }
         }
         if (land(aim)) return
         if (over) {
             val (nextX, nextY) = layout.transport(plane, toX, toY)
             val next = layout.screenAt(nextX, nextY)
             // Something may lie on top of the spot where it arrives, even what it comes from.
-            val aimThere = layout.heading(next.coerceAtLeast(0), nextX, nextY)
+            val aimThere = layout.seen(next.coerceAtLeast(0), nextX, nextY)
             val under = if (next < 0) plane else desk.planeUnder(aimThere)
             if (under == plane) put(plane, toX, toY) else if (!land(aimThere)) put(next, nextX, nextY)
             return
         }
-        val now = nearest(heading)
+        val now = nearest(layout.seen(plane, x, y))
         val then = nearest(aim)
         if (then != null && (now == null || then.second <= max(now.second, ROAM))) hang(then.first, aim)
     }
@@ -96,7 +96,7 @@ class DeskPointer(private val desk: Desk<*>) {
             return
         }
         val same = layout.indexOf(was.key)
-        if (pressed && over && same >= 0) {
+        if (pressed && over && same >= 0 && layout.planes[same].reachable) {
             val old = before.rect(plane)
             val new = layout.rect(same)
             x += new.left - old.left
@@ -104,12 +104,30 @@ class DeskPointer(private val desk: Desk<*>) {
             plane = same
             return
         }
-        var aim = before.heading(plane, x, y)
         // When the space is turned, what stands in it takes the pointer along.
-        if (was.hold == Hold.SPACE) aim = aim.copy(around = aim.around + before.frontYaw - layout.frontYaw)
+        val turn = if (was.hold == Hold.SPACE) before.frontYaw - layout.frontYaw else 0.0
+        fun Heading.turned() = copy(around = around + turn)
+        val spot = if (same >= 0) layout.pointAt(same, before.heading(plane, x, y).turned()) else null
+        val aim = if (spot != null) layout.seen(same, spot.first, spot.second) else before.seen(plane, x, y).turned()
         if (land(aim)) return
         val near = nearest(aim)
         if (near != null) hang(near.first, aim) else putBeside(aim)
+    }
+
+    /**
+     * The pointer goes onto what is seen where it is drawn: the head may have turned since it was
+     * moved, and what was pressed may have kept it beyond its edges. Far from everything it is
+     * brought back to the edge of what is nearest.
+     */
+    fun settle() {
+        val layout = desk.layout
+        if (plane !in 0 until layout.count) return
+        val aim = layout.seen(plane, x, y)
+        if (over && desk.planeUnder(aim) == plane) return
+        if (land(aim) || layout.rect(plane).contains(x, y)) return
+        val (near, off) = nearest(aim) ?: return
+        val (px, py) = layout.spotSeen(near, aim) ?: return
+        if (off <= ROAM) hang(near, aim) else put(near, px, py)
     }
 
     /** Everything lies behind whoever looks in direction [aim]: it goes onto what is the least way round. */
@@ -118,20 +136,20 @@ class DeskPointer(private val desk: Desk<*>) {
         val index = layout.planes.indices.filter { layout.planes[it].reachable }.minByOrNull { abs(layout.relativeYaw(it) - aim.around) } ?: return
         val middle = layout.rect(index)
         put(index, middle.centerX.toFloat(), middle.centerY.toFloat())
-        land(heading)
+        land(layout.seen(plane, x, y))
     }
 
     /** Goes onto what lies uppermost in direction [aim]; false when nothing does. */
     private fun land(aim: Heading): Boolean {
         val there = desk.planeUnder(aim)
         if (there < 0) return false
-        val (px, py) = desk.layout.pointAt(there, aim) ?: return false
+        val (px, py) = desk.layout.spotSeen(there, aim) ?: return false
         put(there, px, py)
         return true
     }
 
     private fun hang(index: Int, aim: Heading) {
-        val (px, py) = desk.layout.pointAt(index, aim) ?: return
+        val (px, py) = desk.layout.spotSeen(index, aim) ?: return
         plane = index
         over = false
         x = px
@@ -145,7 +163,7 @@ class DeskPointer(private val desk: Desk<*>) {
         for (index in 0 until layout.count) {
             val plane = layout.planes[index]
             if (!plane.reachable || plane.alpha <= 0f) continue
-            val (px, py) = layout.pointAt(index, aim) ?: continue
+            val (px, py) = layout.spotSeen(index, aim) ?: continue
             val rect = layout.rect(index)
             val dx = maxOf(rect.left - px, 0f, px - rect.right)
             val dy = maxOf(rect.top - py, 0f, py - rect.bottom)

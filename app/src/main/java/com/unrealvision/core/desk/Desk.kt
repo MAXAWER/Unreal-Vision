@@ -8,6 +8,7 @@ import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceArranger
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.layout.SpacePlane
+import com.unrealvision.core.layout.Viewpoint
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
@@ -170,11 +171,16 @@ class Desk<W : DeskWindow> {
     var viewPitch = 0.0
         private set
 
-    fun lookAt(yaw: Double, pitch: Double) {
+    /** Where the eyes are, see [SpaceLayout.viewpoint]. */
+    private var viewpoint: Viewpoint? = null
+
+    fun lookAt(yaw: Double, pitch: Double, from: Viewpoint? = null) {
         viewYaw = yaw
         viewPitch = pitch
+        viewpoint = from
         layout.viewYaw = yaw
         layout.viewPitch = pitch
+        layout.viewpoint = from
     }
 
     /** The planes as they stand; replaced by [layOut]. */
@@ -289,9 +295,9 @@ class Desk<W : DeskWindow> {
         return -1
     }
 
-    /** What lies uppermost in direction [heading], or -1. */
+    /** What is seen uppermost in direction [heading], or -1. */
     fun planeUnder(heading: Heading): Int = planeUnder { index, out ->
-        val point = layout.pointAt(index, heading) ?: return@planeUnder false
+        val point = layout.spotSeen(index, heading) ?: return@planeUnder false
         out[0] = point.first
         out[1] = point.second
         true
@@ -393,6 +399,7 @@ class Desk<W : DeskWindow> {
         next.shellYaw = shellYaw
         next.viewYaw = viewYaw
         next.viewPitch = viewPitch
+        next.viewpoint = viewpoint
         layout = next
         for (window in windows) {
             window.slot = planeOf(window)
@@ -855,7 +862,8 @@ class Desk<W : DeskWindow> {
     // ------------------------------------------------------------ order
 
     private fun raise(window: W) {
-        focused = window
+        // What is put away can be changed, but not be in use.
+        if (!window.minimized) focused = window
         if (windows.lastOrNull() !== window) {
             windows.remove(window)
             windows += window
