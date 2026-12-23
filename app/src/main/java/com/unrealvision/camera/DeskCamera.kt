@@ -146,6 +146,8 @@ class DeskCamera(
         }
     }
 
+    private val retry = Runnable { tryToOpen() }
+
     /** Asks for the camera, and again later when it is not to be had. */
     private fun tryToOpen() {
         if (thread == null || device != null) return
@@ -159,7 +161,9 @@ class DeskCamera(
     private fun refused(why: String) {
         if (refusals++ < 3) note("наклоны: камеры нет: $why")
         report(State.BLOCKED)
-        if (thread != null) handler.postDelayed(::tryToOpen, RETRY_MS)
+        // Losing the camera is often said twice; two attempts at once would take it from each other.
+        handler.removeCallbacks(retry)
+        if (thread != null) handler.postDelayed(retry, RETRY_MS)
     }
 
     // ------------------------------------------------------------ the camera
