@@ -46,6 +46,8 @@ class ScreensPanel(context: Context, private val ui: Ui, titled: Boolean = !ui.p
 
     init {
         isVerticalScrollBarEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        setFadingEdgeLength(ui.dp(D.SECTION))
         clipToPadding = false
         clipChildren = false
         column.clipChildren = false
