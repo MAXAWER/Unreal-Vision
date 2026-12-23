@@ -489,6 +489,42 @@ class DeskTest {
     }
 
     @Test
+    fun `a screen that grows pushes its neighbours aside and leaves the rest alone`() {
+        val desk = desk()
+        desk.apply(DeskPreset.FOUR)
+        desk.frontYaw = 0.3
+        val free = desk.open(look = 1.2)
+        val corner = desk.screens.minBy { it.yaw - it.pitch }
+        val gaps = desk.screens.sortedBy { it.yaw }.map { it.yaw }
+        desk.resize(corner.copy(zoom = 1.3))
+        val grown = desk.screen(corner.id)!!
+        assertEquals(corner.yaw, grown.yaw, 1e-9)
+        assertEquals(corner.pitch, grown.pitch, 1e-9)
+        assertEquals("the view does not turn", 0.3, desk.frontYaw, 1e-9)
+        assertNothingHidden(desk)
+        assertTrue(free.yaw > 0)
+        desk.resize(grown.copy(zoom = 1.0))
+        desk.screens.sortedBy { it.yaw }.forEachIndexed { i, screen -> assertEquals(gaps[i], screen.yaw, 1e-9) }
+    }
+
+    @Test
+    fun `screens change places with the one beside them, not with the one below`() {
+        val desk = desk()
+        desk.apply(DeskPreset.FOUR)
+        val corner = desk.screens.minBy { it.yaw - it.pitch }
+        assertNull(desk.neighbour(corner, -1))
+        val beside = desk.neighbour(corner, 1)!!
+        assertEquals(corner.pitch, beside.pitch, 1e-9)
+        desk.swap(corner, beside)
+        assertEquals(corner.yaw, desk.screen(beside.id)!!.yaw, 1e-9)
+        assertEquals(beside.yaw, desk.screen(corner.id)!!.yaw, 1e-9)
+        desk.apply(DeskPreset.SIDES)
+        val narrow = desk.screens.minBy { it.yaw }
+        desk.swap(narrow, desk.neighbour(narrow, 1)!!)
+        assertNothingHidden(desk)
+    }
+
+    @Test
     fun `the pointer can go to a message only when there is something to press`() {
         val desk = desk()
         fun toast() = desk.layout.planes[desk.layout.indexOf(Desk.TOAST)]

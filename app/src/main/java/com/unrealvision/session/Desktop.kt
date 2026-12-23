@@ -513,7 +513,7 @@ class Desktop(
 
     fun reshape(id: Int, size: Size) {
         val screen = desk.screen(id) ?: return
-        windows.change { change(screen.resized(size)) }
+        windows.change { resize(screen.resized(size)) }
     }
 
     /**

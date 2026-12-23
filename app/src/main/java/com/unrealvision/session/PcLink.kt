@@ -87,7 +87,7 @@ object PcLink : UvLinkClient.Listener, WindowController.RemoteHost, VisionSessio
         prefs.pcLastHost = target.id
         val opened = VisionSession.openRemoteWindow(target.name, prefs.pcWidth, prefs.pcHeight)
         if (opened == null) {
-            fail("Экран компьютера открывается в окне, а для окон нужен встроенный доступ.")
+            fail("Экран компьютера открывается в окне, а для окон нужен доступ.")
             return
         }
         window = opened

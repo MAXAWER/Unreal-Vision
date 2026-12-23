@@ -137,7 +137,7 @@ class WorkspaceKeeper(
         val there = ArrayList<SavedWindow>()
         var focused = -1
         if (level == RestoreLevel.EMPTY) {
-            session.say("Прошлые окна не вернулись: с ними всё закрывалось.")
+            session.say("Прошлые окна не открыты: из-за них всё закрывалось.")
         } else {
             saved.windows.forEachIndexed { index, window ->
                 val present = present(window) ?: return@forEachIndexed

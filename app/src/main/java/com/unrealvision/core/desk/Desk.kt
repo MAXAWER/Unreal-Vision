@@ -485,6 +485,50 @@ class Desk<W : DeskWindow> {
         layOut()
     }
 
+    /**
+     * Gives a screen the size it has in [screen], where it stands. What stands beside it, above or
+     * below moves as far as that edge does, so that nothing is covered and nothing else changes.
+     */
+    fun resize(screen: DeskScreen) {
+        val old = screen(screen.id) ?: return
+        val was = place(old)
+        val now = place(screen.copy(yaw = old.yaw, pitch = old.pitch))
+        val aside = now.halfWidth - was.halfWidth
+        val above = now.halfHeight - was.halfHeight
+        fun beside(other: Placing.Taken) = abs(other.pitch - was.pitch) < other.halfHeight + was.halfHeight - 1e-9
+        fun yaw(other: Placing.Taken) = if (beside(other)) around(other.yaw + sign(other.yaw - was.yaw) * aside) else other.yaw
+        fun pitch(other: Placing.Taken) =
+            if (beside(other)) other.pitch else (other.pitch + sign(other.pitch - was.pitch) * above).coerceIn(-MAX_PITCH, MAX_PITCH)
+        for (window in windows) {
+            if (window.minimized || window.pinned || window.screen != 0 || window.fills) continue
+            val there = place(window)
+            window.yaw = yaw(there)
+            if (!beside(there)) window.pitch = pitch(there)
+        }
+        screens = screens.map { if (it.id == screen.id) screen.copy(yaw = old.yaw, pitch = old.pitch) else place(it).let { there -> it.copy(yaw = yaw(there), pitch = pitch(there)) } }
+        layOut()
+    }
+
+    /** The screen next to [screen] at its height, on the right (+1) or on the left (-1). */
+    fun neighbour(screen: DeskScreen, step: Int): DeskScreen? = screens
+        .filter { it.id != screen.id && (it.yaw - screen.yaw) * step > 1e-6 && abs(it.pitch - screen.pitch) < place(it).halfHeight }
+        .minByOrNull { abs(it.yaw - screen.yaw) }
+
+    /** The two neighbours change places; between them they take the same room as before. */
+    fun swap(one: DeskScreen, other: DeskScreen) {
+        val (left, right) = if (one.yaw < other.yaw) one to other else other to one
+        val from = left.yaw - place(left).halfWidth
+        val to = right.yaw + place(right).halfWidth
+        screens = screens.map {
+            when (it.id) {
+                left.id -> it.copy(yaw = to - place(left).halfWidth, pitch = right.pitch)
+                right.id -> it.copy(yaw = from + place(right).halfWidth, pitch = left.pitch)
+                else -> it
+            }
+        }
+        layOut()
+    }
+
     /** Moves the line between windows of one screen: the [side] edge of [window] goes to share [to]. */
     fun moveDivider(window: W, side: Direction, to: Float) {
         val tiled = on(window.screen).filter { it.zone != null && !it.fills }

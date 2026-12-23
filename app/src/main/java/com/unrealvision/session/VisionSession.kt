@@ -330,7 +330,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             desktop.pointAtFront()
         }
 
-        override fun say(text: String) = showMessage(text)
+        override fun say(text: String) = showMessage(text, null, asked = true)
     }
 
     /** Keeps how the windows look and where they are, before their pictures go away. */
@@ -959,7 +959,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
         override fun onWindowWanted(window: VdWindow) = keeper.wake(window)
 
-        override fun say(text: String) = showMessage(text)
+        override fun say(text: String) = showMessage(text, null, asked = true)
     }
 
     private fun syncTicker() {
@@ -1398,10 +1398,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             Log.w(TAG, "direct start failed: $t")
             if (PrivilegedClient.isReady) {
                 PrivilegedClient.async(false, { it.startActivityOnDisplay(intent, displayId) }) { started ->
-                    if (!started) toast("Приложение не открылось. Попробуйте ещё раз.")
+                    if (!started) showMessage("Приложение не открылось.", "Ещё раз", asked = true) { startOnDisplay(intent, displayId, preferPrivileged = true) }
                 }
             } else {
-                toast("Телефон не дал открыть приложение на очках. Для этого нужен доступ.")
+                showMessage("Чтобы открывать приложения, нужен доступ.", "Настроить", asked = true) { startOnPhone(AccessSetupActivity::class.java) }
             }
         }
     }
@@ -1802,7 +1802,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
 
-    override fun onWindowError(message: String) = showMessage(message)
+    /** It answers the opening of an app, every time. */
+    override fun onWindowError(message: String) = showMessage(message, null, asked = true)
 
     // ------------------------------------------------------------ NrealAirUsb.Listener
 

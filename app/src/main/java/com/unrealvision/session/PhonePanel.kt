@@ -641,8 +641,8 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
     }
 
     private companion object {
-        const val LIGHT_BY_BUTTON = "Экран телефона включает кнопка блокировки. Не вышло сразу — подождите немного и нажмите снова."
-        const val ACCESS_GONE = "Доступ прервался, возобновляю. Экран телефона включает кнопка блокировки."
+        const val LIGHT_BY_BUTTON = "Экран телефона включается кнопкой блокировки. Иногда не сразу."
+        const val ACCESS_GONE = "Доступ прервался, возобновляю. Экран телефона включается кнопкой блокировки."
         const val GLASSES_AWAY_MS = 6_000L
         const val LIT_PACE_DELAY_MS = 6_000L
         const val DARK_CHECK_DELAY_MS = 900L
