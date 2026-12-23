@@ -99,6 +99,36 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `the dock is called from a window that ends above it while another is in its way`() = desktop("beside") {
+        desktop.toggleFill(window("youtube"))
+        val code = window("code")
+        engine.placeAt(code.bounds.right - 60f, code.bounds.centerY.toFloat())
+        idle(500)
+        assertTrue(desk.shell.dockHidden)
+        for (step in 0 until 100) if (desk.shell.dockHidden) move(1, 0f, 10f)
+        assertFalse("pushed against the lower edge", desk.shell.dockHidden)
+        idle(300)
+        assertFalse("and it stays", desk.shell.dockHidden)
+        assertEquals(keyOf("code"), pointer.key)
+        engine.placeAt(code.bounds.left + 400f, code.bounds.bottom - 5f)
+        move(5, 0f, 10f)
+        assertEquals("in reach from there", Desk.DOCK, pointer.key)
+        for (step in 0 until 60) if (!desk.shell.dockHidden) move(1, 0f, -10f)
+        assertTrue("above it it goes", desk.shell.dockHidden)
+        assertEquals(keyOf("code"), pointer.key)
+    }
+
+    @Test
+    fun `a slow push against the lower edge calls the dock as well`() = desktop("slow", size = 1.25f) {
+        val b = window("youtube").bounds
+        engine.placeAt(b.centerX.toFloat(), b.bottom - 1f)
+        idle(300)
+        assertTrue(desk.shell.dockHidden)
+        move(80, 0f, 1f)
+        assertFalse(desk.shell.dockHidden)
+    }
+
+    @Test
     fun `what is carried does not leave the picture and takes the view along`() = desktop("carry") {
         take("youtube", 0.5f)
         move(20, 100f, 0f)
