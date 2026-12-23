@@ -96,9 +96,27 @@ enum class DeskPreset {
     companion object {
         /** The preset [screens] look like, or null for an arrangement of the user's own. */
         fun of(screens: List<DeskScreen>, base: Size): DeskPreset? = entries.firstOrNull { preset ->
-            val sizes = preset.rows(base).flatten()
-            sizes.size == screens.size && sizes.indices.all { sizes[it] == screens[it].size }
+            val rows = preset.rows(base)
+            val sizes = rows.flatten()
+            sizes.size == screens.size && sizes.indices.all { sizes[it] == screens[it].size } && standIn(screens, rows.map { it.size })
         }
+
+        /** [screens] stand in rows of so many, one above the other: four in a row are not two times two. */
+        private fun standIn(screens: List<DeskScreen>, rows: List<Int>): Boolean {
+            var next = 0
+            var above = Double.MAX_VALUE
+            for (count in rows) {
+                val row = screens.subList(next, next + count).map { it.pitch }
+                if (row.isEmpty()) continue
+                if (row.max() - row.min() > LEVEL || above - row.max() < LEVEL) return false
+                above = row.min()
+                next += count
+            }
+            return true
+        }
+
+        /** What still counts as the same height, radians. */
+        private const val LEVEL = 0.1
     }
 }
 

@@ -288,6 +288,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ how things stand
 
     private fun refresh() {
+        keepPace()
         val now = SystemClock.uptimeMillis()
         val running = VisionSession.active
         if (running) {

@@ -550,4 +550,19 @@ class PhoneShots : Stage() {
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
     fun screens() = phone("c-screens", ScreensActivity::class.java)
+
+    /** Chosen before a session, they are kept for it, and the windows that will come back with them. */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")
+    fun screensBefore() {
+        saved(DeskPreset.TWO, "Код", "YouTube")
+        phone("c-screens-before", ScreensActivity::class.java) {
+            tap(it, "Три")
+            tap(it, "Ещё один")
+            idle(600)
+        }
+        val desk = SavedDesk.load(app)!!
+        org.junit.Assert.assertEquals(4, desk.screens.size)
+        org.junit.Assert.assertEquals(listOf("Код", "YouTube"), desk.windows.map { it.title })
+    }
 }

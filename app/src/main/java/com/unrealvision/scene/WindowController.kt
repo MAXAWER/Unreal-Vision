@@ -207,7 +207,8 @@ class WindowController(private val prefs: Prefs) {
         layOut()
     }
 
-    private fun measure() = DeskMetrics(
+    /** What the settings and the glasses' picture say about sizes. */
+    fun measure() = DeskMetrics(
         view = displaySize,
         focal = ScreenProjection.focalLength(displaySize.width, displaySize.height, prefs.glassesFov.toFloat()),
         seen = prefs.windowSize.coerceIn(Prefs.MIN_WINDOW_SIZE, Prefs.MAX_WINDOW_SIZE).toDouble(),

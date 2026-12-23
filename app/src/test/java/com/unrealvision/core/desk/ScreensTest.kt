@@ -54,6 +54,8 @@ class ScreensTest {
         for (preset in DeskPreset.entries) assertEquals(preset, DeskPreset.of(screens(preset), base))
         val pulled = screens(DeskPreset.TWO).toMutableList().also { it[1] = it[1].resized(Size(1800, 900)) }
         assertNull(DeskPreset.of(pulled, base))
+        val row = List(4) { DeskScreen(it + 1, base.width, base.height, yaw = it * 0.7) }
+        assertNull("four in a row are not two times two", DeskPreset.of(row, base))
     }
 
     @Test

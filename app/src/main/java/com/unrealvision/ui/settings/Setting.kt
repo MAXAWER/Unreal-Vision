@@ -1,5 +1,6 @@
 package com.unrealvision.ui.settings
 
+import android.content.Context
 import com.unrealvision.Prefs
 import com.unrealvision.R
 import com.unrealvision.core.settings.Findable
@@ -102,9 +103,9 @@ object Settings {
 }
 
 /** What is chosen on a topic's page, for its line in the list. */
-fun now(topic: SettingsPage): String = when (topic) {
+fun now(context: Context, topic: SettingsPage): String = when (topic) {
     SettingsPage.VIEW -> SizeStep.of(VisionSession.prefs.windowSize)?.title ?: "Свой размер"
-    SettingsPage.DESK -> screensNow()
+    SettingsPage.DESK -> screensNow(context)
     SettingsPage.CONTROL -> VisionSession.prefs.controlNow()
     SettingsPage.SYSTEM -> systemNow()
     else -> ""

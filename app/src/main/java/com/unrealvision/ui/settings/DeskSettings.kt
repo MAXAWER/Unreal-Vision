@@ -1,14 +1,15 @@
 package com.unrealvision.ui.settings
 
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import com.unrealvision.phone.onPhone
 import com.unrealvision.session.Notices
-import com.unrealvision.session.VisionSession
+import com.unrealvision.session.ScreensChoice
 import com.unrealvision.ui.title
 
-/** The name of the screens that stand on the desktop now. */
-internal fun screensNow(): String = VisionSession.windows.desk.preset?.title ?: "Свои"
+/** The name of the screens that stand on the desktop, or will with the next session. */
+internal fun screensNow(context: Context): String = ScreensChoice(context).preset?.title ?: "Свои"
 
 /** The right to see notifications is given by the app's own helper; without it, by the user on a page of the phone. */
 private fun Rows.notices(on: Boolean) {
@@ -26,7 +27,7 @@ private fun Rows.notices(on: Boolean) {
 
 internal val deskSettings = listOf(
     Setting(SettingsPage.DESK, "Экраны", "монитор мониторы сколько второй экран два три разложить широкий расставить половины") {
-        form.link("Экраны", ::screensNow, hint = "Сколько их и как стоят.") { open(SettingsPage.SCREENS) }
+        form.link("Экраны", { screensNow(ui.context) }, hint = "Сколько их и как стоят.") { open(SettingsPage.SCREENS) }
     },
     Setting(SettingsPage.DESK, "Возвращать окна", "восстановить открыть снова запомнить сохранить как было") {
         form.toggle("Возвращать окна", { prefs.restoreDesk }, "Всё откроется там, где было.") { prefs.restoreDesk = it }

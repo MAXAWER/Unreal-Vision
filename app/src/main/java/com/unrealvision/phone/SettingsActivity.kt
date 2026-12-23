@@ -128,7 +128,7 @@ class SettingsActivity : Activity(), SettingsHost {
     private fun topics(form: Form) {
         for (page in SettingsPage.topics) {
             if (page == SettingsPage.MORE) form.gap()
-            form.link(page.title, { now(page) }, page.icon) { open(page) }
+            form.link(page.title, { now(this, page) }, page.icon) { open(page) }
         }
     }
 
