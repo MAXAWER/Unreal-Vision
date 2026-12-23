@@ -15,6 +15,7 @@ import com.unrealvision.core.desk.ShellState
 import com.unrealvision.core.desk.Zone
 import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.Heading
+import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceArranger
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.motion.GestureVelocity
@@ -26,8 +27,10 @@ import com.unrealvision.scene.WindowController
 import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppRepository
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.tan
 
 /**
  * Runs the desktop on the glasses: what the shell shows, which way the space is turned, what the
@@ -187,12 +190,16 @@ class Desktop(
         if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
     }
 
-    /** What is wider than the view is seen by pushing the pointer along it, while there is no head to look with. */
+    /** What is wider or higher than the view is seen by pushing the pointer along it, while there is no head to look with. */
     private fun lookAlong() {
-        if (!pushed) return
+        val moved = pushed
         pushed = false
-        if (space.stabilizing || !pointer.over || windows.space.planes[pointer.plane].attached) return
-        turnBy(SpaceArranger.turnToShow(pointer.heading.around, SIGHT, halfView))
+        val hold = windows.space.planes.getOrNull(pointer.plane)?.hold ?: return
+        if (space.stabilizing || hold == Hold.VIEW) return
+        val at = pointer.heading
+        // Up and down only as far as it takes, and level again as soon as the pointer is seen from there.
+        space.nod = if (hold == Hold.SHELL) 0.0 else SpaceArranger.turnToShow(atan2(at.rise, cos(at.around)), SIGHT, halfHeight)
+        if (moved && pointer.over && hold == Hold.SPACE) turnBy(SpaceArranger.turnToShow(at.around, SIGHT, halfView))
     }
 
     /**
@@ -398,6 +405,9 @@ class Desktop(
 
     /** Half of what is seen from side to side, as an angle. */
     private val halfView: Double get() = atan(windows.displaySize.width / 2.0 / windows.space.focal)
+
+    /** The same from top to bottom. */
+    private val halfHeight: Double get() = atan(windows.displaySize.height / 2.0 / windows.space.focal)
 
     private fun turnBy(turn: Double) {
         if (turn == 0.0) return
@@ -642,15 +652,14 @@ class Desktop(
         var rise = h.aim.rise - dy * h.scale
         if (h.grip == Grip.MOVE && !space.stabilizing) {
             // Nobody can look after what is carried out of the picture; at its sides the view goes along instead.
-            around = around.within(halfView, h.aim.around)
-            rise = rise.within(windows.displaySize.height / 2.0 / windows.space.focal * cos(around), h.aim.rise)
+            around = around.coerceIn(minOf(-halfView, h.aim.around), maxOf(halfView, h.aim.around))
+            val low = tan(space.nod - halfHeight) * cos(around)
+            val high = tan(space.nod + halfHeight) * cos(around)
+            rise = rise.coerceIn(minOf(low, h.aim.rise), maxOf(high, h.aim.rise))
         }
         h.aim = Heading(around, rise)
         h.changed = true
     }
-
-    /** No further than [limit] to either side, or than [now] where that is further out already. */
-    private fun Double.within(limit: Double, now: Double): Double = coerceIn(minOf(-limit, now), maxOf(limit, now))
 
     private fun followGaze() {
         val h = held ?: return
@@ -850,7 +859,7 @@ class Desktop(
         const val EDGE_SPEED = 0.9
 
         /** This much around the pointer stays in the picture, radians. */
-        val SIGHT = Math.toRadians(1.5)
+        val SIGHT = Math.toRadians(0.4)
 
         /** The furthest a thing lands from where it was let go. */
         val THROW = Math.toRadians(8.0)

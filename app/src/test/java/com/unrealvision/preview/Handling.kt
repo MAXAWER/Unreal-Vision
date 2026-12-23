@@ -102,6 +102,19 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `up and down something higher than the view it goes along, too, and is level again after`() = desktop("high", DeskPreset.FOUR, 1.5f) {
+        desktop.pointAtFront()
+        move(80, 0f, -30f)
+        assertInPicture("the top of the upper row")
+        assertTrue(VisionSession.space.lookPitch > Math.toRadians(5.0))
+        move(160, 0f, 30f)
+        assertInPicture("the bottom of the lower row")
+        desktop.showHome(true)
+        idle(1000)
+        assertEquals(0.0, VisionSession.space.lookPitch, 1e-3)
+    }
+
+    @Test
     fun `a window that is closed in the hand's grip is gone`() = desktop("close", DeskPreset.THREE) {
         take("youtube")
         move(10, 5f, 5f)
@@ -125,6 +138,7 @@ class Handling : Stage() {
         desktop.toggleFill(window)
         idle(300)
         take("youtube", 0.05f)
+        idle(600)
         val (x, y) = drawnAt
         move(3, 10f, -10f)
         assertEquals("as large as before it filled the view", width, window.width)
