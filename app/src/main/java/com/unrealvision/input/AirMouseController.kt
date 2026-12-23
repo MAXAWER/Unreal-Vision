@@ -77,8 +77,9 @@ class AirMouseController(
     val isRunning: Boolean get() = running
 
     fun applySettings() {
-        airMouse.sensitivityX = prefs.gyroSensitivityX
-        airMouse.sensitivityY = prefs.gyroSensitivityY
+        // The cursor's one speed counts here as well; these two are about how the hand turns.
+        airMouse.sensitivityX = prefs.gyroSensitivityX * prefs.cursorSpeed
+        airMouse.sensitivityY = prefs.gyroSensitivityY * prefs.cursorSpeed
         airMouse.smoothing = prefs.gyroSmoothing
         airMouse.deadZone = prefs.gyroDeadZone
         airMouse.acceleration = prefs.gyroAcceleration
