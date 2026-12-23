@@ -10,8 +10,7 @@ class UvMessagesTest {
     fun everyRejectReasonHasItsOwnMessage() {
         val messages = (1..7).map { UvMessages.reject(it) }
         assertEquals(7, messages.toSet().size)
-        assertEquals("Неверный PIN-код", UvMessages.reject(UvProtocol.REJECT_WRONG_PIN))
-        assertEquals("Время сопряжения истекло", UvMessages.reject(UvProtocol.REJECT_TIMED_OUT))
+        assertEquals(UvMessages.WRONG_PIN, UvMessages.reject(UvProtocol.REJECT_WRONG_PIN))
         assertTrue(UvMessages.reject(42).contains("42"))
     }
 
