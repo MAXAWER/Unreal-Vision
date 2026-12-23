@@ -203,9 +203,13 @@ class Desktop(
         val hold = windows.space.planes.getOrNull(pointer.plane)?.hold ?: return
         if (space.stabilizing || hold == Hold.VIEW) return
         val at = pointer.heading
-        // Up and down only as far as it takes, and level again as soon as the pointer is seen from there.
-        space.nod = if (hold == Hold.SHELL) 0.0 else SpaceArranger.turnToShow(atan2(at.rise, cos(at.around)), SIGHT, halfHeight)
+        if (hold == Hold.SHELL) space.nod = 0.0 else nodTo(at)
         if (moved && pointer.over && hold == Hold.SPACE) turnBy(SpaceArranger.turnToShow(at.around, SIGHT, halfView))
+    }
+
+    /** Up and down the view goes only as far as it takes to see [aim], and is level again as soon as that is seen from there. */
+    private fun nodTo(aim: Heading) {
+        space.nod = SpaceArranger.turnToShow(atan2(aim.rise, cos(aim.around)), SIGHT, halfHeight)
     }
 
     /**
@@ -619,6 +623,9 @@ class Desktop(
         val around = GestureVelocity()
         val rise = GestureVelocity()
 
+        /** It is moved about in the view, not in the space. */
+        val pinned: Boolean get() = window?.pinned == true
+
         /** It is not on the desktop any more, or out of sight. */
         val gone: Boolean get() = if (window != null) window !in windows.windows || window.minimized else screen != null && desk.screen(screen.id) == null
 
@@ -632,9 +639,10 @@ class Desktop(
     val holding: Boolean get() = held != null
 
     fun holdWindow(window: VdWindow, grip: Grip) {
-        // A finger that scrolls or only taps there takes hold of nothing.
-        if (window !in windows.windows || !engine.pressed) return
+        if (window !in windows.windows) return
         windows.focus(window)
+        // A finger that scrolls or only taps there takes hold of nothing.
+        if (!engine.pressed) return
         held = Held(window, null, grip)
         if (grip == Grip.MOVE && window.screen == 0) space.heldPlane = Desk.WINDOWS + window.key
     }
@@ -653,10 +661,10 @@ class Desktop(
         var around = h.aim.around + dx * h.scale
         var rise = h.aim.rise - dy * h.scale
         if (h.grip == Grip.MOVE && !space.stabilizing) {
-            // Nobody can look after what is carried out of the picture; at its sides the view goes along instead.
+            // Nobody can look after what is carried out of the picture: the view goes along, except with what is pinned to it.
             around = around.coerceIn(minOf(-halfView, h.aim.around), maxOf(halfView, h.aim.around))
-            val low = tan(space.nod - halfHeight) * cos(around)
-            val high = tan(space.nod + halfHeight) * cos(around)
+            val low = tan(if (h.pinned) space.nod - halfHeight else -Desk.MAX_PITCH) * cos(around)
+            val high = tan(if (h.pinned) space.nod + halfHeight else Desk.MAX_PITCH) * cos(around)
             rise = rise.coerceIn(minOf(low, h.aim.rise), maxOf(high, h.aim.rise))
         }
         h.aim = Heading(around, rise)
@@ -687,7 +695,10 @@ class Desktop(
             moveDock()
         }
         val h = held ?: return lookAlong()
-        if (h.moved && h.grip == Grip.MOVE && !space.stabilizing) turnAlong(h, dt)
+        if (h.moved && h.grip == Grip.MOVE && !h.pinned && !space.stabilizing) {
+            turnAlong(h, dt)
+            nodTo(h.aim)
+        }
         if (!h.changed) return
         h.changed = false
         val now = SystemClock.uptimeMillis()

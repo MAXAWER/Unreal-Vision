@@ -170,6 +170,44 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `a tap on a window's bar turns to that window`() = desktop("tap", DeskPreset.THREE) {
+        val window = desk.row.first { it !== desk.focused }
+        engine.placeAt(window.bounds.left + window.bounds.width * 0.5f, window.bounds.top + 20f)
+        engine.click()
+        idle(500)
+        assertEquals(window, desk.focused)
+    }
+
+    @Test
+    fun `a window is carried from the upper row of screens to the lower one and back`() = desktop("rows", DeskPreset.FOUR, 1.5f) {
+        val window = window("youtube")
+        val upper = desk.screens.first { it.pitch > 0 }
+        val lower = desk.screens.first { it.pitch < 0 && it.yaw == upper.yaw }
+        VisionSession.windows.change { putOnScreen(window, upper.id, Zone.FULL) }
+        for ((step, to) in listOf(30f to lower, -30f to upper)) {
+            take("youtube")
+            for (i in 0 until 100) if (desk.targetAt(pointer.heading)?.screen?.id != to.id) move(1, 0f, step)
+            move(5, 0f, step)
+            assertInPicture("in the hand")
+            engine.primaryUp()
+            idle(500)
+            assertEquals(to.id, window.screen)
+        }
+    }
+
+    @Test
+    fun `carrying what is pinned to the view does not turn the desktop behind it`() = desktop("pinned") {
+        desktop.togglePin(window("code"))
+        take("code", 0.5f)
+        val front = desk.frontYaw
+        move(20, 60f, -60f)
+        assertInPicture("in the corner")
+        assertEquals(front, desk.frontYaw, 0.0)
+        assertEquals(0.0, VisionSession.space.lookPitch, 0.0)
+        engine.primaryUp()
+    }
+
+    @Test
     fun `scrolling over a window's bar neither takes the window nor clicks`() = desktop("scroll", DeskPreset.THREE) {
         val window = window("youtube")
         desktop.setZone(window, Zone.LEFT)
