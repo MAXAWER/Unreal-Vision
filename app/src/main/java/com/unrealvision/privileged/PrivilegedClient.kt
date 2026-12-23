@@ -614,10 +614,7 @@ object PrivilegedClient {
         starter.execute {
             try {
                 val dir = context.getExternalFilesDir(null) ?: return@execute
-                val script = "#!/system/bin/sh\n" +
-                    "echo 'Unreal Vision: включаю доступ'\n" +
-                    startCommand(context, grantSettings = true) + "\n" +
-                    "sleep 1\necho 'Готово. Можно отключить кабель.'\n"
+                val script = ServerMain.computerScript(startCommand(context, grantSettings = true))
                 val file = java.io.File(dir, SCRIPT_NAME)
                 if (!file.isFile || file.readText() != script) file.writeText(script)
             } catch (t: Throwable) {

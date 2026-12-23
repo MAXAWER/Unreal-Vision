@@ -85,6 +85,15 @@ object ServerMain {
             "echo '--- process:'; (ps -A -o PID,NAME 2>/dev/null || ps) | grep $PROCESS_NAME || echo 'not running'; " +
             "echo '--- logcat:'; logcat -d -t 400 2>/dev/null | grep -iE 'unrealvision|AndroidRuntime|app_process|FATAL' | tail -n 30"
 
+    /**
+     * The script a computer runs: [start], and then what has come of it. The cable is only to be
+     * pulled once the helper stands on its own feet.
+     */
+    fun computerScript(start: String): String = "#!/system/bin/sh\n" +
+        "echo 'Unreal Vision: включаю доступ'\n$start\nsleep 4\n" +
+        "if (ps -A -o PID,NAME 2>/dev/null || ps) | grep -q $PROCESS_NAME; then echo 'Готово. Можно отключить кабель.'\n" +
+        "else echo 'Не получилось. Вот что сказал телефон:'; cat $LOG_FILE; fi\n"
+
     /** Command line of a trial run: the same code, which only says it can run, and exits. */
     fun probeCommand(apkPath: String): String =
         "CLASSPATH='$apkPath' app_process /system/bin ${ServerMain::class.java.name} $PROBE 2>&1 | tail -n 15"
