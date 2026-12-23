@@ -22,6 +22,7 @@ import com.unrealvision.core.workspace.SafeFile
 import com.unrealvision.core.workspace.SaveScheduler
 import com.unrealvision.core.workspace.TaskLine
 import com.unrealvision.core.workspace.WindowPhase
+import com.unrealvision.phone.SavedDesk
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
@@ -56,7 +57,7 @@ class WorkspaceKeeper(
 
     private val app = context.applicationContext
     private val folder = File(app.filesDir, "workspace")
-    private val current = SafeFile(File(folder, "current.txt"))
+    private val current = SavedDesk.file(app)
     private val guardFile = SafeFile(File(folder, "guard.txt"))
     private val pictures = File(folder, "pictures")
     private val files = Executors.newSingleThreadExecutor { Thread(it, "workspace").apply { isDaemon = true } }

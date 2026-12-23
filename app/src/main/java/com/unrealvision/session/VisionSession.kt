@@ -497,7 +497,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun onVrChanged() {
         if (!::app.isInitialized) return
         if (com.unrealvision.vr.VrPlayback.active && !active) {
-            toast("Запустите вывод на очки, чтобы смотреть в VR-плеере")
+            toast("Подключите очки и начните: видео появится в них.")
         }
         syncVr()
         applyGlassesTiming()
@@ -658,7 +658,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             GlassesPresentation(phoneActivity.get() ?: app, display).show()
         } catch (t: Throwable) {
             Log.e(TAG, "presentation failed", t)
-            toast("Не удалось вывести изображение на очки: ${t.message}")
+            toast("Картинка в очках не появилась. Выньте кабель и вставьте снова.")
         }
     }
 
@@ -1019,7 +1019,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val current = prefs.video3d
         if (current == Video3d.OFF) {
             prefs.video3d = lastVideo3d
-            showMessage("3D-видео: каждый глаз видит свою половину. Формат и смена глаз — в настройках, раздел «3D-видео».")
+            showMessage("3D включено. Если картинка странная — «Поменять глаза» в меню окна.")
         } else {
             lastVideo3d = current
             prefs.video3d = Video3d.OFF
@@ -1228,7 +1228,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         )
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
             stereoUsbExplained = true
-            showMessage("Для объёма и 3D нужен доступ к очкам по USB: разрешите его в уведомлении или переподключите очки.")
+            showMessage("Нет связи с очками. Выньте кабель и вставьте снова.")
         }
         // A mode the glasses turned down is not asked for again until another one was wanted.
         if (wanted != rejectedGlassesMode) rejectedGlassesMode = null
@@ -1238,7 +1238,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 if (pendingGlassesMode == wanted) pendingGlassesMode = null
                 if (!accepted && usb.isConnected) {
                     rejectedGlassesMode = wanted
-                    showMessage("Очки не приняли режим ${wanted.width}×${wanted.height} @ ${wanted.refreshRate} Гц. Обновите прошивку очков или выберите частоту ниже.")
+                    Log.w(TAG, "the glasses turned down $wanted")
+                    if (stereoTimingWanted) showMessage("Очки не включают 3D. Картинка осталась обычной.")
                 }
                 // Something else may have been chosen while this request was on its way.
                 applyGlassesTiming()
@@ -1313,7 +1314,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     fun launchApp(app: AppEntry) {
         val display = glassesDisplay
         if (display == null || !active) {
-            toast("Очки не подключены")
+            toast("Сначала подключите очки.")
             return
         }
         prefs.noteAppLaunched(app.packageName)
@@ -1327,7 +1328,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (prefs.windowMode == WindowMode.SPACE && app.packageName !in prefs.directApps && !directExplained) {
             // The user expects a window; say why there is none.
             directExplained = true
-            showMessage("Окна появятся, когда запустится доступ. Пока приложение откроется поверх рабочего стола.")
+            showMessage("Для окон нужен доступ. Пока «${app.label}» откроется на весь экран очков.")
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
@@ -1340,7 +1341,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private fun launchDirectly(app: AppEntry, explain: Boolean) {
         val display = glassesDisplay ?: return
         if (explain) {
-            showMessage("«${app.label}» не разрешает показывать себя в окне. Открыто поверх рабочего стола.")
+            showMessage("«${app.label}» защищает картинку, поэтому открыто на весь экран очков.")
         }
         sceneHost?.yieldToApps()
         startOnDisplay(app.launchIntent(), display.displayId, preferPrivileged = true)
@@ -1393,10 +1394,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             Log.w(TAG, "direct start failed: $t")
             if (PrivilegedClient.isReady) {
                 PrivilegedClient.async(false, { it.startActivityOnDisplay(intent, displayId) }) { started ->
-                    if (!started) toast("Не удалось запустить на экране очков")
+                    if (!started) toast("Приложение не открылось. Попробуйте ещё раз.")
                 }
             } else {
-                toast("Телефон не разрешил запуск на экране очков. Настройте встроенный доступ.")
+                toast("Приложение не открылось: нужен доступ. Настройте его на первой странице.")
             }
         }
     }
@@ -1485,6 +1486,16 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         keyTargetDisplay()?.let { keys.key(it, keyCode) }
     }
 
+    /** Text that is typed on the phone, as it is typed: [erase] characters go, then [add] comes. */
+    fun edit(erase: Int, add: String) {
+        remoteKeysTarget()?.let { target ->
+            repeat(erase) { target.key(KeyEvent.KEYCODE_DEL) }
+            if (add.isNotEmpty()) target.text(add)
+            return
+        }
+        keyTargetDisplay()?.let { keys.edit(it, erase, add, ownFocus = it != glassesDisplay?.displayId) }
+    }
+
     /** Keys and text for a computer's window, which go over the network instead of into Android. */
     interface RemoteKeys {
         fun key(keyCode: Int)
@@ -1503,21 +1514,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** The computer's own pointer is drawn; ours is hidden over its window. */
     var remotePointerShown = false
-
-    /** Pastes the clipboard into the focused app, optionally followed by Enter. */
-    fun pasteClipboard(pressEnter: Boolean) {
-        remoteKeysTarget()?.let { target ->
-            val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
-            val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(app)?.toString()
-            if (!text.isNullOrEmpty()) target.text(text)
-            if (pressEnter) target.key(KeyEvent.KEYCODE_ENTER)
-            return
-        }
-        handler.postDelayed({
-            sendKey(KeyEvent.KEYCODE_PASTE)
-            if (pressEnter) handler.postDelayed({ sendKey(KeyEvent.KEYCODE_ENTER) }, PASTE_ENTER_DELAY_MS)
-        }, PASTE_DELAY_MS)
-    }
 
     private fun keyTargetDisplay(): Int? {
         // Home is ours, and so is the field in it that apps are looked for with.
@@ -1834,8 +1830,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Half of the view and a bit, radians: what counts as being looked at. */
     private const val IN_VIEW = 0.45
     private const val FAR_AWAY = 9.0
-    private const val PASTE_DELAY_MS = 400L
-    private const val PASTE_ENTER_DELAY_MS = 200L
 
     private const val DEFAULT_FRAME_SECONDS = 1.0 / 60
 

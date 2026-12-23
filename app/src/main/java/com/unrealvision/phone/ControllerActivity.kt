@@ -1,8 +1,6 @@
 package com.unrealvision.phone
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -25,7 +23,6 @@ import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import com.unrealvision.ControlMode
 import com.unrealvision.R
-import com.unrealvision.core.input.LiveText
 import com.unrealvision.core.motion.Feel
 import com.unrealvision.core.motion.Spring
 import com.unrealvision.privileged.PrivilegedClient
@@ -549,7 +546,7 @@ class ControllerActivity : Activity() {
 
     private fun startTyping() {
         if (typing != null) return
-        val bar = TypingBar(ui, ::edit, VisionSession::sendKey, ::stopTyping)
+        val bar = TypingBar(ui, { VisionSession.edit(it.erase, it.add) }, VisionSession::sendKey, ::stopTyping)
         typing = bar
         val above = strip.parent as LinearLayout
         above.addView(bar, above.indexOfChild(strip), ui.lp(Ui.MATCH))
@@ -566,13 +563,6 @@ class ControllerActivity : Activity() {
         (bar.parent as LinearLayout).removeView(bar)
         syncWindow()
         arrange()
-    }
-
-    private fun edit(change: LiveText.Edit) {
-        repeat(change.erase) { VisionSession.sendKey(KeyEvent.KEYCODE_DEL) }
-        if (change.add.isEmpty()) return
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", change.add))
-        VisionSession.pasteClipboard(pressEnter = false)
     }
 
     private companion object {
