@@ -77,8 +77,7 @@ class MainActivity : Activity() {
     /** The desktop that would come back; read when the page comes to the front. */
     private var saved: Workspace? = null
 
-    /** What the session showed last, and when it was seen to be over. */
-    private var openNames: List<String> = emptyList()
+    /** A session ran when the page last looked, and when it was seen to be over. */
     private var wasRunning = false
     private var endedAt = NEVER
 
@@ -291,27 +290,28 @@ class MainActivity : Activity() {
         keepPace()
         val now = SystemClock.uptimeMillis()
         val running = VisionSession.active
-        if (running) {
-            val windows = VisionSession.windows
-            openNames = (listOfNotNull(windows.focused) + windows.windows.filter { it !== windows.focused }).map { it.title.ifEmpty { "Окно" } }
-        } else if (wasRunning) {
+        if (wasRunning && !running) {
             endedAt = now
             saved = SavedDesk.load(this)
         }
         wasRunning = running
         val ended = endedAt != NEVER && now - endedAt < StartState.ENDED_MS
-        val comesBack = VisionSession.prefs.restoreDesk
-        val coming = saved?.takeIf { comesBack }?.let { desk ->
-            val front = desk.windows.getOrNull(desk.focused)
-            (listOfNotNull(front) + desk.windows.asReversed().filter { it !== front }).map { it.title.ifEmpty { "Окно" } }
-        }.orEmpty()
+        val windows = if (running) {
+            val open = VisionSession.windows
+            (listOfNotNull(open.focused) + open.windows.filter { it !== open.focused }).map { it.title }
+        } else {
+            saved?.takeIf { VisionSession.prefs.restoreDesk }?.let { desk ->
+                val front = desk.windows.getOrNull(desk.focused)
+                (listOfNotNull(front) + desk.windows.asReversed().filter { it !== front }).map { it.title }
+            }.orEmpty()
+        }
 
         val access = access(now)
         say(
             StartState.of(
                 Situation(
                     access, glasses = VisionSession.glassesDisplay != null, running = running, ended = ended,
-                    windows = if (running || ended && comesBack) openNames else coming, autoStart = VisionSession.prefs.autoStart,
+                    windows = windows.map { it.ifEmpty { "Окно" } }, autoStart = VisionSession.prefs.autoStart,
                     reason = PrivilegedClient.lastError,
                 ),
             ),
