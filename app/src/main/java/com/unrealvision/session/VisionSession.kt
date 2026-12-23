@@ -1710,7 +1710,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The apps have menus of their own for the second button; what is ours has the window's. */
     override fun interceptOther(x: Float, y: Float, button: PointerButton): Boolean {
         if (handsFree.dock.covers(x, y)) return true
-        return sceneFront && scene != null && desktop.pressOther(x, y, button)
+        return sceneFront && scene != null && desktop.pressOther(button)
     }
 
     /** The cursor is on the picture of a computer's window. */

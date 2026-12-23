@@ -2,6 +2,8 @@ package com.unrealvision.core.layout
 
 import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
+import com.unrealvision.core.tracking.NeckModel
+import com.unrealvision.core.tracking.PlaneShift
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.atan2
@@ -71,6 +73,9 @@ class SpaceLayout(
     var viewYaw = 0.0
     var viewPitch = 0.0
 
+    /** Where the eyes are while the desktop is seen through the head's pose; null while it is drawn straight ahead. */
+    var viewpoint: Viewpoint? = null
+
     private val rects: List<IRect>
     val canvas: Size
 
@@ -131,8 +136,22 @@ class SpaceLayout(
     private fun aheadY(index: Int): Double =
         rects[index].let { (it.top + it.bottom) / 2.0 } + tan(planes[index].pitch) * planeFocal(index)
 
-    /** The direction in which the point ([x], [y]) of the canvas is seen when it lies on plane [index]. */
-    fun heading(index: Int, x: Float, y: Float): Heading {
+    /** The direction in which the point ([x], [y]) of the canvas lies when it is on plane [index], were the eyes where the neck is. */
+    fun heading(index: Int, x: Float, y: Float): Heading = heading(index, x, y, null)
+
+    /** The point of plane [index] (or of the wall it lies on) in direction [heading], see there; null behind it. */
+    fun pointAt(index: Int, heading: Heading): Pair<Float, Float>? = pointAt(index, heading, null)
+
+    /**
+     * Like [heading] from where the eyes really are. Things hang at different distances, so what is
+     * drawn before what depends on how the head is turned and where it leans.
+     */
+    fun seen(index: Int, x: Float, y: Float): Heading = heading(index, x, y, viewpoint)
+
+    /** The point of plane [index] that is [seen] in direction [heading]. */
+    fun spotSeen(index: Int, heading: Heading): Pair<Float, Float>? = pointAt(index, heading, viewpoint)
+
+    private fun heading(index: Int, x: Float, y: Float, from: Viewpoint?): Heading {
         val away = planeFocal(index)
         val aside = (x - aheadX(index)) / away
         val above = (aheadY(index) - y) / away
@@ -143,11 +162,11 @@ class SpaceLayout(
             val ahead = c - above * s
             return Heading(viewYaw + atan2(aside, ahead), (above * c + s) / hypot(aside, ahead))
         }
-        return Heading(turn(index) + atan(aside), above / hypot(1.0, aside))
+        val eye = from?.against(turn(index), planes[index].near) ?: return Heading(turn(index) + atan(aside), above / hypot(1.0, aside))
+        return Heading(turn(index) + atan2(aside - eye.x, 1 + eye.z), (above - eye.y) / hypot(aside - eye.x, 1 + eye.z))
     }
 
-    /** The point of plane [index] (or of the wall it lies on) seen in direction [heading]; null behind it. */
-    fun pointAt(index: Int, heading: Heading): Pair<Float, Float>? {
+    private fun pointAt(index: Int, heading: Heading, from: Viewpoint?): Pair<Float, Float>? {
         val around = heading.around - turn(index)
         if (abs(around) > MAX_SLANT) return null
         val away = planeFocal(index)
@@ -161,8 +180,10 @@ class SpaceLayout(
             aside = sin(around) / ahead
             above = (heading.rise * c - cos(around) * s) / ahead
         } else {
-            aside = tan(around)
-            above = heading.rise * hypot(1.0, aside)
+            val eye = from?.against(turn(index), planes[index].near)
+            val ahead = 1 + (eye?.z ?: 0.0)
+            aside = ahead * tan(around) + (eye?.x ?: 0.0)
+            above = ahead * heading.rise / cos(around) + (eye?.y ?: 0.0)
         }
         return (aheadX(index) + aside * away).toFloat() to (aheadY(index) - above * away).toFloat()
     }
@@ -247,7 +268,7 @@ class SpaceLayout(
         }
         if (best < 0) return edgeX to edgeY
         val there = rects[best]
-        val (inX, inY) = pointAt(best, heading(from, edgeX, edgeY)) ?: (there.centerX.toFloat() to there.centerY.toFloat())
+        val (inX, inY) = spotSeen(best, seen(from, edgeX, edgeY)) ?: (there.centerX.toFloat() to there.centerY.toFloat())
         // In at the side it is met from; where that lies further back than the pointer is already, from there on.
         val margin = 2f
         return when {
@@ -280,6 +301,22 @@ class SpaceLayout(
  * height over the distance along the ground.
  */
 data class Heading(val around: Double, val rise: Double)
+
+/**
+ * The point between the eyes, metres to the right of the neck, above it and behind it as one looks
+ * to the front; things hang [distance] metres away.
+ */
+class Viewpoint(val x: Double, val y: Double, val z: Double, val distance: Double) {
+    /**
+     * The same in the frame of a wall turned by [turn] radians, [near] times as far away, over that
+     * distance and counted from where the eyes are when they look at it squarely.
+     */
+    fun against(turn: Double, near: Double): Viewpoint {
+        val away = max(distance * near, PlaneShift.NEAREST)
+        val back = (z * cos(turn) - x * sin(turn) + NeckModel.FORWARD) / away
+        return Viewpoint((x * cos(turn) + z * sin(turn)) / away, (y - NeckModel.UP) / away, max(back, PlaneShift.NEAREST / away - 1), away)
+    }
+}
 
 /** Where things go in the spatial desktop. */
 object SpaceArranger {

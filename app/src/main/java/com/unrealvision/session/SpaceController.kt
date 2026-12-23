@@ -11,6 +11,7 @@ import com.unrealvision.core.layout.Heading
 import com.unrealvision.core.layout.Hold
 import com.unrealvision.core.layout.SpaceFrame
 import com.unrealvision.core.layout.SpaceLayout
+import com.unrealvision.core.layout.Viewpoint
 import com.unrealvision.core.motion.Feel
 import com.unrealvision.core.motion.Spring
 import com.unrealvision.core.tracking.HeadPosition
@@ -374,10 +375,10 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         if (!stabilizing) shellTarget = 0.0
         desk.shellYaw = shell.step(shellTarget, dt, SHELL_RESPONSE)
         // What is pinned to the view lags a little behind it, as something light on a string would.
-        desk.lookAt(pinYaw.step(lookYaw, dt, PIN_RESPONSE), pinPitch.step(lookPitch, dt, PIN_RESPONSE))
+        val distance = prefs.windowDistanceCm / 100.0
+        desk.lookAt(pinYaw.step(lookYaw, dt, PIN_RESPONSE), pinPitch.step(lookPitch, dt, PIN_RESPONSE), if (stabilizing) viewpoint(distance) else null)
 
         val layout = desk.layout
-        val distance = prefs.windowDistanceCm / 100.0
         val halfIpd = if (prefs.stereoDepth) prefs.ipdMm / 2000.0 else 0.0
         val zero = prefs.stereoZeroCm / 100.0
         val halfView = atan(hypot(display.width / 2.0, display.height / 2.0) / focal)
@@ -443,6 +444,16 @@ class SpaceController(private val prefs: Prefs, private val usb: NrealAirUsb) : 
         }
         facing = if (under >= 0) under else nearest
         if (dt > 0) look(layout, dt)
+    }
+
+    /** Where the turned head and its own movement have taken the eyes, in the frame of the space's front. */
+    private fun viewpoint(distance: Double): Viewpoint {
+        val x = -moved[0]
+        val y = NeckModel.UP - moved[1]
+        val z = -NeckModel.FORWARD - moved[2]
+        return Viewpoint(
+            view[0] * x + view[3] * y + view[6] * z, view[1] * x + view[4] * y + view[7] * z, view[2] * x + view[5] * y + view[8] * z, distance,
+        )
     }
 
     /** Brings plane [index] of [layout] a step nearer to its place. */

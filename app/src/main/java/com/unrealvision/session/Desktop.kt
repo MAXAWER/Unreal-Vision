@@ -191,6 +191,7 @@ class Desktop(
      */
     fun press(): Boolean {
         if (!host.inScene) return false
+        settlePointer()
         val key = pointer.key
         if (shell.panel && key != Desk.PANEL && key != Desk.DOCK) {
             hidePanel()
@@ -202,10 +203,13 @@ class Desktop(
     }
 
     /**
-     * Another button than the first at ([x], [y]): apps have menus of their own for it, what is ours
+     * Another button than the first: apps have menus of their own for it, what is ours
      * has the window's or the screen's. True when it was used up here.
      */
-    fun pressOther(x: Float, y: Float, button: PointerButton): Boolean {
+    fun pressOther(button: PointerButton): Boolean {
+        settlePointer()
+        val x = pointer.x
+        val y = pointer.y
         if (pointer.key < Desk.SCREENS || shell.overview) return true
         val window = desk.windowAt(x, y)
         if (window != null && desk.contentRect(window).contains(x, y)) return false
@@ -213,6 +217,13 @@ class Desktop(
             if (window != null) openWindowMenu(window) else desk.screenOnPlane(pointer.plane)?.let { openScreenMenu(it.id) }
         }
         return true
+    }
+
+    /** What is about to be pressed is what is seen under the pointer, though the head turned since that was moved. */
+    private fun settlePointer() {
+        if (held != null || engine.pressed) return
+        pointer.settle()
+        syncPointer()
     }
 
     /** There is something under the pointer that can be pointed at. */
@@ -237,7 +248,7 @@ class Desktop(
         if (!host.inScene || !space.stabilizing || held != null || engine.pressed) return
         if (space.visible(windows.space, pointer.plane) || space.facing < 0) return
         val rect = windows.planeRect(space.facing)
-        val aim = windows.space.pointAt(space.facing, space.gaze)
+        val aim = windows.space.spotSeen(space.facing, space.gaze)
         pointer.put(space.facing, aim?.first ?: rect.centerX.toFloat(), aim?.second ?: rect.centerY.toFloat())
         syncPointer()
     }
