@@ -17,6 +17,8 @@ import com.unrealvision.core.input.MovementMerger
 import com.unrealvision.core.input.NodeKind
 import java.io.File
 import java.io.FileDescriptor
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Reads mice and gamepads straight from the kernel, in the helper process. A node is grabbed:
@@ -43,6 +45,9 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
     private inner class Open(val id: Int, val node: InputNode, val fd: FileDescriptor) : EvdevParser.Sink {
         val parser = EvdevParser(Process.is64Bit())
         var grabbed = false
+
+        /** What [setGrabbed] asked for last; it may have to wait. */
+        var toBeGrabbed = true
 
         // Movement that waits to be sent; see onFrame.
         private val movement = MovementMerger()
@@ -98,6 +103,27 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
         }
     }
 
+    // getevent takes tens of milliseconds, sometimes seconds. Waited for on the thread that reads, the
+    // mouse would stand still meanwhile, and what the kernel cannot keep would be lost.
+    private val asking = Executors.newSingleThreadExecutor { task -> Thread(task, "evdev-ask").apply { isDaemon = true } }
+
+    /** Runs [question] elsewhere, then [use] with its answer back on the hub's thread, if it still runs. */
+    private fun <T> ask(question: () -> T, use: (T) -> Unit) {
+        try {
+            asking.execute {
+                try {
+                    val answer = question()
+                    handler.post { if (running) use(answer) }
+                } catch (t: Throwable) {
+                    // Uncaught, it would end the helper with every window it holds.
+                    Log.w(TAG, "a question about the input devices failed: $t")
+                }
+            }
+        } catch (ignored: RejectedExecutionException) {
+            // Stopped meanwhile.
+        }
+    }
+
     /** The app may be gone; an exception inside a looper callback would take the helper with it. */
     private inline fun tell(block: Out.() -> Unit) = try {
         out.block()
@@ -116,16 +142,18 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
     private var nextId = 1
     private var running = false
     private var wanted: Set<NodeKind> = emptySet()
-    private val rescan = Runnable { scan() }
+    private val rescan = Runnable { scan(byAndroid = false) }
+    private val rescanForAndroid = Runnable { scan(byAndroid = true) }
     private var retries = 0
     private var heldRetries = 0
+    private var busyRetries = 0
 
     // Watching the folder is allowed to the shell (r_dir_perms includes watch). Held in a field:
     // a FileObserver that is garbage collected stops watching.
     private var observer: FileObserver? = null
 
     /** The folder has reported something, so watching it is allowed here. */
-    private var watchWorks = false
+    @Volatile private var watchWorks = false
 
     /** Grabs nodes of [kinds] from now on and lets go of all others. */
     fun start(kinds: Set<NodeKind>) {
@@ -141,7 +169,7 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
                     }
                 }.also { it.startWatching() }
             }
-            scan()
+            scan(byAndroid = false)
         }
     }
 
@@ -152,6 +180,8 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
             observer?.stopWatching()
             observer = null
             handler.removeCallbacks(rescan)
+            handler.removeCallbacks(rescanForAndroid)
+            asking.shutdown()
             for (path in ArrayList(open.keys)) close(path)
             thread.quitSafely()
         }
@@ -165,13 +195,9 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
      * watched, so this is the second way to learn of it.
      */
     fun rescan() {
-        // Later than the folder itself would have brought it about.
-        handler.postDelayed({
-            if (!running) return@postDelayed
-            val before = open.size
-            scan()
-            if (!watchWorks && open.size != before) journal("устройства ввода: папку /dev/input наблюдать нельзя, помог список Android")
-        }, 2 * SETTLE_MS)
+        // Later than the folder itself would have brought it about, and once for a burst of news.
+        handler.removeCallbacks(rescanForAndroid)
+        handler.postDelayed(rescanForAndroid, 2 * SETTLE_MS)
     }
 
     /** One device brings several nodes, and its permissions settle a moment later. */
@@ -180,13 +206,23 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
         handler.postDelayed(rescan, delayMs)
     }
 
-    private fun scan() {
+    private fun scan(byAndroid: Boolean) {
         if (!running) return
-        val nodes = GetEventParser.parse(exec("getevent -i 2>/dev/null"))
+        ask({ GetEventParser.parse(exec("getevent -i 2>/dev/null")) }) { nodes ->
+            val before = open.keys.toSet()
+            take(nodes)
+            if (byAndroid && !watchWorks && open.keys != before) {
+                journal("устройства ввода: папку /dev/input наблюдать нельзя, помог список Android")
+            }
+        }
+    }
+
+    /** Brings what is open in line with the [nodes] there are now. */
+    private fun take(nodes: List<InputNode>) {
         // An empty answer is a failure of the question, not a phone without any input device.
         if (nodes.isEmpty()) {
-            if (retries++ < 3) scanSoon(500) else {
-                journal("устройства ввода: getevent молчит; ${exec("id; getenforce; ls -l $DIR 2>&1 | head -n 4").trim().replace("\n", " | ")}")
+            if (retries++ < 3) scanSoon(500) else ask({ exec("id; getenforce; ls -l $DIR 2>&1 | head -n 4") }) { state ->
+                journal("устройства ввода: getevent молчит; ${state.trim().replace("\n", " | ")}")
             }
             return
         }
@@ -200,52 +236,72 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
             if (!same || device.node.kind !in wanted) close(path)
         }
         var held = false
+        var busy = false
         for (node in nodes) {
             if (node.path in open || node.kind !in wanted || !node.external) continue
             // A button that is down now would stay down for Android for ever.
-            if (node.held.isNotEmpty()) held = true else open(node)
+            if (node.held.isNotEmpty()) held = true else if (open(node) == OsConstants.EBUSY) busy = true
         }
         // One that never lets go is broken: it is asked about now and then, not all the time.
         if (held) scanSoon(if (heldRetries++ < 20) 300 else 5000) else heldRetries = 0
+        // Whoever held it may be on the way out: the helper before this one, a tool that was closed.
+        if (!busy) busyRetries = 0 else if (!held && busyRetries++ < 3) scanSoon(1000)
     }
 
     /** Hands a node to Android and only listens (a game has the pad), or takes it back. */
     fun setGrabbed(id: Int, grab: Boolean) {
-        handler.post { setGrabbed(id, grab, 0) }
+        handler.post {
+            val device = open.values.firstOrNull { it.id == id } ?: return@post
+            device.toBeGrabbed = grab
+            if (grab) takeBack(device, 0) else if (device.grabbed) reopen(device, grab = false)
+        }
     }
 
-    private fun setGrabbed(id: Int, grab: Boolean, attempt: Int) {
-        val device = open.values.firstOrNull { it.id == id } ?: return
-        if (device.grabbed == grab) return
+    private fun takeBack(device: Open, attempt: Int) {
+        if (open[device.node.path] !== device || device.grabbed || !device.toBeGrabbed) return
+        if (attempt >= 30) {
+            reopen(device, grab = true)
+            return
+        }
         // Taken back with View and Menu still held, the pad would hold them down in the game for
         // good: Android never hears of the release.
-        if (grab && attempt < 30) {
-            val now = GetEventParser.parse(exec("getevent -i ${device.node.path} 2>/dev/null")).firstOrNull()
-            if (now != null && now.held.isNotEmpty()) {
-                handler.postDelayed({ setGrabbed(id, true, attempt + 1) }, 100)
-                return
+        ask({ GetEventParser.parse(exec("getevent -i ${device.node.path} 2>/dev/null")).firstOrNull() }) { now ->
+            when {
+                open[device.node.path] !== device || device.grabbed || !device.toBeGrabbed -> {}
+                now == null || now.held.isEmpty() -> reopen(device, grab = true)
+                else -> handler.postDelayed({ takeBack(device, attempt + 1) }, 100)
             }
         }
-        // Java cannot ask the kernel to let go (see Evdev.grab), so the file is opened anew.
-        close(device.node.path, quiet = true)
-        open(device.node, id, grab)
     }
 
-    private fun open(node: InputNode, id: Int = nextId++, grab: Boolean = true) {
+    /** Java cannot ask the kernel to let go (see Evdev.grab), so the file is opened anew. */
+    private fun reopen(device: Open, grab: Boolean) {
+        // What came through the old file until now is only known there: a release, for example.
+        if (!read(device)) return
+        close(device.node.path, quiet = true)
+        open(device.node, device.id, grab)
+    }
+
+    /** Returns 0, or the number of the error that kept the node from being opened. */
+    private fun open(node: InputNode, id: Int = nextId++, grab: Boolean = true): Int {
         var fd: FileDescriptor? = null
         try {
             fd = Evdev.open(node.path)
             if (grab) Evdev.grab(fd)
         } catch (t: Throwable) {
-            // Somebody else has it (EBUSY), or it is not allowed: Android's own way stays in charge.
             fd?.let { closeQuietly(it) }
-            journal("${describe(node)} осталось у Android: ${(t as? ErrnoException)?.let { OsConstants.errnoName(it.errno) } ?: t}")
-            tell { attached(id, node.source, false) }
+            val errno = (t as? ErrnoException)?.errno ?: -1
+            // Unplugged in this very moment is no news. Otherwise somebody else has it (EBUSY), or
+            // it is not allowed: Android's own way stays in charge.
+            if (errno != OsConstants.ENOENT && errno != OsConstants.ENODEV) {
+                journal("${describe(node)} осталось у Android: ${if (errno >= 0) OsConstants.errnoName(errno) else t}")
+            }
             tell { detached(id) }
-            return
+            return errno
         }
         val device = Open(id, node, fd)
         device.grabbed = grab
+        device.toBeGrabbed = grab
         open[node.path] = device
         tell { attached(id, node.source, grab) }
         thread.looper.queue.addOnFileDescriptorEventListener(
@@ -253,6 +309,7 @@ class EvdevHub(private val exec: (String) -> String, private val out: Out) {
         ) { _, events -> if (read(device)) events else 0 }
         Log.i(TAG, "${if (grab) "grabbed" else "listening to"} ${describe(node)} at ${node.path}")
         journal("${describe(node)} ${if (grab) "управляет очками напрямую" else "отдано приложению"}")
+        return 0
     }
 
     /** False when the device is gone. */
