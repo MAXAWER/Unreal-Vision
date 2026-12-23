@@ -25,7 +25,7 @@ Mode).
   any app and a **VR player** for 360° and VR180.
 - **No root, no Shizuku, no PC** — built-in ADB access through the phone's own wireless debugging.
 
-**[⬇ Download the APK 0.7.1](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.1.apk)** ·
+**[⬇ Download the APK 0.7.2](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.2.apk)** ·
 **[Source code and documentation on GitHub](https://github.com/maxawer/unreal-vision)**
 
 ## Unreal Vision — пространственный компьютер из телефона и очков

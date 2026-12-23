@@ -9,13 +9,13 @@
 **A spatial computer out of an Android phone and Nreal Air / XREAL Air AR glasses**
 
 [![Build](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml/badge.svg?branch=claude/cool-knuth-f6zdde)](https://github.com/maxawer/unreal-vision/actions/workflows/build.yml)
-[![APK 0.7.1](https://img.shields.io/badge/APK-0.7.1-2e8bff?logo=android&logoColor=white)](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.1.apk)
+[![APK 0.7.2](https://img.shields.io/badge/APK-0.7.2-2e8bff?logo=android&logoColor=white)](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.2.apk)
 [![Release](https://img.shields.io/github/v/release/maxawer/unreal-vision?color=2e8bff)](https://github.com/maxawer/unreal-vision/releases/latest)
 ![Android 11+](https://img.shields.io/badge/Android-11%2B-3ddc84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7f52ff?logo=kotlin&logoColor=white)
 ![No root](https://img.shields.io/badge/root-not%20needed-success)
 
-[**⬇ Скачать APK 0.7.1 / Download APK**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.1.apk) ·
+[**⬇ Скачать APK 0.7.2 / Download APK**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.2.apk) ·
 [Рабочий стол](#рабочий-стол) · [Управление](#управление) · [6DoF](#наклоны-головы-6dof) · [Установка](#установка) ·
 [3D и VR](#объём-3d-и-vr) · [English](#english) · [История версий](CHANGELOG.md) · [Сайт](https://maxawer.github.io/Unreal-Vision/)
 
@@ -157,7 +157,7 @@ Rendered from the app's real interface on a computer; window contents and app ic
 Нужны очки Nreal Air / XREAL Air и телефон с Android 11+, чей USB-C умеет выводить видео (DisplayPort Alt Mode).
 Если разъёмов два, как у ROG Phone, видео может выводить только один из них; приложение подскажет.
 
-1. Скачайте [**UnrealVision-0.7.1.apk**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.1.apk)
+1. Скачайте [**UnrealVision-0.7.2.apk**](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.2.apk)
    и установите; новые версии ставятся поверх прежних. Свежие сборки есть и в артефактах GitHub Actions.
 2. Откройте приложение и нажмите «Настроить». Три шага, каждый переключается сам: режим разработчика → отладка по Wi‑Fi →
    шесть цифр кода в уведомлении. Подойдёт любая сеть Wi‑Fi, даже без интернета.
@@ -208,7 +208,7 @@ Air 2 Ultra) connected over USB-C (DisplayPort Alt Mode).
 - **Notifications** on the glasses, if you want them.
 - **No root, no Shizuku, no PC**: one-time pairing with the phone's own *Wireless debugging* starts a shell-level helper.
 
-Download the APK: [dist/UnrealVision-0.7.1.apk](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.1.apk).
+Download the APK: [dist/UnrealVision-0.7.2.apk](https://github.com/maxawer/unreal-vision/raw/claude/cool-knuth-f6zdde/dist/UnrealVision-0.7.2.apk).
 Requires Android 11+ and a phone whose USB-C port outputs video. Developed for an ASUS ROG Phone 8 (Android 16).
 What is new in 0.7 is covered by tests but has not run on the phone and glasses yet.
 

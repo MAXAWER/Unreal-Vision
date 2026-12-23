@@ -385,7 +385,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         handsFree.release()
         opening = null
         if (externalImmersive != null) PcLink.disconnect()
-        com.unrealvision.vr.VrPlayback.pause()
+        // Kept, it would lie over the desktop of the next session and want 3D again at every start.
+        com.unrealvision.vr.VrPlayback.close()
         syncHelpers()
         engine.cancelGestures()
         engine.hide()
@@ -651,7 +652,17 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         renderer.fovDegrees = prefs.glassesFov.toFloat()
     }
 
+    /** The glasses were unplugged, not only on their way to another mode: what played is over. */
+    private val endFilm = Runnable {
+        if (glassesDisplay == null && com.unrealvision.vr.VrPlayback.active) {
+            SessionLog.add("очков давно нет, видео закрыто")
+            com.unrealvision.vr.VrPlayback.close()
+        }
+    }
+
     private fun onGlassesGone() {
+        handler.removeCallbacks(endFilm)
+        handler.postDelayed(endFilm, FILM_WAITS_MS)
         val lived = link.lost(SystemClock.elapsedRealtime())
         SessionLog.add("картинка в очках пропала через ${lived / 1000} с, сеанс ${if (active) "идёт" else "не идёт"}, очки в ${usb.displayMode}")
         keepDesktop()
@@ -1309,7 +1320,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun applyGlassesTiming() {
         if (!active) return
-        val stereo = stereoTimingWanted || vrActive || externalStereo
+        val stereo = stereoTimingWanted || vrActive && com.unrealvision.vr.VrPlayback.format.isStereo || externalStereo
         if (stereo != wishedStereo || prefs.refreshRate != wishedRate) {
             wishedStereo = stereo
             wishedRate = prefs.refreshRate
@@ -1504,11 +1515,21 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             showScene()
             return
         }
-        desktop.showHome(!desktop.homeShown)
+        if (vrActive) {
+            // The film lies over everything: Home would come up behind it.
+            com.unrealvision.vr.VrPlayback.close()
+            desktop.showHome(true)
+        } else {
+            desktop.showHome(!desktop.homeShown)
+        }
     }
 
     fun goBack() {
         if (!active) return
+        if (vrActive) {
+            com.unrealvision.vr.VrPlayback.close()
+            return
+        }
         if (sceneFront) {
             when {
                 desktop.panelShown -> desktop.hidePanel()
@@ -1929,7 +1950,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** How things stand, for the journal. */
     fun situation(): String = "сеанс ${if (active) "идёт" else "не идёт"}, картинка: ${glassesDisplay?.let { "${it.displayId} $displaySize@$displayRefreshRate" } ?: "нет"}, " +
-        "USB: есть ${usb.isPresent}, право ${usb.hasPermission()}, связь ${usb.isConnected}, прошивка ${usb.firmware}, режим ${usb.displayMode}, " +
+        "USB: есть ${usb.isPresent}, право ${usb.hasPermission()}, связь ${usb.isConnected}, прошивка ${usb.firmware}, видео ${if (com.unrealvision.vr.VrPlayback.active) com.unrealvision.vr.VrPlayback.format.toString() else "нет"}, режим ${usb.displayMode}, " +
         "доступ ${PrivilegedClient.state}, окна ${windows.windows.map { it.packageName + ":" + it.phase }}, сцена ${sceneHost?.javaClass?.simpleName}"
 
     override fun onGlassesChanged() {
@@ -1978,6 +1999,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** After the session was ended the glasses' display comes and goes once more by itself. */
     private const val STOP_QUIET_MS = 10_000L
     private const val PLUG_WAIT_MS = 10_000L
+
+    /** So long a film waits for the glasses to come back. */
+    private const val FILM_WAITS_MS = 60_000L
 
     /** How long the apps of a stopped session are kept, asleep, for the next one. */
     private const val PARK_SECONDS = 30 * 60
