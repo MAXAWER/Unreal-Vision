@@ -120,7 +120,7 @@ object PcLink : UvLinkClient.Listener, WindowController.RemoteHost, VisionSessio
             kind = 1,
             width = 3840,
             height = 1080,
-            fps = minOf(prefs.refreshRate, 90),
+            fps = if (prefs.refreshRate == 0) 60 else minOf(prefs.refreshRate, 90),
             bitrateKbps = prefs.pcBitrateMbps * 1000 * 3 / 2,
             audio = prefs.pcAudio,
             display = 0,

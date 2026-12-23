@@ -278,6 +278,15 @@ enum class GlassesDisplayMode(
             return modes.lastOrNull { it.refreshRate <= refreshRate } ?: modes.first()
         }
 
+        /**
+         * The mode to ask the glasses for while they are in [now], or null to leave them alone.
+         * [refreshRate] 0 means that the user wants no particular one: then only the layout counts.
+         */
+        fun wanted(now: GlassesDisplayMode?, sideBySide: Boolean, refreshRate: Int): GlassesDisplayMode? {
+            if (refreshRate == 0 && (now?.sideBySide ?: false) == sideBySide) return null
+            return pick(sideBySide, refreshRate).takeIf { it != now }
+        }
+
         private fun candidates(sideBySide: Boolean): List<GlassesDisplayMode> =
             entries.filter { it.sideBySide == sideBySide && it != HALF_SBS_60 }
     }

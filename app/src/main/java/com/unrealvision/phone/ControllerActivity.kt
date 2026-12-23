@@ -242,7 +242,6 @@ class ControllerActivity : Activity() {
     private val typedInto: Any? get() = if (VisionSession.desktop.homeShown) null else VisionSession.windows.focused
 
     private fun refresh() {
-        keepPace()
         if (!VisionSession.active) {
             // Ended from elsewhere: a touchpad without a session is of no use.
             if (!startRequested && !isFinishing) finish()

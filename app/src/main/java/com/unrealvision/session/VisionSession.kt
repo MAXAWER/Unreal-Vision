@@ -37,6 +37,7 @@ import com.unrealvision.core.display.ModeInfo
 import com.unrealvision.core.display.ModePicker
 import com.unrealvision.core.glasses.ButtonEvent
 import com.unrealvision.core.glasses.GlassesDisplayMode
+import com.unrealvision.core.glasses.LinkGuard
 import com.unrealvision.core.input.HeadTilt
 import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.input.PointerButton
@@ -148,7 +149,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     private var gestureTarget: PointerTarget? = null
     private var gestureTargetKey: Any? = null
 
-    private var appliedUserMode: String? = null
     private var appliedDensity: String? = null
     private var appliedKeyboardOnPhone: Boolean? = null
     private var appliedUiDensity = 0f
@@ -255,8 +255,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** Starts the session, or makes sure a running one is still showing on the glasses. */
     fun start() {
         val fresh = !active
+        if (fresh) SessionLog.add("запуск: ${situation()}")
         if (fresh) {
             active = true
+            link.forgive()
             prefs.sessionWanted = true
             keeper.begin()
             VisionService.start(app)
@@ -301,6 +303,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Android says the glasses were plugged in; their display follows within seconds. */
     fun onGlassesPlugged() {
+        SessionLog.add("кабель очков вставлен")
         pluggedUntil = SystemClock.uptimeMillis() + PLUG_WAIT_MS
         autoStart()
     }
@@ -308,7 +311,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The glasses were plugged in while nothing ran. */
     private fun autoStart() {
         // Any other monitor or a cast must not be taken for them.
-        if (active || glassesDisplay == null || !usb.isPresent || !prefs.autoStart) return
+        if (active || glassesDisplay == null || !usb.isPresent || !prefs.autoStart || link.unsteady) return
         // Going back from 3D to 2D as a session ends looks like plugging them in again.
         if (SystemClock.uptimeMillis() - stoppedAt < STOP_QUIET_MS) return
         Log.i(TAG, "glasses plugged in, starting by itself")
@@ -317,7 +320,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Goes on where a session was cut off, not ended: the process died, or the phone restarted. */
     fun resumeIfWanted() {
-        if (active || !prefs.sessionWanted) return
+        if (active || !prefs.sessionWanted || link.unsteady) return
         if (glassesDisplay == null && !usb.isPresent) return
         Log.i(TAG, "resuming the session that was cut off")
         start()
@@ -463,6 +466,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (found == null) {
             if (previous != null) {
                 onGlassesGone()
+                if (active && link.unsteady) {
+                    // Whatever takes it away: better the phone's own picture than none.
+                    SessionLog.add("картинка пропадает раз за разом, приложение отступает")
+                    stop()
+                    toast("Картинка в очках пропадает. Unreal Vision остановлен, начните сами.")
+                }
                 syncHelpers()
                 notifyChanged()
             }
@@ -487,11 +496,15 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
 
         if (newDisplay) {
-            Log.i(TAG, "glasses display ${found.displayId}: $displaySize @ $displayRefreshRate Hz")
+            link.came(SystemClock.elapsedRealtime())
+            SessionLog.add(
+                "картинка в очках есть: «${found.name}» ${found.displayId}, $displaySize при $displayRefreshRate Гц, умеет " +
+                    found.supportedModes.joinToString { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate.roundToInt()}" },
+            )
+            clearSystemMode()
             engine.cancelGestures()
             removeOverlay()
             overlayRetryAt = 0L
-            appliedUserMode = null
             appliedDensity = null
             desktop.pointAtFront()
             if (!active && (ready || SystemClock.uptimeMillis() < pluggedUntil)) handler.post { autoStart() }
@@ -639,7 +652,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     private fun onGlassesGone() {
-        Log.i(TAG, "glasses display gone")
+        val lived = link.lost(SystemClock.elapsedRealtime())
+        SessionLog.add("картинка в очках пропала через ${lived / 1000} с, сеанс ${if (active) "идёт" else "не идёт"}, очки в ${usb.displayMode}")
         keepDesktop()
         engine.cancelGestures()
         removeOverlay()
@@ -723,6 +737,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             host.close()
             return
         }
+        SessionLog.add("рабочий стол показан: ${host.javaClass.simpleName}")
         cancelSceneCheck()
         handler.removeCallbacks(sceneRecover)
         engine.cancelGestures()
@@ -873,7 +888,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (!PrivilegedClient.isReady) {
             windows.onPrivilegesLost()
             nativeTarget = null
-            appliedUserMode = null
             appliedDensity = null
             keysFollow = -1
         }
@@ -893,6 +907,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         }
         if (PrivilegedClient.isReady) {
             allowGlassesUsb()
+            clearSystemMode()
             PrivilegedClient.async("", { it.exec(com.unrealvision.privileged.ServerMain.CRASH_COMMAND) }) { why ->
                 if (why.isNotBlank()) SessionLog.add("СБОЙ служебного процесса, поток ${why.trim()}")
             }
@@ -1288,19 +1303,29 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     // ------------------------------------------------------------ refresh rate and density
 
+    private val link = LinkGuard()
+    private var wishedRate = -1
+    private var wishedStereo = false
+
     private fun applyGlassesTiming() {
         if (!active) return
-        val wanted = GlassesDisplayMode.pick(
-            stereoTimingWanted || vrActive || externalStereo,
-            prefs.refreshRate,
-        )
+        val stereo = stereoTimingWanted || vrActive || externalStereo
+        if (stereo != wishedStereo || prefs.refreshRate != wishedRate) {
+            wishedStereo = stereo
+            wishedRate = prefs.refreshRate
+            link.wish()
+        }
         if (stereoTimingWanted && !usb.isConnected && !stereoUsbExplained) {
             stereoUsbExplained = true
             showMessage("Нет связи с очками. Выньте кабель и вставьте снова.")
         }
+        val wanted = if (usb.isConnected) GlassesDisplayMode.wanted(usb.displayMode, stereo, prefs.refreshRate) else null
         // A mode the glasses turned down is not asked for again until another one was wanted.
-        if (wanted != rejectedGlassesMode) rejectedGlassesMode = null
-        if (usb.isConnected && usb.displayMode != wanted && wanted != pendingGlassesMode && wanted != rejectedGlassesMode) {
+        if (wanted != null && wanted != rejectedGlassesMode) rejectedGlassesMode = null
+        val now = SystemClock.elapsedRealtime()
+        if (wanted != null && wanted != pendingGlassesMode && wanted != rejectedGlassesMode && link.mayAsk(wanted, now)) {
+            SessionLog.add("прошу очки: ${usb.displayMode} -> $wanted")
+            link.ask(wanted, now)
             pendingGlassesMode = wanted
             usb.setDisplayMode(wanted) { accepted ->
                 if (pendingGlassesMode == wanted) pendingGlassesMode = null
@@ -1318,22 +1343,26 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private var stereoUsbExplained = false
 
-    /** Asks Android for the display mode matching the wanted refresh rate, by every available means. */
+    /** Asks Android for the rate the user chose, by our own windows only: that ends with them. */
     private fun applyAndroidRefreshRate() {
         val display = glassesDisplay ?: return
         if (!active) return
         val modes = display.supportedModes.map { ModeInfo(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate) }
-        val pick = ModePicker.pick(modes, prefs.refreshRate) ?: return
-        sceneHost?.setPreferredDisplayMode(pick.id)
-        overlay?.setPreferredDisplayMode(pick.id)
-        if (PrivilegedClient.isReady && Build.VERSION.SDK_INT >= 33) {
-            val rate = String.format(Locale.US, "%.3f", pick.refreshRate)
-            val key = "${display.displayId}:${pick.width}x${pick.height}@$rate"
-            if (key != appliedUserMode) {
-                appliedUserMode = key
-                val command = "cmd display set-user-preferred-display-mode ${pick.width} ${pick.height} $rate ${display.displayId}"
-                PrivilegedClient.async("", { it.exec(command) })
-            }
+        val pick = if (prefs.refreshRate == 0) 0 else ModePicker.pick(modes, prefs.refreshRate)?.id ?: 0
+        sceneHost?.setPreferredDisplayMode(pick)
+        overlay?.setPreferredDisplayMode(pick)
+    }
+
+    /**
+     * Earlier versions wrote a rate for the glasses into Android, which keeps it for good and goes
+     * by it without this app as well.
+     */
+    private fun clearSystemMode() {
+        val id = glassesDisplay?.displayId ?: return
+        if (prefs.systemModeCleared || !PrivilegedClient.isReady || Build.VERSION.SDK_INT < 33) return
+        prefs.systemModeCleared = true
+        PrivilegedClient.async("", { it.exec("cmd display get-user-preferred-display-mode $id; cmd display clear-user-preferred-display-mode $id") }) {
+            SessionLog.add("режим очков в Android был: ${it.trim()}; стёрт")
         }
     }
 
@@ -1365,12 +1394,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (!PrivilegedClient.isReady) return
         val id = display.displayId
         val commands = ArrayList<String>()
-        if (appliedUserMode != null && Build.VERSION.SDK_INT >= 33) commands += "cmd display clear-user-preferred-display-mode $id"
         if (prefs.densityOverridden) {
             prefs.densityOverridden = false
             commands += "wm density reset -d $id"
         }
-        appliedUserMode = null
         appliedDensity = null
         if (commands.isNotEmpty()) PrivilegedClient.async("", { it.exec(commands.joinToString("; ")) })
         // An external display shows the keyboard on the phone unless it was told otherwise.
@@ -1898,7 +1925,17 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     // ------------------------------------------------------------ NrealAirUsb.Listener
 
+    private var linkSaid = ""
+
+    /** How things stand, for the journal. */
+    fun situation(): String = "сеанс ${if (active) "идёт" else "не идёт"}, картинка: ${glassesDisplay?.let { "${it.displayId} $displaySize@$displayRefreshRate" } ?: "нет"}, " +
+        "USB: есть ${usb.isPresent}, право ${usb.hasPermission()}, связь ${usb.isConnected}, прошивка ${usb.firmware}, режим ${usb.displayMode}, " +
+        "доступ ${PrivilegedClient.state}, окна ${windows.windows.map { it.packageName + ":" + it.phase }}, сцена ${sceneHost?.javaClass?.simpleName}"
+
     override fun onGlassesChanged() {
+        val now = "очки по USB: связь ${usb.isConnected}, режим ${usb.displayMode}"
+        if (now != linkSaid) SessionLog.add(now)
+        linkSaid = now
         if (!usb.isConnected) {
             pendingGlassesMode = null
             rejectedGlassesMode = null

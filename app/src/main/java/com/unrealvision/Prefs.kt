@@ -129,7 +129,14 @@ class Prefs(context: Context) {
             store.edit().putString("dock_apps", text).apply()
             changed()
         }
-    var refreshRate: Int by intPref("refresh_rate", 120)
+    /**
+     * What the user wants the glasses to run at; 0: as they do by themselves. Changing it takes their
+     * picture away for a moment, so nothing but his own choice does. (The former key held a wish of the app.)
+     */
+    var refreshRate: Int by intPref("glasses_rate", 0)
+
+    /** The rate that earlier versions wrote into Android itself was taken out again. */
+    var systemModeCleared: Boolean by boolPref("system_mode_cleared", false, chosen = false)
     var nativeDpi: Int by intPref("native_dpi", 0)
 
     // Head tracking through the glasses' IMU

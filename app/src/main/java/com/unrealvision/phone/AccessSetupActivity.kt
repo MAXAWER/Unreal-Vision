@@ -22,6 +22,7 @@ import android.widget.TextView
 import com.unrealvision.R
 import com.unrealvision.adb.AccessLog
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.Report
 import com.unrealvision.session.SessionLog
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
@@ -225,7 +226,7 @@ class AccessSetupActivity : Activity() {
         ui.pad(journal, D.INSET)
         val both = ui.row()
         both.addView(button("Отправить") { share() }, ui.lp(0, Ui.WRAP, 1f, right = D.GAP))
-        both.addView(button("Скопировать") { copy("Журнал Unreal Vision", journalText()) }, ui.lp(0, Ui.WRAP, 1f))
+        both.addView(button("Скопировать") { Report.copy(this) }, ui.lp(0, Ui.WRAP, 1f))
         column.addView(both, inset())
         column.addView(journal, inset(top = D.INSET))
         val clear = button("Очистить") {
@@ -244,12 +245,8 @@ class AccessSetupActivity : Activity() {
         if (text != journal.text.toString()) journal.text = text
     }
 
-    private fun journalText(): String =
-        "Unreal Vision ${packageManager.getPackageInfo(packageName, 0).versionName} · ${Build.MANUFACTURER} ${Build.MODEL} · " +
-            "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})\n" + AccessLog.text() + "\n\nСеанс:\n" + SessionLog.text()
-
-    private fun share() {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, journalText())
+    private fun share() = Report.make(this) { text ->
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         startActivity(Intent.createChooser(send, "Журнал Unreal Vision"))
     }
 

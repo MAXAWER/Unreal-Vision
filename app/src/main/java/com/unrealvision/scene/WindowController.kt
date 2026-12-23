@@ -321,7 +321,7 @@ class WindowController(private val prefs: Prefs) {
         val dpi = window.dpi
         val surface = window.surface.takeIf { !window.minimized }
         // A few windows run at the glasses' full rate; more than that would only make heat.
-        val rate = if (windows.count { it !== window && it.displayId >= 0 } < FULL_RATE_WINDOWS) prefs.refreshRate else minOf(prefs.refreshRate, 60)
+        val rate = if (windows.count { it !== window && it.displayId >= 0 } < FULL_RATE_WINDOWS) pictureRate() else minOf(pictureRate(), 60)
         val closeApps = prefs.closeAppsWithWindow
         val sensors = prefs.headSensorsForApps
         PrivilegedClient.async(
@@ -649,6 +649,10 @@ class WindowController(private val prefs: Prefs) {
         }
         PrivilegedClient.async(Unit, { it.setDisplayImePolicy(id, policy) })
     }
+
+    /** The rate the user chose, else the one the glasses run at. */
+    private fun pictureRate(): Int =
+        if (prefs.refreshRate != 0) prefs.refreshRate else com.unrealvision.session.VisionSession.displayRefreshRate.let(Math::round).coerceIn(60, 120)
 
     companion object {
         private const val TAG = "UnrealVision"

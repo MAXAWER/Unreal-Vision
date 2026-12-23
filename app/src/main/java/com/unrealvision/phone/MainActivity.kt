@@ -34,6 +34,7 @@ import com.unrealvision.core.start.StartMove
 import com.unrealvision.core.start.StartState
 import com.unrealvision.core.start.Words
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.Report
 import com.unrealvision.session.SavedDesk
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Palette
@@ -263,6 +264,11 @@ class MainActivity : Activity() {
         pair.addView(cinema.upright(), ui.lp(0, Ui.MATCH, 1f, right = D.INSET))
         pair.addView(control.upright(), ui.lp(0, Ui.MATCH, 1f))
         rest.addView(pair, ui.lp(Ui.MATCH))
+        val journal = ui.label("Скопировать журнал", D.SMALL, ui.accentWords, bold = true)
+        journal.gravity = Gravity.CENTER
+        journal.minimumHeight = ui.dp(48)
+        ui.action(journal) { Report.copy(this) }
+        rest.addView(journal, ui.lp(Ui.MATCH, top = D.INSET))
         return rest
     }
 
@@ -304,7 +310,6 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ how things stand
 
     private fun refresh() {
-        keepPace()
         val now = SystemClock.uptimeMillis()
         val running = VisionSession.active
         if (wasRunning && !running) {

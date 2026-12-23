@@ -54,7 +54,7 @@ private fun nameOf(packageName: String): String = AppRepository.find(packageName
 internal val moreSettings = listOf(
     Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея заряд греется нагрев 120 90 60 обновление", PICTURE) {
         form.choice(
-            "Частота", listOf("120 Гц" to 120, "90 Гц" to 90, "72 Гц" to 72, "60 Гц" to 60), { prefs.refreshRate }, "Меньше — батареи хватит дольше.",
+            "Частота", listOf("Как у очков" to 0, "120 Гц" to 120, "90 Гц" to 90, "72 Гц" to 72, "60 Гц" to 60), { prefs.refreshRate }, "При смене картинка пропадёт на секунду, и Android может спросить о дублировании.",
         ) { prefs.refreshRate = it }
     },
     trembling,

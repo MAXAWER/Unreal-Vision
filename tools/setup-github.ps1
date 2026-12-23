@@ -37,18 +37,18 @@
     if ($LASTEXITCODE -ne 0) { gh api -X PUT "repos/$repo/pages" -f "source[branch]=$branch" -f "source[path]=/docs" *> $null }
     if ($LASTEXITCODE -eq 0) { Write-Host 'OK: https://maxawer.github.io/Unreal-Vision/ (появится через 1-2 минуты)' -ForegroundColor Green } else { Write-Host 'Pages не включились: Settings -> Pages -> Branch' $branch '/docs' -ForegroundColor Yellow }
 
-    Step 'Релиз v0.7.0 с APK'
-    gh release view v0.7.0 --repo $repo *> $null
+    Step 'Релиз v0.7.1 с APK'
+    gh release view v0.7.1 --repo $repo *> $null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host 'Релиз v0.7.0 уже есть.' -ForegroundColor Green
+        Write-Host 'Релиз v0.7.1 уже есть.' -ForegroundColor Green
     } else {
         $tmp = Join-Path $env:TEMP 'unreal-vision-release'
         New-Item -ItemType Directory -Force $tmp | Out-Null
-        $apk = Join-Path $tmp 'UnrealVision-0.7.0.apk'
-        Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/raw/$branch/dist/UnrealVision-0.7.0.apk" -OutFile $apk
+        $apk = Join-Path $tmp 'UnrealVision-0.7.1.apk'
+        Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/raw/$branch/dist/UnrealVision-0.7.1.apk" -OutFile $apk
         $notes = Join-Path $tmp 'release-notes.md'
         $text = @'
-**Unreal Vision 0.7.0 «Рабочий стол»** — пространственный компьютер из Android-смартфона и AR-очков **Nreal Air / XREAL Air**.
+**Unreal Vision 0.7.1 «Рабочий стол»** — пространственный компьютер из Android-смартфона и AR-очков **Nreal Air / XREAL Air**.
 
 ### Что нового
 - Один рабочий стол вместо шести режимов: до шести экранов и отдельные окна вокруг вас, половины и четверти экрана, как на компьютере.
@@ -61,13 +61,13 @@
 Полный список — в [истории версий](https://github.com/maxawer/unreal-vision/blob/claude/cool-knuth-f6zdde/CHANGELOG.md).
 
 ### Установка
-Скачайте `UnrealVision-0.7.0.apk` ниже и установите (Android 11+). Ставится поверх предыдущих версий. Сборка подписана публичным отладочным ключом.
+Скачайте `UnrealVision-0.7.1.apk` ниже и установите (Android 11+). Ставится поверх предыдущих версий. Сборка подписана публичным отладочным ключом.
 
 ---
 **English:** a spatial desktop for Nreal Air / XREAL Air AR glasses on Android — up to six virtual monitors and free windows that stay in place and come back, mouse, keyboard, gamepad, head and voice control, a little 6DoF, 3D video, a VR player. No root, no Shizuku. Download the APK below (Android 11+).
 '@
         [IO.File]::WriteAllText($notes, $text, (New-Object System.Text.UTF8Encoding $false))
-        gh release create v0.7.0 $apk --repo $repo --target $branch --title 'Unreal Vision 0.7.0 — «Рабочий стол»' --notes-file $notes --latest
+        gh release create v0.7.1 $apk --repo $repo --target $branch --title 'Unreal Vision 0.7.1 — «Рабочий стол»' --notes-file $notes --latest
         if ($LASTEXITCODE -eq 0) { Write-Host 'OK' -ForegroundColor Green } else { Write-Host 'Релиз не создан (см. сообщение выше).' -ForegroundColor Red }
     }
 
