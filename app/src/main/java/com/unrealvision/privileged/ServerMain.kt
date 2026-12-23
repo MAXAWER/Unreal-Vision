@@ -57,6 +57,11 @@ object ServerMain {
     private const val MAX_REVIVALS = 3
     private const val ORPHAN_CHECK_MS = 10L * 60 * 1000
 
+    private const val CRASH_FILE = "/data/local/tmp/unrealvision-crash.txt"
+
+    /** Prints why an earlier helper crashed, once; nothing when none did. */
+    const val CRASH_COMMAND = "f=$CRASH_FILE; if [ -s \$f ]; then cat \$f; rm -f \$f; fi"
+
     /**
      * The shell command line that starts the helper for the app installed at [apkPath].
      *
@@ -89,12 +94,25 @@ object ServerMain {
             println("probe-ok sdk=${Build.VERSION.SDK_INT} uid=${Process.myUid()} pid=${Process.myPid()}")
             return
         }
+        keepCrashes()
         try {
             run(args)
         } catch (t: Throwable) {
             log("fatal: $t")
             t.printStackTrace()
             exitProcess(1)
+        }
+    }
+
+    /** Leaves the reason of a crash where the next helper's app finds it, see [CRASH_COMMAND]. */
+    private fun keepCrashes() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                File(CRASH_FILE).writeText("${thread.name}: ${com.unrealvision.CrashNote.describe(error)}\n")
+            } catch (ignored: Throwable) {
+            }
+            before?.uncaughtException(thread, error) ?: exitProcess(1)
         }
     }
 

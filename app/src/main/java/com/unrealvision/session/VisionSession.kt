@@ -849,7 +849,12 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         } else if (PrivilegedClient.isReady) {
             resumeIfWanted()
         }
-        if (PrivilegedClient.isReady) allowGlassesUsb()
+        if (PrivilegedClient.isReady) {
+            allowGlassesUsb()
+            PrivilegedClient.async("", { it.exec(com.unrealvision.privileged.ServerMain.CRASH_COMMAND) }) { why ->
+                if (why.isNotBlank()) SessionLog.add("СБОЙ служебного процесса, поток ${why.trim()}")
+            }
+        }
         notifyChanged()
     }
 
