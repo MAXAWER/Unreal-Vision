@@ -161,12 +161,22 @@ class Desktop(
 
     private var overKey = -1
 
+    /** What the pointer is over is being pressed. */
+    private var pressing = false
+
     /** The user pushed the pointer since the last frame. */
     private var pushed = false
 
     /** The pointer was moved: what it is over may have changed. */
     fun onPointerMoved() {
-        if (!host.inScene || held != null) return
+        if (!host.inScene) return
+        // Let go beyond the edge of what was pressed, or behind something else, it is not on that any more.
+        if (pressing && !engine.pressed) {
+            pressing = false
+            settlePointer()
+        }
+        pressing = engine.pressed
+        if (held != null) return
         val key = pointer.key
         if (key != overKey) {
             overKey = key
@@ -239,6 +249,8 @@ class Desktop(
                 ?: windows.planeRect(windows.shellPlane(Desk.DOCK))
         }
         pointer.put(rect.centerX.toFloat(), rect.centerY.toFloat())
+        // An open panel may be before it.
+        pointer.settle()
         overKey = pointer.key
         syncPointer()
     }
@@ -608,7 +620,8 @@ class Desktop(
     val holding: Boolean get() = held != null
 
     fun holdWindow(window: VdWindow, grip: Grip) {
-        if (window !in windows.windows) return
+        // A finger that scrolls or only taps there takes hold of nothing.
+        if (window !in windows.windows || !engine.pressed) return
         windows.focus(window)
         held = Held(window, null, grip)
         if (grip == Grip.MOVE && window.screen == 0) space.heldPlane = Desk.WINDOWS + window.key
@@ -616,6 +629,7 @@ class Desktop(
 
     fun holdScreen(id: Int, grip: Grip) {
         val screen = desk.screen(id) ?: return
+        if (!engine.pressed) return
         held = Held(null, screen, grip)
         if (grip == Grip.MOVE) space.heldPlane = Desk.SCREENS + id
     }

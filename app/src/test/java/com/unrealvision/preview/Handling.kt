@@ -4,6 +4,7 @@ import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskPreset
+import com.unrealvision.core.desk.Zone
 import com.unrealvision.scene.GlassesScene
 import com.unrealvision.session.VisionSession
 import org.junit.Assert.assertEquals
@@ -131,6 +132,44 @@ class Handling : Stage() {
         assertEquals(x + 30f, drawnAt.first, 45f)
         assertEquals(y - 30f, drawnAt.second, 45f)
         engine.primaryUp()
+    }
+
+    @Test
+    fun `scrolling over a window's bar neither takes the window nor clicks`() = desktop("scroll", DeskPreset.THREE) {
+        val window = window("youtube")
+        desktop.setZone(window, Zone.LEFT)
+        idle(300)
+        engine.placeAt(window.bounds.left + 200f, window.bounds.top + 20f)
+        repeat(4) {
+            engine.wheel(0f, 40f)
+            assertFalse(desktop.holding)
+            idle(200)
+        }
+        assertEquals(Zone.LEFT, window.zone)
+    }
+
+    @Test
+    fun `let go beyond the edge the pointer is not on the window any more`() = desktop("beyond") {
+        val b = window("code").bounds
+        engine.placeAt(b.right - 200f, b.top + 300f)
+        engine.primaryDown()
+        move(20, 8f, -20f)
+        assertEquals("pressed it stays with the window", keyOf("code"), pointer.key)
+        engine.primaryUp()
+        assertFalse(pointer.over)
+        // The next click there is on nothing, wherever that is on the canvas.
+        val used = desk.focused
+        engine.click()
+        idle(100)
+        assertEquals(used, desk.focused)
+        val at = drawnAt
+        move(1, -5f, 0f)
+        assertEquals("it goes on from there", at.first - 5f, drawnAt.first, 3f)
+        engine.placeAt(b.right - 200f, b.top + 300f)
+        engine.primaryDown()
+        move(20, 0f, 100f)
+        engine.primaryUp()
+        assertInPicture("not left behind far below")
     }
 
     /** With the glasses' sensors, the desktop standing still in the room. */

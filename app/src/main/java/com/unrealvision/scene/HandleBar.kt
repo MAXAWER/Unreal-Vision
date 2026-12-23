@@ -12,6 +12,7 @@ import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
+import kotlin.math.hypot
 
 /** What a window or a screen is held by while it is moved or pulled larger. */
 enum class Grip { MOVE, LEFT, RIGHT, TOP, BOTTOM, CORNER, LEFT_CORNER }
@@ -22,17 +23,22 @@ enum class Grip { MOVE, LEFT, RIGHT, TOP, BOTTOM, CORNER, LEFT_CORNER }
  */
 class Holding(private val doubleClick: () -> Unit = {}, private val take: () -> Unit) : View.OnTouchListener {
     private var lastClick = 0L
+    private var downX = 0f
+    private var downY = 0f
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 view.isPressed = true
+                downX = event.x
+                downY = event.y
                 take()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 view.isPressed = false
-                val moved = VisionSession.desktop.drop()
+                // A finger that scrolled moved without anything being carried.
+                val moved = VisionSession.desktop.drop() || hypot(event.x - downX, event.y - downY) > CLICK_SLOP
                 if (moved || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                     lastClick = 0L
                 } else if (event.eventTime - lastClick < DOUBLE_CLICK_MS) {
@@ -48,6 +54,9 @@ class Holding(private val doubleClick: () -> Unit = {}, private val take: () -> 
 
     private companion object {
         const val DOUBLE_CLICK_MS = 350L
+
+        /** A click that travelled further than this is none, pixels. */
+        const val CLICK_SLOP = 8f
     }
 }
 

@@ -96,7 +96,7 @@ class DeskPointer(private val desk: Desk<*>) {
             return
         }
         val same = layout.indexOf(was.key)
-        if (pressed && over && same >= 0) {
+        if (pressed && over && same >= 0 && layout.planes[same].reachable) {
             val old = before.rect(plane)
             val new = layout.rect(same)
             x += new.left - old.left
@@ -115,14 +115,19 @@ class DeskPointer(private val desk: Desk<*>) {
     }
 
     /**
-     * The head may have turned since the pointer was moved, and what goes with the view with it:
-     * the pointer goes onto what is seen where it is drawn now.
+     * The pointer goes onto what is seen where it is drawn: the head may have turned since it was
+     * moved, and what was pressed may have kept it beyond its edges. Far from everything it is
+     * brought back to the edge of what is nearest.
      */
     fun settle() {
         val layout = desk.layout
         if (plane !in 0 until layout.count) return
         val aim = layout.seen(plane, x, y)
-        if (!over || desk.planeUnder(aim) != plane) land(aim)
+        if (over && desk.planeUnder(aim) == plane) return
+        if (land(aim) || layout.rect(plane).contains(x, y)) return
+        val (near, off) = nearest(aim) ?: return
+        val (px, py) = layout.spotSeen(near, aim) ?: return
+        if (off <= ROAM) hang(near, aim) else put(near, px, py)
     }
 
     /** Everything lies behind whoever looks in direction [aim]: it goes onto what is the least way round. */
