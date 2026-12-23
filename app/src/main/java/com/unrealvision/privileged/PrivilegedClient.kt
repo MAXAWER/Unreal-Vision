@@ -211,8 +211,8 @@ object PrivilegedClient {
             setState(State.READY)
             return
         }
-        service = null
-        if (state == State.READY) setState(idleState())
+        // A call that failed can tell of the helper's end before Android does.
+        service?.let { onHelperDied(it.asBinder()) }
         start(throughAdb = false, userInitiated = false, patient = false, done = null)
         writeStartScript()
     }
