@@ -7,6 +7,7 @@ import android.view.Display
 import android.view.View
 import com.unrealvision.Scenery
 import com.unrealvision.adb.AccessLog
+import com.unrealvision.adb.Pairing
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.desk.SavedWindow
 import com.unrealvision.core.desk.Workspace
@@ -198,6 +199,29 @@ class PhoneShots : Stage() {
         main("m-landscape")
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.3f)
+    fun mainNoWifi() {
+        access(PrivilegedClient.State.STOPPED, "Нужен Wi‑Fi на минуту. Подойдёт любая сеть, даже раздача с другого телефона.")
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.net.ConnectivityManager::class.java)).clearAllNetworks()
+        main("m-no-wifi")
+    }
+
+    /** The session has just been ended, and its windows would come back. */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun mainEnded() {
+        access(PrivilegedClient.State.READY)
+        saved(DeskPreset.ONE, "Код", "YouTube")
+        glasses(true)
+        set("active", true)
+        open("Код", "YouTube")
+        main("m-ended") {
+            set("active", false)
+            notifySession()
+        }
+    }
+
     // ------------------------------------------------------------ the remote
 
     /** The remote with a session running, and [act] done on it. */
@@ -234,6 +258,15 @@ class PhoneShots : Stage() {
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
     fun remoteTouched() = remote("r-touched", "Заметки", "YouTube", visits = 9) { touch(it, 0.62f, 0.4f) }
+
+    /** However long a finger stays, the light does too. */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun remoteHeld() = remote("r-held", "Заметки", "YouTube") {
+        val now = android.os.SystemClock.uptimeMillis()
+        it.dispatchTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, 500f, 1200f, 0))
+        idle(11_000)
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
@@ -299,6 +332,26 @@ class PhoneShots : Stage() {
     @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
     fun remoteSmall() = remote("r-small", "YouTube") { tap(it, "Ещё") }
 
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun remoteControlsSmall() = remote("r-controls-small", "YouTube", visits = 9) {
+        tap(it, "Ещё")
+        idle(800)
+        tap(it, "Чем управлять. Тачпад")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun remoteTypingSmall() = remote("r-typing-small", "Заметки", visits = 9) {
+        tap(it, "Ещё")
+        idle(800)
+        tap(it, "Клавиатура")
+    }
+
+    @Test
+    @Config(qualifiers = "w914dp-h411dp-land-xxhdpi")
+    fun remoteMoreLandscape() = remote("r-more-landscape", "YouTube", visits = 9) { tap(it, "Ещё") }
+
     // ------------------------------------------------------------ the set-up
 
     private fun setup(name: String, developer: Boolean = false, wireless: Boolean = false, act: (Activity) -> Unit = {}) {
@@ -343,7 +396,56 @@ class PhoneShots : Stage() {
     @Config(qualifiers = "w914dp-h411dp-land-xxhdpi")
     fun setupLandscape() = setup("s-landscape", developer = true)
 
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun setupCode() = setup("s-code", developer = true, wireless = true)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.3f)
+    fun setupCodeSmall() = setup("s-code-small", developer = true, wireless = true) {
+        idle(1600)
+        tap(it, "Ввести код здесь")
+    }
+
+    /** The screen is shared with the settings while the code is being typed: the page is made anew, the digits stay. */
+    @Test
+    @Config(qualifiers = "w411dp-h440dp-xxhdpi")
+    fun setupShared() {
+        val resolver = app.contentResolver
+        android.provider.Settings.Global.putInt(resolver, android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 1)
+        android.provider.Settings.Global.putInt(resolver, "adb_wifi_enabled", 1)
+        val before = org.robolectric.Robolectric.buildActivity(SetupActivity::class.java).setup()
+        idle()
+        tap(before.get(), "Ввести код здесь")
+        idle()
+        all(before.get().window.decorView).filterIsInstance<android.widget.EditText>().first().setText("482")
+        val kept = android.os.Bundle()
+        before.saveInstanceState(kept).pause().stop()
+        val after = org.robolectric.Robolectric.buildActivity(SetupActivity::class.java).setup(kept)
+        idle()
+        all(after.get().window.decorView).first { it is android.widget.ScrollView && it.isShown }.scrollTo(0, 100_000)
+        save(after.get(), "s-code-shared")
+    }
+
+    /** The code was right, and yet the access did not come up. */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")
+    fun setupFailed() {
+        access(PrivilegedClient.State.STOPPED, "Телефон не ответил. Попробуйте ещё раз.")
+        val step = Pairing::class.java.getDeclaredField("step").also { it.isAccessible = true }
+        step.set(Pairing, Pairing.Step.FAILED)
+        setup("s-failed", developer = true, wireless = true)
+        step.set(Pairing, Pairing.Step.IDLE)
+    }
+
     // ------------------------------------------------------------ the access
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun accessSmall() {
+        access(PrivilegedClient.State.READY)
+        phone("a-small", AccessSetupActivity::class.java) { tap(it, "Запуск без Wi‑Fi") }
+    }
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
@@ -373,8 +475,24 @@ class PhoneShots : Stage() {
     @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")
     fun cinemaPlaying() {
         glasses(true)
+        playing("c-playing")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
+    fun cinemaSmall() = playing("c-playing-small")
+
+    @Test
+    @Config(qualifiers = "w914dp-h411dp-land-xxhdpi")
+    fun cinemaLandscape() = playing("c-playing-landscape")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun cinemaFormat() = playing("c-format") { tap(it, "Вид картинки. Само: обычное") }
+
+    private fun playing(name: String, act: (Activity) -> Unit = {}) {
         val playback = com.unrealvision.vr.VrPlayback
-        fun put(name: String, value: Any?) = playback::class.java.getDeclaredField(name).also { it.isAccessible = true }.set(playback, value)
+        fun put(field: String, value: Any?) = playback::class.java.getDeclaredField(field).also { it.isAccessible = true }.set(playback, value)
         val player = androidx.media3.exoplayer.ExoPlayer::class.java
         put("player", Proxy.newProxyInstance(player.classLoader, arrayOf(player)) { _, method, _ ->
             when (method.name) {
@@ -385,7 +503,7 @@ class PhoneShots : Stage() {
             }
         })
         put("title", "Рассвет над перевалом.mkv")
-        phone("c-playing", VrPlayerActivity::class.java)
+        phone(name, VrPlayerActivity::class.java, act)
         playback.close()
     }
 
@@ -403,6 +521,23 @@ class PhoneShots : Stage() {
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi", fontScale = 1.3f)
     fun computerAddress() = phone("c-computer-address", PcActivity::class.java) { tap(it, "Ввести адрес") }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.3f)
+    fun computerSmall() = phone("c-computer-small", PcActivity::class.java) {
+        found(it)
+        all(it.window.decorView).first { view -> view is android.widget.ScrollView }.scrollTo(0, 100_000)
+    }
+
+    /** The first code was wrong. */
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-xxhdpi")
+    fun computerCode() {
+        val link = com.unrealvision.session.PcLink
+        link.onState(com.unrealvision.stream.UvLinkClient.State.PAIRING_WAIT_PIN, com.unrealvision.stream.UvMessages.WRONG_PIN)
+        phone("c-computer-code", PcActivity::class.java)
+        link.onState(com.unrealvision.stream.UvLinkClient.State.IDLE, null)
+    }
 
     @Suppress("UNCHECKED_CAST")
     private fun found(activity: Activity) {
