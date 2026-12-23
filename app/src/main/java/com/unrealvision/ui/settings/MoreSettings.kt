@@ -175,7 +175,7 @@ internal val moreSettings = listOf(
         form.note("Для окон, которые стоят сами по себе. На экране новое окно занимает всё свободное место.")
     },
     Setting(SettingsPage.MORE, "Промежуток между окнами", "расстояние рядом вплотную щель", APPS) {
-        form.near("Промежуток между окнами", listOf("Вплотную" to 0, "Обычный" to 2, "Широкий" to 5), { prefs.spaceGap }, "И между экранами. Чтобы увидеть сразу, нажмите «Выровнять окна».") { prefs.spaceGap = it.toInt() }
+        form.near("Промежуток между окнами", listOf("Вплотную" to 0, "Обычный" to 2, "Широкий" to 5), { prefs.spaceGap }, "И между экранами. Чтобы увидеть сразу, нажмите «Выровнять окна» в пункте управления.") { prefs.spaceGap = it.toInt() }
     },
     Setting(SettingsPage.MORE, "Открываются прямо на очках", "чёрное окно защита банк кино netflix список", APPS) {
         link(SettingsPage.DIRECT, { prefs.directApps.size.let { if (it == 0) "Нет" else "$it" } })
