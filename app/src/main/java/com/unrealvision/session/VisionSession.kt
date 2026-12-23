@@ -1101,7 +1101,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         override val viewWidth: Int get() = windows.physicalViewport.width
 
         override val pointerInSight: Boolean
-            get() = engine.visible && (!sceneFront || !space.stabilizing || space.visible(windows.space, windows.pointer.plane))
+            get() = !sceneFront || !space.stabilizing || space.visible(windows.space, windows.pointer.plane)
 
         override fun fetchPointer() = desktop.fetchPointer()
 
@@ -1161,7 +1161,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** What is typed goes to the window in use. [always]: something else may have taken the focus. */
     private fun followFocus(always: Boolean = false) {
-        val display = keyTargetDisplay().takeIf { active } ?: return
+        // Without the helper nobody can be told; it is made up for when the helper is there.
+        if (!PrivilegedClient.isReady) keysFollow = -1
+        val display = keyTargetDisplay().takeIf { active && PrivilegedClient.isReady } ?: return
         if (display == keysFollow && !always) return
         keysFollow = display
         keys.follow(display)
