@@ -50,8 +50,10 @@
         </intent>
     </queries>
 
+    <!-- Clear text for the cinema alone: films on a computer or a shelf at home have http links. -->
     <application
         android:name=".App"
+        android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="true"
         android:resizeableActivity="true"
         android:allowBackup="false"
