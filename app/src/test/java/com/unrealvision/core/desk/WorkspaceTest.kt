@@ -30,6 +30,22 @@ class WorkspaceTest {
     }
 
     @Test
+    fun `windows that were not opened again stay in the file`() {
+        val now = Workspace(
+            desk.screens, listOf(SavedWindow("com.mail/.Mail", key = 1, width = 800, height = 600), SavedWindow("com.chat/.Chat", key = 2)), focused = 0,
+        )
+        val kept = requireNotNull(Workspace.parse(now.withUnopened(desk.windows).format()))
+        assertEquals(
+            "each app once, as it is now where it is open",
+            listOf("com.video", "com.notes", "com.map", "com.clock", "com.mail", "com.chat"), kept.windows.map { it.packageName },
+        )
+        assertEquals("com.mail", kept.windows[kept.focused].packageName)
+        assertEquals(desk.windows[1].zone, kept.windows[1].zone)
+        assertEquals("a display is only taken over by who is on it", listOf(0, 0, 0, 0, 1, 2), kept.windows.map { it.key })
+        assertEquals(-1, now.copy(focused = -1).withUnopened(desk.windows).focused)
+    }
+
+    @Test
     fun `text that is no workspace is told apart from an empty one`() {
         assertNull(Workspace.parse(null))
         assertNull(Workspace.parse(""))

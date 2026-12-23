@@ -78,6 +78,12 @@ class WorkspaceKeeper(
     private var queue: RestoreQueue? = null
     private var running = false
     private var adopting = false
+
+    /** The last desktop went down again and again: no app is started before it is asked for. */
+    private var quiet = false
+
+    /** Windows of the last desktop that were not even shown. They stay in the file for the next time. */
+    private var unopened: List<SavedWindow> = emptyList()
     private val tasks = TaskWatch()
     private val openedAt = HashMap<Int, Long>()
     private var picturesTaken = 0
@@ -116,8 +122,11 @@ class WorkspaceKeeper(
     /** The session starts: reads the desktop. [putBack] follows once the scene is there. */
     fun begin() {
         running = true
+        quiet = false
+        unopened = emptyList()
         if (waiting == null) {
-            val kept = if (prefs.restoreDesk) current.load { Workspace.parse(it) } else null
+            // What this process wrote last may not have reached the flash yet.
+            val kept = if (prefs.restoreDesk) Workspace.parse(written) ?: current.load { Workspace.parse(it) } else null
             waiting = kept ?: Workspace()
             written = kept?.format().orEmpty()
         }
@@ -156,7 +165,9 @@ class WorkspaceKeeper(
         Log.i(TAG, "putting back ${saved.windows.size} windows on ${saved.screens.size} screens, level $level, boot ${saved.boot} -> ${bootCount()}")
         val there = ArrayList<SavedWindow>()
         var focused = -1
+        quiet = level != RestoreLevel.FULL
         if (level == RestoreLevel.EMPTY) {
+            unopened = saved.windows
             session.say("Прошлые окна не открыты: приложение несколько раз закрывалось вместе с ними.")
         } else {
             saved.windows.forEachIndexed { index, window ->
@@ -167,7 +178,6 @@ class WorkspaceKeeper(
         }
         windows.putBack(saved.copy(windows = there, focused = focused))
         session.onPutBack()
-        if (level != RestoreLevel.FULL) queue = RestoreQueue(emptyList(), emptySet())
         onHelper()
     }
 
@@ -205,13 +215,14 @@ class WorkspaceKeeper(
             service.listVirtualDisplays() to service.listTasks().mapNotNull { TaskLine.decode(it) }
         }) { found ->
             adopting = false
-            if (found == null || !running) return@async
+            // Asked before the session was ended and begun anew: the windows are yet to be put back.
+            if (found == null || !running || waiting != null) return@async
             val (displays, tasks) = found
             Log.i(TAG, "helper keeps ${displays.size} displays")
             for (orphan in windows.adopt(displays, tasks)) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(orphan, prefs.closeAppsWithWindow) })
             // Windows that slept since before, or fell asleep when the helper went, are woken in turn.
             if (queue == null || queue?.isDone == true) {
-                val asleep = windows.windows.filter { it.phase == WindowPhase.ASLEEP && !it.minimized }
+                val asleep = windows.windows.filter { it.phase == WindowPhase.ASLEEP && !it.minimized && (it.fell || !quiet) }
                 queue = RestoreQueue(
                     RestoreQueue.order(asleep.associate { it.key to session.distanceTo(it) }, windows.focused?.key ?: -1),
                     asleep.filter { it === windows.focused || session.inView(it) }.map { it.key }.toSet(),
@@ -347,7 +358,7 @@ class WorkspaceKeeper(
         if (!scheduler.pending) return
         scheduler.written()
         if (waiting != null) return
-        val text = windows.snapshot(bootCount()).format()
+        val text = windows.snapshot(bootCount()).withUnopened(unopened).format()
         if (text == written) return
         written = text
         files.execute {

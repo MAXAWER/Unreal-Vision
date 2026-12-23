@@ -8,7 +8,7 @@ enum class RestoreLevel {
     /** The windows are there, but every app waits to be asked for. */
     ASLEEP,
 
-    /** Nothing but Home; the kept desktop is offered, not shown. */
+    /** Nothing but the screens and Home; the windows only stay in the file, for the next time. */
     EMPTY,
 }
 

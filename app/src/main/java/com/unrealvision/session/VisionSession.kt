@@ -349,8 +349,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Keeps how the windows look and where they are, before their pictures go away. */
     private fun keepDesktop() {
-        for (window in windows.windows) keeper.keepPicture(window)
+        // Where things stand comes first: it matters more, and the pictures take their time.
         keeper.flush()
+        for (window in windows.windows) keeper.keepPicture(window)
     }
 
     /** The desktop goes away for a while: the user is done, but nothing is thrown away. */

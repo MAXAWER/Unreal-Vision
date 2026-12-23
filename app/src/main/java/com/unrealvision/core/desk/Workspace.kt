@@ -48,6 +48,16 @@ data class Workspace(
     val isEmpty: Boolean get() = screens.isEmpty() && windows.isEmpty()
 
     /**
+     * This desktop together with those of [others], windows from an earlier one that were left shut,
+     * whose apps have no window here: so that they are still there the next time. They go below, and
+     * claim no display, which may be somebody else's by now.
+     */
+    fun withUnopened(others: List<SavedWindow>): Workspace {
+        val left = others.filter { old -> windows.none { it.packageName == old.packageName } }.map { it.copy(key = 0) }
+        return copy(windows = left + windows, focused = if (focused < 0) -1 else focused + left.size)
+    }
+
+    /**
      * The workspace as text, one thing per line with named values. A reader skips names it does
      * not know and lines it cannot read, so an older app opens what a newer one wrote.
      */
