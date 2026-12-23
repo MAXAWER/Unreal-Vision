@@ -487,6 +487,20 @@ class DeskTest {
     }
 
     @Test
+    fun `a window that was put away is not in use, whatever is done to it`() {
+        val desk = desk()
+        desk.apply(DeskPreset.ONE)
+        val away = desk.open()
+        val used = desk.open()
+        desk.setMinimized(away, true)
+        desk.toggleFill(away)
+        desk.setZone(away, Zone.LEFT)
+        desk.pin(away, true)
+        assertTrue(away.minimized)
+        assertSame(used, desk.focused)
+    }
+
+    @Test
     fun `one that fills the view shrinks under the pointer when it is taken`() {
         for (seen in listOf(0.5, 1.0, 2.0)) {
             val desk = desk()

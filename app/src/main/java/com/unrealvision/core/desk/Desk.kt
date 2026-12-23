@@ -812,7 +812,8 @@ class Desk<W : DeskWindow> {
     // ------------------------------------------------------------ order
 
     private fun raise(window: W) {
-        focused = window
+        // What is put away can be changed, but not be in use.
+        if (!window.minimized) focused = window
         if (windows.lastOrNull() !== window) {
             windows.remove(window)
             windows += window
