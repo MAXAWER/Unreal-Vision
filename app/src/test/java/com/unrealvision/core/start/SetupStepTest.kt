@@ -31,6 +31,12 @@ class SetupStepTest {
         assertEquals(listOf("Шаг 1 из 3", "Шаг 2 из 3", "Шаг 3 из 3", ""), SetupStep.entries.map { it.place })
     }
 
+    @Test
+    fun nobodyIsToldToPlugInWhatIsPluggedIn() {
+        assertEquals("Можно начинать.", SetupStep.afterwards(glasses = true))
+        assertTrue("Подключите" in SetupStep.afterwards(glasses = false))
+    }
+
     // ------------------------------------------------------------ what the app gives itself
 
     @Test

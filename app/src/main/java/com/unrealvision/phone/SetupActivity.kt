@@ -315,7 +315,7 @@ class SetupActivity : Activity() {
 
     private fun buildDone(body: Settling, text: TextView, spread: () -> Unit) {
         val due = AutoSetup.due(this, VisionSession.prefs)
-        text.text = if (due.isEmpty()) "Подключите очки, и всё начнётся само."
+        text.text = if (due.isEmpty()) SetupStep.afterwards(VisionSession.glassesDisplay != null)
         else "Остальное включу сам: ${due.joinToString(" и ") { it.title.lowercase() }}."
         val choices = ui.column()
         choices.background = ui.card()
