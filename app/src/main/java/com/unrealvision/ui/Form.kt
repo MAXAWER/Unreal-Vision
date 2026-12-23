@@ -311,8 +311,11 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     fun removable(name: String, remove: () -> Unit) {
         val row = row(vertical = false)
         row.addView(ui.label(name, ui.rowSize), ui.lp(0, Ui.WRAP, 1f, right = D.INSET))
-        val button = ui.button("Убрать", size = D.SMALL, onClick = remove)
+        val button = ui.label("Убрать", D.SMALL, ui.accentWords, bold = true)
+        button.gravity = Gravity.CENTER_VERTICAL
         button.minimumHeight = ui.dp(ui.target)
+        button.setPadding(ui.dp(D.SPACE), 0, 0, 0)
+        ui.action(button, remove)
         button.contentDescription = "Убрать: $name"
         row.addView(button)
     }

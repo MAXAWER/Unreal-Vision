@@ -164,7 +164,8 @@ class SetupActivity : Activity() {
         val middle = ui.column()
         middle.gravity = Gravity.CENTER_HORIZONTAL
         dots = PageDots(this, ui)
-        dots.pages = SetupStep.entries.size
+        // One for each step; the page that says it is done is none.
+        dots.pages = SetupStep.DONE.ordinal
         middle.addView(dots)
         place = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
         placeSwap = Swap(place)
@@ -486,6 +487,7 @@ class SetupActivity : Activity() {
 
         private fun apply() {
             dots.position = at.value.toFloat()
+            dots.alpha = (dots.pages - at.value).toFloat().coerceIn(0f, 1f)
             for (i in 0 until childCount) {
                 val page = getChildAt(i)
                 val off = (i - at.value).toFloat()

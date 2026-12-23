@@ -248,7 +248,7 @@ private class SceneryCard(context: Context, private val ui: Ui, private val scen
         canvas.drawRoundRect(room, room, width - room, height - room, r, r, line)
         if (ring == 0f) return
         line.strokeWidth = ui.dp(2.5f).toFloat()
-        line.color = LIT
+        line.color = ui.p.ACCENT
         line.alpha = (255 * ring).toInt()
         // It comes in from a little outside.
         val at = line.strokeWidth / 2 - (1 - ring) * room
