@@ -3,7 +3,6 @@ package com.unrealvision.core
 /** Plain integer size. Kept free of android.* so the core can be unit tested on the JVM. */
 data class Size(val width: Int, val height: Int) {
     val area: Long get() = width.toLong() * height.toLong()
-    val isPortrait: Boolean get() = height > width
 
     override fun toString(): String = "${width}x$height"
 }

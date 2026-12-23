@@ -98,14 +98,6 @@ class CameraPlace {
         last = nanos
     }
 
-    /** Something else turned the tracker's world by [angle] (it was corrected): follow at once. */
-    fun turnWorld(angle: Double) {
-        heading = wrap(heading + angle)
-        val length = hypot(sumSin, sumCos)
-        sumSin = length * sin(heading)
-        sumCos = length * cos(heading)
-    }
-
     /** A head-to-world rotation as a head-to-camera one, for [FaceSolver.locate]. */
     fun headInCamera(head: DoubleArray, out: DoubleArray): DoubleArray {
         headInLevel(head, level)

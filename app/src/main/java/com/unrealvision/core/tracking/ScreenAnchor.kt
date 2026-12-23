@@ -181,7 +181,6 @@ class ScreenAnchor {
         /** A dragged screen follows the leash this much tighter than a gliding one. */
         const val LEASH_STIFFNESS = 0.4
         val ARRIVED = Math.toRadians(0.3)
-        val AWAY_MARGIN = Math.toRadians(6.0)
         const val UPRIGHT_TIME = 0.5
         const val LEVEL_FROM = 0.2
         const val LEVEL_FULL = 0.45

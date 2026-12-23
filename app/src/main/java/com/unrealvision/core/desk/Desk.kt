@@ -232,12 +232,6 @@ class Desk<W : DeskWindow> {
 
     fun planeOf(screen: DeskScreen): Int = layout.indexOf(SCREENS + screen.id)
 
-    /** The window whose own plane [index] is. */
-    fun windowOnPlane(index: Int): W? {
-        val key = layout.planes.getOrNull(index)?.key ?: return null
-        return windows.firstOrNull { WINDOWS + it.key == key }
-    }
-
     /** The screen that plane [index] is. */
     fun screenOnPlane(index: Int): DeskScreen? {
         val key = layout.planes.getOrNull(index)?.key ?: return null

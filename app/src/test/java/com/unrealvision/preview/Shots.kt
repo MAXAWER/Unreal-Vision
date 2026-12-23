@@ -1,47 +1,20 @@
 package com.unrealvision.preview
 
 import android.app.Activity
-import android.content.ComponentName
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
-import android.os.Handler
-import android.os.Looper
-import android.view.Display
-import android.view.PixelCopy
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.ImageView
 import com.unrealvision.Scenery
 import com.unrealvision.WindowMode
-import com.unrealvision.core.Size
 import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskPreset
-import com.unrealvision.core.desk.ShellState
 import com.unrealvision.core.desk.Zone
-import com.unrealvision.core.workspace.WindowPhase
-import com.unrealvision.scene.GlassesScene
-import com.unrealvision.scene.StereoFrame
-import com.unrealvision.scene.VdWindow
-import com.unrealvision.scene.VdWindowView
 import com.unrealvision.session.VisionSession
 import com.unrealvision.shell.HomeView
-import com.unrealvision.ui.AppEntry
-import com.unrealvision.ui.AppRepository
-import com.unrealvision.ui.Fonts
 import com.unrealvision.ui.spread
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
-import java.time.Duration
 /** The desktop on the glasses and the pages of the phone. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

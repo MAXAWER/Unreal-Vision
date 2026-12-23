@@ -13,7 +13,6 @@ import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskMetrics
 import com.unrealvision.core.desk.DeskPointer
 import com.unrealvision.core.desk.DeskWindow
-import com.unrealvision.core.desk.SavedWindow
 import com.unrealvision.core.desk.ShellState
 import com.unrealvision.core.desk.Workspace
 import com.unrealvision.core.layout.SpaceLayout

@@ -168,13 +168,6 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false, s
             action(button, run)
         }
 
-    /** The coloured square a topic is known by. */
-    fun badge(icon: Int, tint: Int): android.widget.ImageView = android.widget.ImageView(context).also {
-        it.scaleType = android.widget.ImageView.ScaleType.CENTER
-        it.background = rounded(tint, 8f)
-        it.setImageDrawable(glyph(icon, Palette.WHITE, 18))
-    }
-
     /** The symbol of a topic, in the accent on a soft patch of it. */
     fun emblem(icon: Int): android.widget.ImageView = android.widget.ImageView(context).also {
         it.scaleType = android.widget.ImageView.ScaleType.CENTER
@@ -203,16 +196,6 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false, s
             view.scaleY = 0.95f
             view.animate().scaleX(1f).scaleY(1f).setDuration(Design.SETTLE).setInterpolator(Design.settle).start()
         }
-    }
-
-    /** Navigation uses a baseline. Solid keys are reserved for control values. */
-    fun selectTab(view: TextView, selected: Boolean) {
-        val state = if (selected) 1 else 0
-        if (view.tag == state) return
-        view.tag = state
-        view.isSelected = selected
-        view.setTextColor(if (selected) p.TEXT else p.TEXT_DIM)
-        view.background = pressable(if (selected) p.FILL_PRESSED else 0, p.FILL_PRESSED, Design.CAPSULE)
     }
 
     fun field(hint: String): EditText = EditText(context).also {
@@ -250,15 +233,6 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false, s
     }
 
     fun rule() = View(context).also { it.setBackgroundColor(p.STROKE) }
-
-    fun switchRow(title: String, initial: Boolean, change: (Boolean) -> Unit): LinearLayout {
-        val group = row()
-        val toggle = Toggle(this, initial, change)
-        toggle.contentDescription = title
-        group.addView(label(title, Design.BODY), lp(0, WRAP, 1f, right = Design.INSET))
-        group.addView(toggle)
-        return group
-    }
 
     @Suppress("UNUSED_PARAMETER")
     fun heading(title: String, index: Int): LinearLayout = row().apply {
@@ -312,8 +286,6 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false, s
 
         /** For the remote, which lies in dark surroundings: light on black, whatever the phone's theme. */
         fun forRemote(context: Context): Ui = Ui(context, context.resources.displayMetrics.density, true, Palette.night)
-        fun forGlasses(context: Context, viewportHeight: Int, userScale: Float): Ui =
-            Ui(context, (viewportHeight / 600f).coerceAtLeast(0.75f) * userScale)
     }
 }
 

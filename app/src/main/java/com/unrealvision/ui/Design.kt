@@ -3,7 +3,6 @@ package com.unrealvision.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Typeface
-import android.os.Build
 import android.view.animation.PathInterpolator
 
 /**
@@ -42,9 +41,6 @@ object Palette {
     const val INK = 0xFFFFFFFF.toInt()
     const val SCRIM = 0x00000000
     const val HANDLE = 0xB3FFFFFF.toInt()
-    const val BACKDROP = 0xEB232428.toInt()
-    const val FRAME = 0x0DFFFFFF
-    const val TRACK = 0x40FFFFFF
 
     /** Title bars of overlapping windows: solid, or the ones behind would show through. */
     const val TITLE = 0xFF232428.toInt()
@@ -128,10 +124,7 @@ object Design {
     const val APP_ICON = 40
     const val TILE_ICON = 64
     const val TILE = 112
-    const val TASK_MAX = 170
     const val SWITCH = 51
-    const val MAP_DASH = 5f
-    const val PEN = 1.5f
     const val HAIR_DP = 1
     const val GAP = 8
     const val INSET = 12
@@ -147,7 +140,6 @@ object Design {
     const val CUT = 10f
     const val WINDOW = 28f
     const val CAPSULE = 999f
-    const val MAP = 176
     const val READING = 720
     const val WIDE = 720
     const val OPTICAL_WIDTH = 320f
@@ -160,10 +152,7 @@ object Design {
     const val BODY = 16f
     const val SMALL = 15f
     const val CAPTION = 13f
-    const val MICRO = 12f
-    const val BADGE = 11f
     const val BAR = 48f
-    const val TASKBAR = 56f
     const val FEEDBACK = 110L
     const val REVEAL = 320L
     const val SETTLE = 380L
@@ -187,6 +176,4 @@ object Design {
             1f - kotlin.math.exp(-DAMPING * t) * (kotlin.math.cos(w * t) + DAMPING / w * kotlin.math.sin(w * t))
         }
     }
-
-    val variableFonts: Boolean get() = Build.VERSION.SDK_INT >= 26
 }

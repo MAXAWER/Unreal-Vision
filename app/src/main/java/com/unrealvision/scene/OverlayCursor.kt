@@ -46,7 +46,6 @@ class OverlayCursor(baseContext: Context, display: Display, private val trusted:
     private val location = IntArray(2)
 
     val displayId: Int = display.displayId
-    val isTrusted: Boolean get() = trusted
 
     init {
         params.gravity = Gravity.TOP or Gravity.START

@@ -116,8 +116,6 @@ class InputDevices(
     /** There is a picture on the glasses to control. */
     private var live = false
 
-    val hasMouse: Boolean get() = devices.any { it.kind == NodeKind.MOUSE || it.kind == NodeKind.TOUCHPAD }
-
     init {
         VisionAccessibilityService.listener = this
         PrivilegedClient.addListener { sync() }

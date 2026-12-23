@@ -480,15 +480,6 @@ class Desktop(
         if (shell.home) pointAtFront()
     }
 
-    /** Puts every window away, or takes them out again when all are. */
-    fun showDesk() {
-        val shown = windows.windows.filter { !it.minimized && !it.pinned }
-        windows.change {
-            if (shown.isNotEmpty()) for (window in shown) setMinimized(window, true)
-            else for (window in windows.toList()) setMinimized(window, false)
-        }
-    }
-
     /** [window] fills the view or its screen, or takes its size again. */
     fun toggleFill(window: VdWindow) {
         windows.change { toggleFill(window) }
@@ -566,6 +557,7 @@ class Desktop(
 
     fun addScreen() {
         val added = windows.change { addScreen(lookYaw) }
+        prefs.screensOffered = true
         if (added == null) host.say("Экранов может быть не больше ${DeskScreen.MAX}") else turnTo(added.yaw)
     }
 

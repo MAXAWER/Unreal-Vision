@@ -156,9 +156,6 @@ class PositionFilter {
         return out
     }
 
-    /** The expected error of the position along [axis], metres. */
-    fun deviation(axis: Int): Double = kotlin.math.sqrt(cov[axis * 6])
-
     private val keptState = DoubleArray(9)
     private val keptCov = DoubleArray(18)
 

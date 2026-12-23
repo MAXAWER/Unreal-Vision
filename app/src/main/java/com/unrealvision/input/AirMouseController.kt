@@ -69,11 +69,6 @@ class AirMouseController(
             if (!value) airMouse.reset()
         }
 
-    /** True while the cursor follows the glasses' sensor rather than the phone's. */
-    val usesGlasses: Boolean get() = running && source == GyroSource.GLASSES
-
-    val hasPhoneGyroscope: Boolean get() = gyroscope != null
-
     val isRunning: Boolean get() = running
 
     fun applySettings() {

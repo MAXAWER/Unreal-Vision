@@ -17,12 +17,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.unrealvision.Scenery
-import com.unrealvision.WindowMode
 import com.unrealvision.core.Size
 import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.desk.ShellState
-import com.unrealvision.core.desk.Zone
 import com.unrealvision.core.workspace.WindowPhase
 import com.unrealvision.scene.GlassesScene
 import com.unrealvision.scene.StereoFrame
@@ -33,10 +31,7 @@ import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Fonts
-import org.junit.Test
-import org.junit.runner.RunWith
 import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File

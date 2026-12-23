@@ -41,7 +41,6 @@ import com.unrealvision.core.input.HeadTilt
 import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.input.PointerButton
 import com.unrealvision.core.layout.SceneLayout
-import com.unrealvision.core.layout.Video3d
 import com.unrealvision.core.notice.Notice
 import com.unrealvision.core.workspace.WindowPhase
 import com.unrealvision.glasses.NrealAirUsb
@@ -578,9 +577,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         applyGlassesTiming()
     }
 
-    /** The context of the glasses' scene, for views that are to be shown there. */
-    fun sceneContext(): Context? = scene?.context
-
     // ------------------------------------------------------------ a computer's window
 
     /** Opens a window for a computer's screen, bringing the scene forward; null where none can be. */
@@ -1101,25 +1097,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (handsFree.frame(now)) updateCursor()
     }
 
-    /** Whether a 3D video can be shown: the windows are drawn by the scene. */
-    val canUseVideo3d: Boolean get() = active && windows.focused != null
-
-    /** The last 3D format used, for the quick switch. */
-    private var lastVideo3d = Video3d.SBS_HALF
-
-    /** Turns the 3D video split on (with the format used last) or off. */
-    fun toggleVideo3d() {
-        if (!::app.isInitialized) return
-        val current = prefs.video3d
-        if (current == Video3d.OFF) {
-            prefs.video3d = lastVideo3d
-            showMessage("3D включено. Если картинка странная — «Поменять глаза» в меню окна.", null, asked = true)
-        } else {
-            lastVideo3d = current
-            prefs.video3d = Video3d.OFF
-        }
-    }
-
     /** Puts the desktop straight ahead again, and the cursor in the middle of what is in front. */
     fun recenterView() {
         if (!::app.isInitialized) return
@@ -1281,9 +1258,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         get() = usb.brightness?.let { it / NrealAirUsb.MAX_BRIGHTNESS.toFloat() }
 
     fun setGlassesBrightness(value: Float) = usb.setBrightness((value * NrealAirUsb.MAX_BRIGHTNESS).roundToInt())
-
-    /** True while the picture can be re-centred, i.e. the head's pose is in use. */
-    val canRecenterView: Boolean get() = active && (prefs.stabilization != Stabilization.OFF || head.needed)
 
     // ------------------------------------------------------------ control without hands
 
@@ -1683,27 +1657,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         notifyChanged()
     }
 
-    // ------------------------------------------------------------ status
-
-    fun statusLine(): String {
-        if (glassesDisplay == null) return "Очки не подключены"
-        val parts = ArrayList<String>()
-        parts += usb.productName?.takeIf { usb.isConnected } ?: "Внешний дисплей"
-        parts += "${displaySize.width}×${displaySize.height}"
-        parts += "${displayRefreshRate.roundToInt()} Гц"
-        parts += when (PrivilegedClient.state) {
-            PrivilegedClient.State.READY -> "доступ ✓"
-            PrivilegedClient.State.STARTING -> "доступ…"
-            else -> "без доступа"
-        }
-        if (prefs.stabilization != Stabilization.OFF || head.needed) {
-            parts += if (headTracked) "гироскоп очков ✓" else "нет гироскопа очков"
-        }
-        return parts.joinToString(" · ")
-    }
-
-    /** How other apps on the glasses can be controlled right now, for the setup screen. */
-    val canControlApps: Boolean get() = PrivilegedClient.isReady || VisionAccessibilityService.instance != null
+    // ------------------------------------------------------------ messages
 
     override fun showMessage(text: String) = showMessage(text, null)
 

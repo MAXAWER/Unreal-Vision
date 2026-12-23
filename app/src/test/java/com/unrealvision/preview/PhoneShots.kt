@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.os.Binder
 import android.view.Display
-import android.view.View
 import com.unrealvision.Scenery
 import com.unrealvision.adb.AccessLog
 import com.unrealvision.adb.Pairing

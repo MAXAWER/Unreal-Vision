@@ -46,9 +46,6 @@ data class VrFormat(val projection: VrProjection, val stereo: VrStereo, val full
         }
     }
 
-    /** Both eyes see different pictures. */
-    val isStereo: Boolean get() = stereo != VrStereo.MONO
-
     companion object {
         val FLAT_2D = VrFormat(VrProjection.FLAT, VrStereo.MONO)
 

@@ -202,9 +202,6 @@ internal object AdbPorts {
     /** The TLS port as the daemon publishes it in a system property; 0 where apps may not read it. */
     fun tlsPortHint(): Int = intProperty("service.adb.tls.port")
 
-    /** The port of a classic `adb tcpip` listener, when one was switched on from a computer. */
-    fun legacyPortHint(): Int = intProperty("service.adb.tcp.port")
-
     @SuppressLint("PrivateApi")
     private fun intProperty(name: String): Int = try {
         val value = Class.forName("android.os.SystemProperties")

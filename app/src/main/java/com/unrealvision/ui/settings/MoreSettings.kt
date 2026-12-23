@@ -9,7 +9,6 @@ import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Form
 import com.unrealvision.ui.Look
 import com.unrealvision.ui.ShapeSketch
-import com.unrealvision.ui.Ui
 import kotlin.math.abs
 
 internal const val PICTURE = "Картинка"
