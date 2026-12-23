@@ -63,6 +63,9 @@ class DeskCamera(
 
         /** The camera is not to be had; it is asked for again every few seconds. */
         BLOCKED,
+
+        /** There is none that looks at the user. */
+        MISSING,
     }
 
     @Volatile private var state = State.STARTING
@@ -175,7 +178,7 @@ class DeskCamera(
     private fun open() {
         val id = manager.cameraIdList.firstOrNull {
             manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
-        } ?: return refused("нет передней камеры")
+        } ?: return report(State.MISSING)
         val info = manager.getCameraCharacteristics(id)
         val size = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             .getOutputSizes(ImageFormat.YUV_420_888)

@@ -2,6 +2,7 @@ package com.unrealvision.core.start
 
 /** Something that keeps part of the app from working although the rest does; the worst first. */
 enum class Fault(val title: String, val action: String) {
+    CRASHED("В прошлый раз был сбой", "Журнал"),
     ACCESS("Окна не открываются", "Настроить"),
     GLASSES("Нет связи с очками", "Разрешить"),
     CONTROLS("Мышь и кнопки громкости не работают", "Исправить"),

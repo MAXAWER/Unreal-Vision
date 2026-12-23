@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.unrealvision.CrashNote
 import com.unrealvision.R
 import com.unrealvision.a11y.VisionAccessibilityService
 import com.unrealvision.core.desk.Workspace
@@ -342,6 +343,7 @@ class MainActivity : Activity() {
         val found = HashSet<Fault>()
         val usb = VisionSession.usb
         val prefs = VisionSession.prefs
+        if (CrashNote.crashed) found += Fault.CRASHED
         if (running && access != Access.READY && access != Access.STARTING) found += Fault.ACCESS
         if (usb.isPresent && !usb.isConnected && !usb.hasPermission()) found += Fault.GLASSES
         val wanted = prefs.volumeKeysAsButtons || VisionSession.devices.devices.any { !it.taken && (it.kind == NodeKind.MOUSE || it.kind == NodeKind.TOUCHPAD) }
@@ -396,6 +398,10 @@ class MainActivity : Activity() {
 
     private fun mend(what: Fault) {
         when (what) {
+            Fault.CRASHED -> {
+                CrashNote.told()
+                startActivity(AccessSetupActivity.at(this, AccessSetupActivity.JOURNAL))
+            }
             Fault.ACCESS -> open(if (PrivilegedClient.isPaired) AccessSetupActivity::class.java else SetupActivity::class.java)
             Fault.GLASSES -> VisionSession.usb.requestPermission()
             Fault.CONTROLS -> openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))

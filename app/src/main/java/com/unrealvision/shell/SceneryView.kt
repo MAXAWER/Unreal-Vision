@@ -55,8 +55,12 @@ class SceneryView(context: Context) : View(context) {
         }
     }
 
+    private var fading: android.animation.ValueAnimator? = null
+
     private fun animateTo(target: Float) {
-        android.animation.ValueAnimator.ofFloat(strength, target).apply {
+        // One that still fades out would take the next picture with it at its end.
+        fading?.cancel()
+        fading = android.animation.ValueAnimator.ofFloat(strength, target).apply {
             duration = 900L
             addUpdateListener {
                 strength = it.animatedValue as Float

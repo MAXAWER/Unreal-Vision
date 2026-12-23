@@ -285,6 +285,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         view.layoutParams = params
     }
 
+    /** Goes back within Home; false when Home itself is what to leave. */
+    fun backInHome(): Boolean = home?.back() == true
+
     /** What Home shows may have changed. */
     fun syncHome() {
         if (controller.shell.home) home?.refresh() else home?.putAway()
@@ -298,16 +301,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     fun showMessage(text: String, actionTitle: String? = null, asked: Boolean = false, action: () -> Unit = {}): Boolean {
         val capsule = message ?: return false
         if (!gate.admits(text, SystemClock.uptimeMillis(), asked)) return false
-        capsule.show(text, actionTitle, controller.displaySize.width / 2) {
-            removeCallbacks(hideMessage)
-            controller.shell = controller.shell.copy(toast = false)
-            action()
-        }
-        val size = measured(messageHost, controller.shell.toastSize)
-        controller.shell = controller.shell.copy(toast = true, toastActs = actionTitle != null, toastLow = false, toastSize = size)
-        // Never over what the pointer is on; above the dock there is room unless a panel is open.
-        if (underMessage() && !controller.shell.panel) controller.shell = controller.shell.copy(toastLow = true)
-        waitWithMessage(MessageGate.readingTime(text, actionTitle != null))
+        capsule.show(text, actionTitle, controller.displaySize.width / 2, action = close(action))
+        present(MessageGate.readingTime(text, actionTitle != null), acts = actionTitle != null)
         return true
     }
 
@@ -329,7 +324,25 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
 
     /** One of the phone's notifications: [icon] of its app, who and what, and [open] behind [action]. */
     fun showNotice(icon: android.graphics.Bitmap?, title: String, text: String, action: String, open: () -> Unit) {
-        showMessage(if (text.isEmpty()) title else "$title: $text")
+        val capsule = message ?: return
+        capsule.show(text, action, controller.displaySize.width / 2, icon, title, close(open))
+        present(MessageGate.readingTime("$title $text", true), acts = true)
+    }
+
+    /** [action], with the message out of the way. */
+    private fun close(action: () -> Unit): () -> Unit = {
+        removeCallbacks(hideMessage)
+        controller.shell = controller.shell.copy(toast = false)
+        action()
+    }
+
+    /** Lays the capsule out as it is filled now and shows it for [ms]. */
+    private fun present(ms: Long, acts: Boolean) {
+        val size = measured(messageHost, controller.shell.toastSize)
+        controller.shell = controller.shell.copy(toast = true, toastActs = acts, toastLow = false, toastSize = size)
+        // Never over what the pointer is on; above the dock there is room unless a panel is open.
+        if (underMessage() && !controller.shell.panel) controller.shell = controller.shell.copy(toastLow = true)
+        waitWithMessage(ms)
     }
 
     // ------------------------------------------------------------ screens and windows

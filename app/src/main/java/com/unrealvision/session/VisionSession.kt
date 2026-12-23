@@ -1470,7 +1470,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             when {
                 desktop.panelShown -> desktop.hidePanel()
                 desktop.overviewShown -> desktop.toggleOverview()
-                desktop.homeShown -> desktop.showHome(false)
+                desktop.homeShown -> if (scene?.backInHome() != true) desktop.showHome(false)
                 else -> windows.focused?.displayId?.takeIf { it >= 0 }?.let { keys.key(it, KeyEvent.KEYCODE_BACK) }
             }
             return

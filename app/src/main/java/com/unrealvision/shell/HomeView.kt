@@ -264,6 +264,9 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         typing.requestFocus()
     }
 
+    /** Goes back within the page that is open; false when there is nothing to go back to there. */
+    fun back(): Boolean = tab == Tab.SETTINGS && settings?.back() == true
+
     /** Lays [content] on a pane of glass that fills the page. */
     private fun panel(content: View) {
         val frame = FrameLayout(context)

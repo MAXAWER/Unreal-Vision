@@ -53,6 +53,7 @@ class HeadFollower(context: Context, private val prefs: Prefs, private val space
                 DeskCamera.State.FOLLOWING -> "Слежу за головой"
                 DeskCamera.State.LYING -> "Поставьте телефон вертикально, экраном к себе"
                 DeskCamera.State.BLOCKED -> "Камера занята другим приложением"
+                DeskCamera.State.MISSING -> "У телефона нет передней камеры"
             }
         }
 

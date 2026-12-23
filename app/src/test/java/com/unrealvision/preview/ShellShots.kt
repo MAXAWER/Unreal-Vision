@@ -167,6 +167,13 @@ class ShellShots : Stage() {
     @Test
     fun scenery() = glasses("s-scenery", scenery = Scenery.STUDIO) { VisionSession.openHome(HomeView.Tab.SCENERY) }
 
+    /** Somebody has written. */
+    @Test
+    fun notice() = glasses("s-notice", listOf("notes", "browser"), Scenery.DUSK, late = {
+        it.showNotice(icon(apps.first { app -> app.id == "chat" }), "Анна", "Буду в шесть, захвати, пожалуйста, карту и термос", "Открыть") {}
+        idle(700)
+    })
+
     @Test
     fun message() = glasses("s-message", listOf("notes", "browser"), Scenery.DUSK, late = {
         it.showMessage("«Музыка» не открылась.", "Ещё раз")
