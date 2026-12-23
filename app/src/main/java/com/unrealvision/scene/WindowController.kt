@@ -520,7 +520,8 @@ class WindowController(private val prefs: Prefs) {
             var used: VdWindow? = null
             workspace.windows.take(MAX_WINDOWS).forEachIndexed { index, saved ->
                 if (windows.any { it.packageName == saved.packageName }) return@forEachIndexed
-                val window = VdWindow(if (saved.key > 0) saved.key else nextKey++)
+                // One that was opened before the desktop was back may have the key by now.
+                val window = VdWindow(if (saved.key > 0 && windows.none { it.key == saved.key }) saved.key else nextKey++)
                 window.title = saved.title
                 window.packageName = saved.packageName
                 window.component = saved.app

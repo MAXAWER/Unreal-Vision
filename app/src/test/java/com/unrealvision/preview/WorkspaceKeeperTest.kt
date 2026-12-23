@@ -15,6 +15,7 @@ import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.session.WorkspaceKeeper
+import com.unrealvision.ui.AppEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -135,6 +136,17 @@ class WorkspaceKeeperTest {
         begin()
         assertEquals(listOf(WindowPhase.LIVE, WindowPhase.LIVE), windows.windows.map { it.phase })
         assertEquals(setOf("UnrealVision#3", "UnrealVision#4"), displays.values.toSet())
+    }
+
+    @Test
+    fun `an app opened before the desktop was back keeps a display of its own`() {
+        file.writeText(file.readText().replace("key=3", "key=1"))
+        windows.launch(AppEntry("Notes", ComponentName("a.notes", ".Main")), 0.0, 0.0)
+        idle(1_000)
+        begin()
+        assertEquals(3, windows.windows.map { it.key }.toSet().size)
+        assertEquals(3, windows.windows.map { it.displayId }.toSet().size)
+        assertEquals(3, displays.size)
     }
 
     @Test
