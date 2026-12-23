@@ -72,7 +72,7 @@ data class Situation(
     val access: Access,
     val glasses: Boolean = false,
 
-    /** They hang on the cable, but the phone gives them no picture: not every one of its ports can. */
+    /** They hang on the cable, but the phone gives them no picture: it asks before it does, and not every one of its ports can. */
     val dark: Boolean = false,
     val running: Boolean = false,
 
@@ -107,7 +107,7 @@ data class StartState(
 ) {
     companion object {
         private const val DARK = "Очки без картинки"
-        private const val OTHER_PORT = "Телефон их видит, но не выводит изображение. Попробуйте другой разъём."
+        private const val OTHER_PORT = "Телефон их видит, но не выводит изображение. Разрешите это, если он спрашивает, или попробуйте другой разъём."
 
         /** How long the page speaks of the session that was just ended. */
         const val ENDED_MS = 10_000L

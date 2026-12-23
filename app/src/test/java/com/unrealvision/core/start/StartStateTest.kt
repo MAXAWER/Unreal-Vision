@@ -62,7 +62,7 @@ class StartStateTest {
 
     @Test
     fun aPortWithoutAPictureIsNamed() {
-        val line = "Телефон их видит, но не выводит изображение. Попробуйте другой разъём."
+        val line = "Телефон их видит, но не выводит изображение. Разрешите это, если он спрашивает, или попробуйте другой разъём."
         check(Situation(Access.READY, dark = true, windows = desk), "Очки без картинки", line, null, null)
         check(Situation(Access.READY, dark = true, running = true), "Очки без картинки", line, StartMove.REMOTE, StartMove.END)
         check(Situation(Access.NEW, dark = true), "Рабочий стол в очках", "Осталось настроить доступ. Две минуты, один раз.", StartMove.SET_UP, null)
