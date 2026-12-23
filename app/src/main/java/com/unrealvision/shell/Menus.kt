@@ -117,19 +117,34 @@ private class PairRow(context: Context, private val ui: Ui) : LinearLayout(conte
     }
 
     /** One of the two; without the other it has the line to itself. */
-    fun add(icon: Int, title: String, click: () -> Unit): View {
-        val half = ui.row(Gravity.CENTER)
-        ui.pad(half, D.INSET, 0)
-        val image = ImageView(context)
-        image.setImageDrawable(ui.glyph(icon, ui.p.TEXT, 18))
-        half.addView(image)
-        half.addView(ui.singleLine(ui.label(title, D.SMALL, bold = true)), ui.lp(left = D.GAP))
-        half.background = ui.pressable(ui.p.FILL, ui.p.FILL_PRESSED, D.CONTROL + 2)
-        half.contentDescription = title
-        ui.action(half, click)
-        Touch.lively(half, hover = 1.02f)
-        addView(half, ui.lp(0, D.ACTION, 1f, left = D.TINY, right = D.TINY))
-        return half
+    fun add(icon: Int, title: String, click: () -> Unit): Half = Half(icon, title, click).also { addView(it, ui.lp(0, D.ACTION, 1f, left = D.TINY, right = D.TINY)) }
+
+    inner class Half(icon: Int, title: String, click: () -> Unit) : LinearLayout(context) {
+        private val name = ui.singleLine(ui.label(title, D.SMALL, bold = true))
+
+        init {
+            gravity = Gravity.CENTER
+            ui.pad(this, D.INSET, 0)
+            val image = ImageView(context)
+            image.setImageDrawable(ui.glyph(icon, ui.p.TEXT, 18))
+            addView(image)
+            addView(name, ui.lp(left = D.GAP))
+            background = ui.pressable(ui.p.FILL, ui.p.FILL_PRESSED, D.CONTROL + 2)
+            contentDescription = title
+            ui.action(this, click)
+            Touch.lively(this, hover = 1.02f)
+        }
+
+        fun call(title: String) {
+            name.say(title)
+            contentDescription = title
+        }
+
+        /** Pale and out of reach while there is nothing it could do. */
+        fun allow(on: Boolean) {
+            isEnabled = on
+            alpha = if (on) 1f else 0.4f
+        }
     }
 }
 
@@ -225,7 +240,7 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
     private val moving = PairRow(context, ui)
     private val toScreen = moving.add(R.drawable.uv_displays, "На другой экран", leaving { window?.let { desktop.toNextScreen(it) } })
     private val toSpace = moving.add(R.drawable.uv_space, "В пространство", leaving { window?.let { desktop.toSpace(it) } })
-    private val pin = MenuRow(context, ui, R.drawable.uv_pip, "Закрепить в углу") { window?.let { desktop.togglePin(it) } }
+    private val pin = MenuRow(context, ui, R.drawable.uv_pip, "Закрепить в углу", click = leaving { window?.let { desktop.togglePin(it) } })
     private val video = MenuRow(context, ui, R.drawable.uv_cube, "3D") { turn(true) }
     private val direct = MenuRow(context, ui, R.drawable.uv_direct, "Открыть прямо на очках", click = leaving { window?.let { openDirectly(it) } })
     private val keep = MenuRow(context, ui, R.drawable.uv_pin, "Оставить в доке") {
@@ -307,6 +322,7 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
         SHAPES.forEachIndexed { index, (each, _, _) -> (shapes.getChildAt(index) as PictureButton).choose(each == shape) }
 
         toScreen.show(desk.screens.any { it.id != shown.screen })
+        toScreen.call(if (screen == null) "На экран" else "На другой экран")
         toSpace.show(screen != null)
         moving.show(toScreen.visibility == View.VISIBLE || toSpace.visibility == View.VISIBLE)
         pin.check(shown.pinned)
@@ -358,6 +374,7 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
     private fun openDirectly(window: VdWindow) {
         val app = window.packageName?.let { AppRepository.find(it) } ?: return
         prefs.directApps = prefs.directApps + app.packageName
+        VisionSession.showMessage("«${app.label}» теперь открывается прямо на очках. Вернуть окно можно в настройках.", null, asked = true)
         VisionSession.windows.close(window)
         VisionSession.launchApp(app)
     }
@@ -370,6 +387,7 @@ class WindowMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
             fun of(window: VdWindow): Shape? = when {
                 window.pinned -> null
                 window.fills -> FULL
+                window.width == VisionSession.prefs.spaceWindowWidth && window.height == VisionSession.prefs.spaceWindowHeight -> NORMAL
                 window.height > window.width -> TALL
                 window.width < VisionSession.prefs.spaceWindowWidth * 0.9 -> SMALL
                 else -> NORMAL
@@ -425,6 +443,9 @@ class ScreenMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
     private var id = 0
     private val desk get() = VisionSession.windows.desk
     private val shapes = ui.row(Gravity.TOP)
+    private val sizes = PairRow(context, ui)
+    private val smaller = sizes.add(R.drawable.uv_minus, "Меньше") { resize(1 / STEP) }
+    private val larger = sizes.add(R.drawable.uv_plus, "Больше") { resize(STEP) }
     private val moving = PairRow(context, ui)
     private val left = moving.add(R.drawable.uv_back, "Левее") { move(-1) }
     private val right = moving.add(R.drawable.uv_forward, "Правее") { move(1) }
@@ -440,9 +461,6 @@ class ScreenMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
             )
         }
         column.addView(shapes, ui.lp(Ui.MATCH, bottom = D.INSET))
-        val sizes = PairRow(context, ui)
-        sizes.add(R.drawable.uv_minus, "Меньше") { resize(1 / STEP) }
-        sizes.add(R.drawable.uv_plus, "Больше") { resize(STEP) }
         column.addView(sizes, ui.lp(Ui.MATCH))
         column.addView(moving, ui.lp(Ui.MATCH, top = D.GAP))
         column.addView(more, ui.lp(Ui.MATCH, top = D.GAP))
@@ -460,34 +478,25 @@ class ScreenMenu(context: Context, ui: Ui) : MenuPane(context, ui) {
         SHAPES.forEachIndexed { index, (_, _, size) ->
             (shapes.getChildAt(index) as PictureButton).choose(size(screen).let { abs(it.width / it.height.toFloat() - aspect) < 0.03f })
         }
+        smaller.allow(screen.zoom > SMALLEST)
+        larger.allow(screen.zoom < LARGEST)
         moving.show(row.size > 1)
-        for ((side, there) in listOf(left to (at > 0), right to (at < row.size - 1))) {
-            side.isEnabled = there
-            side.alpha = if (there) 1f else 0.4f
-        }
+        left.allow(desk.neighbour(screen, -1) != null)
+        right.allow(desk.neighbour(screen, 1) != null)
         more.show(row.size < DeskScreen.MAX)
     }
 
     /** Seen larger or smaller; its neighbours make room. */
     private fun resize(by: Double) {
         val screen = desk.screen(id) ?: return
-        VisionSession.windows.change {
-            change(screen.copy(zoom = (screen.zoom * by).coerceIn(SMALLEST, LARGEST)))
-            if (screens.size > 1) tidy()
-        }
+        VisionSession.windows.change { resize(screen.copy(zoom = (screen.zoom * by).coerceIn(SMALLEST, LARGEST))) }
     }
 
     /** Changes places with the neighbour on that side. */
     private fun move(step: Int) {
-        val row = desk.screens.sortedBy { it.yaw }
-        val at = row.indexOfFirst { it.id == id }
-        val screen = row.getOrNull(at) ?: return
-        val other = row.getOrNull(at + step) ?: return
-        VisionSession.windows.change {
-            change(screen.copy(yaw = other.yaw, pitch = other.pitch))
-            change(other.copy(yaw = screen.yaw, pitch = screen.pitch))
-            tidy()
-        }
+        val screen = desk.screen(id) ?: return
+        val other = desk.neighbour(screen, step) ?: return
+        VisionSession.windows.change { swap(screen, other) }
     }
 
     private companion object {

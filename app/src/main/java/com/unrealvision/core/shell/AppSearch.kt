@@ -10,9 +10,8 @@ import com.unrealvision.core.input.AppNames
 object AppSearch {
     /** The places of the [labels] that fit [query], the best first; those that fit equally keep their order. */
     fun find(query: String, labels: List<String>): List<Int> {
-        val typed = plain(query)
-        if (typed.isEmpty()) return labels.indices.toList()
-        val ways = ways(query, typed)
+        val ways = ways(query)
+        if (ways.isEmpty()) return labels.indices.toList()
         return labels.indices
             .mapNotNull { index -> rank(ways, plain(labels[index])).takeIf { it < NOWHERE }?.let { index to it } }
             .sortedBy { it.second }
@@ -22,14 +21,16 @@ object AppSearch {
     /** What may have been meant, the most likely first; [byEar]: spelling counts only as it sounds. */
     private class Way(val text: String, val byEar: Boolean)
 
-    private fun ways(query: String, typed: String): List<Way> = buildList {
-        add(Way(typed, byEar = false))
-        add(Way(sound(typed), byEar = true))
-        if (typed.length >= SPOKEN_FROM) for ((said, name) in AppNames.SPOKEN) if (said.startsWith(typed)) add(Way(plain(name), byEar = false))
+    private fun ways(query: String): List<Way> = buildList {
+        val typed = plain(query)
         val other = plain(switched(query))
-        if (other.isNotEmpty() && other != typed) {
-            add(Way(other, byEar = false))
-            add(Way(sound(other), byEar = true))
+        // Nobody means a comma in the middle of a name: on the other keyboard it is a letter.
+        val slipped = query.trim().any { !it.isLetterOrDigit() && it in LATIN_KEYS }
+        for (text in (if (slipped) listOf(other, typed) else listOf(typed, other)).distinct()) {
+            if (text.isEmpty()) continue
+            add(Way(text, byEar = false))
+            add(Way(sound(text), byEar = true))
+            if (text.length >= SPOKEN_FROM) for ((said, name) in AppNames.SPOKEN) if (said.startsWith(text)) add(Way(plain(name), byEar = false))
         }
     }
 

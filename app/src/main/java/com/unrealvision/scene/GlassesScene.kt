@@ -17,6 +17,7 @@ import com.unrealvision.PinnedEye
 import com.unrealvision.core.IRect
 import com.unrealvision.core.Size
 import com.unrealvision.core.desk.Desk
+import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.layout.SpaceFrame
 import com.unrealvision.core.layout.SpaceLayout
 import com.unrealvision.core.layout.Stereo3d
@@ -174,7 +175,8 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     /** Rebuilds what depends on the display's size or the interface's scale. */
     fun rebuild() {
         val density = controller.uiDensity
-        if (density != builtDensity || home == null) {
+        val fresh = density != builtDensity || home == null
+        if (fresh) {
             builtDensity = density
             ui = Ui(context, density)
             val view = controller.displaySize
@@ -205,6 +207,11 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         }
         syncShell()
         onWindowsChanged()
+        if (fresh && controller.shell.toast) {
+            // The new capsule does not know what the old one said.
+            removeCallbacks(hideMessage)
+            controller.shell = controller.shell.copy(toast = false)
+        }
     }
 
     // ------------------------------------------------------------ the shell
@@ -277,7 +284,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
 
     /** What Home shows may have changed. */
     fun syncHome() {
-        if (controller.shell.home) home?.refresh()
+        if (controller.shell.home) home?.refresh() else home?.putAway()
     }
 
     /**
@@ -609,8 +616,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (x == cursorX && y == cursorY) return
         cursorX = x
         cursorY = y
-        // Only to be read, a message makes way; one with a button waits for the pointer.
-        if (controller.shell.toast && !controller.shell.toastActs && underMessage()) hideMessage.run()
+        if (controller.shell.panel) controls?.onPointer()
+        // Only to be read, a message makes way for a hand; one with a button waits for the pointer, and the head may only be reading.
+        if (controller.shell.toast && !controller.shell.toastActs && VisionSession.pointedBy != PointerArbiter.Source.HEAD && underMessage()) hideMessage.run()
         invalidate()
     }
 
@@ -663,7 +671,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
             if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
             if (px < child.left || px >= child.right || py < child.top || py >= child.bottom) continue
             if (child is ViewGroup) deepest(child, px - child.left, py - child.top)?.let { return it }
-            if (child.isClickable && child.isFocusable) return child
+            if (child.isClickable && child.isFocusable && child.isEnabled) return child
         }
         return null
     }
@@ -692,6 +700,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
     private companion object {
         /** How much longer a message stays while the pointer is on it. */
         const val MESSAGE_WAIT_MS = 1500L
+
         /** The surroundings are far away: they turn less than the desktop does. */
         const val SCENERY_TURN = 0.35
 

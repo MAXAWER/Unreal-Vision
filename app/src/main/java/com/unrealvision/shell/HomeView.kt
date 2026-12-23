@@ -61,6 +61,9 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
     private var running: RunningView? = null
     private var tab = lastTab
     private var loaded = -1
+
+    /** It was put away since it was last seen. */
+    private var away = false
     private var apps: List<AppEntry> = emptyList()
     private var found: List<AppEntry> = emptyList()
     private val time = SimpleDateFormat("H:mm", Locale("ru"))
@@ -94,7 +97,7 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         middle.addView(pager, LayoutParams(Ui.MATCH, Ui.MATCH))
         middle.addView(empty, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
         appsPage.addView(middle, ui.lp(Ui.MATCH, 0, 1f))
-        appsPage.addView(dots, ui.lp(DOTS, D.INDENT))
+        appsPage.addView(dots, ui.lp(DOTS, D.HIT, top = -D.INSET))
         pager.onTurned = { pages, place -> dots.show(pages, place) }
         body.addView(appsPage, LayoutParams(Ui.MATCH, Ui.MATCH))
 
@@ -121,12 +124,12 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         // The icons are centred in the view, not in what the tabs leave.
         inner.rightMargin = inner.leftMargin.coerceAtMost(maxOf(edge, w / 6))
         inner.topMargin = ui.dp(D.INSET)
-        inner.bottomMargin = ui.dp(D.TINY)
         post { requestLayout() }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        typing.requestFocus()
         removeCallbacks(tick)
         tick.run()
     }
@@ -155,7 +158,7 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         clear.background = ui.pressable(0, ui.p.FILL_PRESSED, D.CAPSULE)
         clear.setImageDrawable(ui.glyph(R.drawable.uv_close, ui.p.TEXT_DIM, 14))
         clear.show(false)
-        search.addView(clear, ui.lp(D.HIT, D.HIT, right = D.TINY - D.EDGE))
+        search.addView(clear, ui.lp(D.ACTION, D.ACTION, right = -D.EDGE))
         field.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
 
@@ -211,15 +214,19 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         field.setText("")
     }
 
+    /** Home is not there any more: the next time it begins with the apps again. */
+    fun putAway() {
+        away = true
+    }
+
     /** Re-reads whatever can change behind Home's back. */
     fun refresh() {
         if (loaded != AppRepository.version) load()
-        pendingTab?.let {
-            pendingTab = null
-            if (it != tab) select(it)
-        }
-        // Opened again it starts from the beginning, and is ready to be typed into.
-        if ((parent as? View)?.alpha == 0f) {
+        val wanted = pendingTab ?: if (away) Tab.APPS else tab
+        pendingTab = null
+        if (wanted != tab) select(wanted)
+        if (away) {
+            away = false
             if (field.text.isNotEmpty()) field.setText("")
             typing.requestFocus()
         }

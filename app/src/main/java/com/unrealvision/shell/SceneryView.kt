@@ -19,6 +19,7 @@ import com.unrealvision.core.scenery.SceneryPainter
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Glide
+import com.unrealvision.ui.Palette
 import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
 import java.util.concurrent.Executors
@@ -108,6 +109,22 @@ class SceneryView(context: Context) : View(context) {
             }
         }
 
+        private val small = HashMap<Scenery, Bitmap>()
+
+        /** A small picture of [kind] to choose it by, once it is painted. */
+        fun paintSmall(kind: Scenery, done: (Bitmap) -> Unit) {
+            small[kind]?.let { return done(it) }
+            painter.execute {
+                val bitmap = bitmapOf(kind, SMALL, SMALL / 2)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    small[kind] = bitmap
+                    done(bitmap)
+                }
+            }
+        }
+
+        private const val SMALL = 480
+
         fun bitmapOf(kind: Scenery, width: Int, height: Int): Bitmap =
             Bitmap.createBitmap(SceneryPainter.paint(kind, width, height), width, height, Bitmap.Config.ARGB_8888)
     }
@@ -167,7 +184,7 @@ class SceneryPicker(context: Context, private val ui: Ui) : FrameLayout(context)
 private class SceneryCard(context: Context, private val ui: Ui, private val scenery: Scenery, name: String) : FrameLayout(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val picture = if (scenery == Scenery.ROOM) null else SceneryView.bitmapOf(scenery, 480, 240)
+    private var picture: Bitmap? = null
     private var ring = 0f
     private val glide = Glide(this) {
         ring = it.coerceIn(0f, 1f)
@@ -187,6 +204,11 @@ private class SceneryCard(context: Context, private val ui: Ui, private val scen
         label.standOut(ui)
         addView(label, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START))
         contentDescription = name
+        fill.color = ui.p.FILL
+        if (scenery != Scenery.ROOM) SceneryView.paintSmall(scenery) {
+            picture = it
+            fit()
+        }
     }
 
     override fun setSelected(selected: Boolean) {
@@ -197,15 +219,20 @@ private class SceneryCard(context: Context, private val ui: Ui, private val scen
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (picture == null) {
-            fill.color = ui.p.FILL
-            return
-        }
-        val shader = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        fit()
+    }
+
+    private fun fit() {
+        val shown = picture ?: return
+        if (width == 0) return
+        val shader = BitmapShader(shown, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         val part = Matrix()
-        part.setRectToRect(RectF(120f, 55f, 360f, 55f + 240f * h / w), RectF(0f, 0f, w.toFloat(), h.toFloat()), Matrix.ScaleToFit.FILL)
+        part.setRectToRect(RectF(120f, 55f, 360f, 55f + 240f * height / width), RectF(0f, 0f, width.toFloat(), height.toFloat()), Matrix.ScaleToFit.FILL)
         shader.setLocalMatrix(part)
         fill.shader = shader
+        // The colour underneath was there only to wait on.
+        fill.color = Palette.BLACK
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {

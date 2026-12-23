@@ -39,7 +39,16 @@ class AppSearchTest {
         assertEquals(listOf("YouTube"), found("нщге"))
         assertEquals(listOf("Настройки"), found("yfcn"))
         // The first letter of this one is a comma on that keyboard.
-        assertEquals(listOf("Браузер"), found(",hfe"))
+        assertEquals("Браузер", found(",hfe").first())
+        assertEquals(listOf("Браузер"), found(","))
+    }
+
+    @Test
+    fun `names that are only spoken are found through the wrong layout as well`() {
+        assertEquals("YouTube", found(".ne,").first())
+        assertEquals(listOf("Google Chrome"), found("[hjv"))
+        // A letter that is a full stop there outweighs what is left without it.
+        assertEquals(listOf(1, 0), AppSearch.find(".ne,", listOf("Netflix", "YouTube")))
     }
 
     @Test

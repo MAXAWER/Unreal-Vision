@@ -37,6 +37,9 @@ class AppPager(context: Context, private val ui: Ui, private val open: (AppEntry
     var onTurned: ((Int, Float) -> Unit)? = null
 
     private var apps: List<AppEntry> = emptyList()
+
+    /** Cells of apps that are not among those found just now. */
+    private val spare = ArrayList<LinearLayout>()
     private var columns = 6
     private var rows = 3
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -66,9 +69,12 @@ class AppPager(context: Context, private val ui: Ui, private val open: (AppEntry
     fun setApps(next: List<AppEntry>) {
         if (next == apps && childCount == next.size) return
         apps = next
-        while (childCount > next.size) removeViewAt(childCount - 1)
+        while (childCount > next.size) {
+            spare += getChildAt(childCount - 1) as LinearLayout
+            removeViewAt(childCount - 1)
+        }
         for (index in next.indices) {
-            val cell = (getChildAt(index) as? LinearLayout) ?: cell().also { addView(it) }
+            val cell = (getChildAt(index) as? LinearLayout) ?: (spare.removeLastOrNull() ?: cell()).also { addView(it) }
             val entry = next[index]
             if (cell.tag === entry) continue
             cell.tag = entry
@@ -251,8 +257,8 @@ class AppPager(context: Context, private val ui: Ui, private val open: (AppEntry
 
     private companion object {
         /** Above and below what is in a cell, and all of it: the icon, its name and the space between. */
-        const val AIR = 4
-        const val CELL = 100
+        const val AIR = 6
+        const val CELL = 103
         const val WIDEST = 128
         const val LEAST = 2
 
@@ -262,7 +268,7 @@ class AppPager(context: Context, private val ui: Ui, private val open: (AppEntry
     }
 }
 
-/** The dots under the pages; a click on one goes there. */
+/** The dots under the pages; a click on one goes there, one beside them to the next page on that side. */
 @SuppressLint("ViewConstructor")
 class PageStrip(context: Context, private val ui: Ui, private val turn: (Int) -> Unit) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -290,12 +296,14 @@ class PageStrip(context: Context, private val ui: Ui, private val turn: (Int) ->
         val step = ui.dp(STEP).toFloat()
         val r = ui.dp(3.5f).toFloat()
         val left = (width - step * (pages - 1)) / 2
+        // It reaches up to the names of the last row, so as to be hit more easily; the dots keep away from them.
+        val y = height - ui.dp(LOW).toFloat()
         for (i in 0 until pages) {
             // The one in view is drawn out; on the way the length wanders to the next.
             val near = (1f - abs(place - i)).coerceIn(0f, 1f)
             val x = left + step * i
             paint.color = Toggle.blend(ui.p.TEXT_FAINT, ui.p.TEXT, near)
-            canvas.drawRoundRect(x - r - r * near, height / 2f - r, x + r + r * near, height / 2f + r, r, r, paint)
+            canvas.drawRoundRect(x - r - r * near, y - r, x + r + r * near, y + r, r, r, paint)
         }
     }
 
@@ -304,12 +312,16 @@ class PageStrip(context: Context, private val ui: Ui, private val turn: (Int) ->
         if (pages < 2) return false
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             val step = ui.dp(STEP).toFloat()
-            turn(((event.x - (width - step * (pages - 1)) / 2) / step).roundToInt().coerceIn(0, pages - 1))
+            val at = (event.x - (width - step * (pages - 1)) / 2) / step
+            val now = place.roundToInt()
+            val meant = at.roundToInt()
+            turn((if (meant in 0 until pages && meant != now) meant else if (at > now) now + 1 else now - 1).coerceIn(0, pages - 1))
         }
         return true
     }
 
     private companion object {
         const val STEP = 18
+        const val LOW = 18
     }
 }

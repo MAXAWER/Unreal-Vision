@@ -1,8 +1,12 @@
 package com.unrealvision.shell
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -39,13 +43,14 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     private val size = LevelSlider(ui, R.drawable.uv_size, "Размер", SizeStep.entries.map { scale.place(it.factor) }.toFloatArray()) { place, done ->
         setSize(place, done)
     }
-    private val light = LevelSlider(ui, R.drawable.uv_sun, "Яркость") { place, _ ->
+    private val light = LevelSlider(ui, R.drawable.uv_sun, "Яркость") { place, done ->
         VisionSession.setGlassesBrightness(place)
-        place
+        // Let go, it comes to rest at the step there really is.
+        if (done) VisionSession.glassesBrightness ?: place else place
     }
-    private val sound = LevelSlider(ui, R.drawable.uv_sound, "Звук") { place, _ ->
+    private val sound = LevelSlider(ui, R.drawable.uv_sound, "Звук") { place, done ->
         setVolume(place)
-        place
+        if (done) volume else place
     }
 
     private val screens = StateTile(context, ui, "Экраны") { VisionSession.openHome(HomeView.Tab.SCREENS) }
@@ -106,13 +111,21 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     /** The phone's screen, the glasses' light and what leads change without the desktop changing. */
     private val changed: () -> Unit = { if ((parent as? View)?.alpha != 0f) refresh() }
 
+    /** The phone's keys, the keyboard or a voice made it louder. */
+    private val louder = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = sound.show(volume)
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         VisionSession.addListener(changed)
+        val volume = IntentFilter(VOLUME_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(louder, volume, Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(louder, volume)
     }
 
     override fun onDetachedFromWindow() {
         VisionSession.removeListener(changed)
+        context.unregisterReceiver(louder)
         super.onDetachedFromWindow()
     }
 
@@ -131,15 +144,16 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
         val brightness = VisionSession.glassesBrightness
         light.known = brightness != null
         light.show(brightness ?: 0f)
-        audio?.let {
-            val top = it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            sound.show(it.getStreamVolume(AudioManager.STREAM_MUSIC) / top.toFloat())
-        }
+        sound.show(volume)
         screens.show(R.drawable.uv_displays, VisionSession.windows.desk.preset?.title ?: "По-своему")
         showControl()
         depth.show(R.drawable.uv_cube, if (prefs.stereoDepth) "Включён" else "Выключен", lit = prefs.stereoDepth)
         if (VisionSession.screenOff) phone.show(R.drawable.uv_phone, "Включить\nтелефон") else phone.show(R.drawable.uv_phone_off, "Погасить\nтелефон")
     }
+
+    /** 0..1, in the phone's own steps. */
+    private val volume: Float
+        get() = audio?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC) / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).toFloat() } ?: 0f
 
     private fun nameOf(factor: Float): String = when (SizeStep.of(factor)) {
         SizeStep.COMPACT -> "Компактный"
@@ -163,17 +177,24 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
         try {
             manager.setStreamVolume(AudioManager.STREAM_MUSIC, (place * top).roundToInt(), 0)
         } catch (e: SecurityException) {
-            // «Не беспокоить» may forbid it; the slider goes back at the next refresh.
+            // «Не беспокоить» may forbid it; let go, the slider goes back.
         }
     }
 
-    /** A click here was answered: until the panel is opened again it shows what was chosen, not whose click it was. */
-    private var chosen = false
+    /** Who clicked here last: what was chosen with it is shown, not whose click it was, until another one takes over. */
+    private var clicked: PointerArbiter.Source? = null
+    private var shownHand: PointerArbiter.Source? = null
+
+    /** The pointer moves: another hand may lead now. */
+    fun onPointer() {
+        if (VisionSession.pointedBy != shownHand) showControl()
+    }
 
     /** Which hand leads now. */
     private fun showControl() {
-        if ((parent as? View)?.alpha == 0f) chosen = false
-        val hand = VisionSession.pointedBy.takeIf { !chosen }
+        shownHand = VisionSession.pointedBy
+        if (clicked != shownHand || (parent as? View)?.alpha == 0f) clicked = null
+        val hand = shownHand.takeIf { clicked == null }
         when {
             hand == PointerArbiter.Source.MOUSE -> control.show(R.drawable.uv_mouse, "Мышь")
             hand == PointerArbiter.Source.GAMEPAD -> control.show(R.drawable.uv_gamepad, "Геймпад")
@@ -185,7 +206,7 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
 
     /** What the phone is for, one after the other; a mouse or a gamepad works beside any of them. */
     private fun nextControl() {
-        chosen = true
+        clicked = VisionSession.pointedBy
         prefs.controlMode = when (prefs.controlMode) {
             ControlMode.TOUCHPAD -> ControlMode.AIR_MOUSE
             ControlMode.AIR_MOUSE -> ControlMode.HEAD
@@ -197,6 +218,9 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     private companion object {
         const val LEVELS = 224
         const val REST = 564
+
+        /** Sent by the system alone. */
+        const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
 
         /** Together with the round buttons and the gap between them as high as three sliders and their gaps. */
         const val TILE = 80

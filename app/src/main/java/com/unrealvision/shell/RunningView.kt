@@ -29,6 +29,8 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
     private val empty = EmptyState(context, ui)
     private val all = ui.button("Закрыть все", size = D.SMALL) { closing.click() }
     private val closing: SecondClick = SecondClick(all, { asks ->
+        // It stays under the pointer that is to press it again.
+        all.minWidth = if (asks) all.width else 0
         all.say(if (asks) "Точно?" else "Закрыть все")
         all.setTextColor(if (asks) ui.p.DANGER else ui.p.TEXT)
     }) { VisionSession.windows.closeAll() }
@@ -38,10 +40,10 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
         column.clipChildren = false
         val head = ui.row()
         head.addView(open.title, ui.lp(0, Ui.WRAP, 1f))
-        all.minimumHeight = ui.dp(D.HIT)
+        all.minimumHeight = ui.dp(D.ACTION)
         ui.pad(all, D.EDGE, 0)
         head.addView(all)
-        head.minimumHeight = ui.dp(D.HIT)
+        head.minimumHeight = ui.dp(D.ACTION)
         head.clipChildren = false
         column.addView(head, ui.lp(Ui.MATCH, bottom = D.GAP))
         column.addView(open.cards, ui.lp(Ui.MATCH))
@@ -150,7 +152,7 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
 
     private fun whereIs(window: VdWindow, front: Boolean, screens: List<DeskScreen>): String = when {
         window.minimized -> "Свёрнуто"
-        window.phase == WindowPhase.FAILED -> "Закрылось"
+        window.phase == WindowPhase.FAILED -> "Не открылось"
         window.phase == WindowPhase.ELSEWHERE -> "Открыто на телефоне"
         front -> "Перед вами"
         window.pinned -> "Закреплено в углу"

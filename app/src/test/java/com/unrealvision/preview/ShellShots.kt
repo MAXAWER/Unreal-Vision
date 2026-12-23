@@ -48,6 +48,38 @@ class ShellShots : Stage() {
         VisionSession.desktop.openWindowMenu(window("browser"))
     }
 
+    /** The middle one of a row of three, the pointer on what makes it larger. */
+    @Test
+    fun menuOfScreenThree() = glasses("s-menu-of-three", listOf("notes", "browser", "photos"), Scenery.DUSK, DeskPreset.THREE, late = {
+        val before = VisionSession.windows.desk.screens.sortedBy { it.yaw }
+        click(it, "Больше")
+        val after = VisionSession.windows.desk.screens.sortedBy { it.yaw }
+        check(after[1].zoom > 1.1 && after[1].yaw == before[1].yaw && after[2].yaw > before[2].yaw && after[0].yaw < before[0].yaw) { "$after" }
+    }) {
+        VisionSession.desktop.openScreenMenu(VisionSession.windows.desk.screens.sortedBy { it.yaw }[1].id)
+    }
+
+    /** «Очень крупные» buttons, and more windows than the dock has room for. */
+    private fun large(name: String, open: List<String>, setup: () -> Unit) {
+        glasses(name, open, Scenery.DUSK) {
+            VisionSession.prefs.uiScale = 1.4f
+            setup()
+        }
+        VisionSession.prefs.uiScale = 1f
+    }
+
+    @Test
+    fun largeControls() = large("s-large-controls", listOf("notes", "youtube")) { VisionSession.desktop.toggleControls() }
+
+    @Test
+    fun largeMenu() = large("s-large-menu", listOf("notes", "youtube")) { VisionSession.desktop.openWindowMenu(window("notes")) }
+
+    @Test
+    fun largeHome() = large("s-large-home", listOf("notes", "youtube")) { VisionSession.desktop.showHome(true) }
+
+    @Test
+    fun crowd() = glasses("s-crowd", apps.filter { it.id != "calendar" }.take(20).map { it.id }, Scenery.NIGHT) { VisionSession.desktop.showHome(true) }
+
     /** What 3D leads to, halfway there and then there. */
     private fun video(ms: Long) = glasses("s-menu-3d-$ms", listOf("notes", "youtube", "code"), Scenery.DUSK, late = {
         click(it, "3D", ms)

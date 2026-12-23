@@ -33,6 +33,7 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
     /** Brings the app back; not there while it comes by itself. */
     private val button = ui.button("") { act() }
     private var shown: WindowPhase? = null
+    private var symbol: Any? = null
 
     init {
         setBackgroundColor(BODY)
@@ -64,13 +65,17 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
 
     fun sync() {
         val image = window.packageName?.let { AppRepository.find(it)?.icon }
-        if (image != null) icon.setImageBitmap(image) else icon.setImageDrawable(ui.glyph(R.drawable.uv_window, Palette.TEXT_DIM, D.TILE_ICON))
+        val next = image ?: R.drawable.uv_window
+        if (symbol != next) {
+            symbol = next
+            if (image != null) icon.setImageBitmap(image) else icon.setImageDrawable(ui.glyph(R.drawable.uv_window, Palette.TEXT_DIM, D.TILE_ICON))
+        }
         val phase = window.phase
         val hosting = VisionSession.windows.hosting
         val says = when (phase) {
             WindowPhase.LIVE, WindowPhase.STARTING -> "Открывается…"
             WindowPhase.ASLEEP -> if (hosting) "Ждёт вас" else "Ждёт доступа"
-            WindowPhase.FAILED -> "Закрылось"
+            WindowPhase.FAILED -> "Не открылось"
             WindowPhase.ELSEWHERE -> "Открыто на телефоне"
             WindowPhase.GONE -> "Удалено с телефона"
         }
@@ -81,7 +86,7 @@ class WindowCover(context: Context, private val ui: Ui, private val window: VdWi
         button.text = when (phase) {
             WindowPhase.LIVE, WindowPhase.STARTING -> ""
             WindowPhase.ASLEEP -> "Открыть"
-            WindowPhase.FAILED -> "Открыть снова"
+            WindowPhase.FAILED -> "Ещё раз"
             WindowPhase.ELSEWHERE -> "Перенести сюда"
             WindowPhase.GONE -> "Убрать окно"
         }

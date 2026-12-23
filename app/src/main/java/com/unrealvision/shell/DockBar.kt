@@ -131,8 +131,12 @@ class DockBar(context: Context, private val ui: Ui) : FrameLayout(context) {
         overview.alpha = if (open.size > 1) 1f else 0.35f
         overview.isEnabled = open.size > 1
 
+        val kept = names.mapNotNull { AppRepository.find(it) }
+        // Where there is no room for all it shows the ones opened last; the rest is among all the windows.
+        val places = ((VisionSession.windows.displaySize.width / ui.density).toInt() - BESIDE) / CELL
+        val rest = others.takeLast((places - kept.size).coerceAtLeast(1))
         val row = ArrayList<DockItem>()
-        for (entry in names.mapNotNull { AppRepository.find(it) }) {
+        for (entry in kept) {
             val window = open.firstOrNull { it.packageName == entry.packageName }
             row += item(entry.packageName).also {
                 it.show(entry.label, entry.icon, R.drawable.uv_window, window, window != null && window === focused && !homeShown) {
@@ -140,7 +144,7 @@ class DockBar(context: Context, private val ui: Ui) : FrameLayout(context) {
                 }
             }
         }
-        for (window in others) {
+        for (window in rest) {
             val icon = window.packageName?.let { AppRepository.find(it)?.icon }
             row += item(window.key).also {
                 it.show(window.title.ifEmpty { "Окно" }, icon, if (window.remote) R.drawable.uv_computer else R.drawable.uv_window, window, window === focused && !homeShown) {
@@ -255,5 +259,8 @@ class DockBar(context: Context, private val ui: Ui) : FrameLayout(context) {
 
     private companion object {
         const val CELL = 52
+
+        /** What else is on the bar, and the air beside it, dp. */
+        const val BESIDE = 330
     }
 }
