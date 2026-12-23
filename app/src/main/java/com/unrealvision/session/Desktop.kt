@@ -161,10 +161,11 @@ class Desktop(
     fun onPointerMoved() {
         if (!host.inScene || held != null) return
         val key = pointer.key
-        if (key == overKey) return
-        overKey = key
-        // Without the head to turn the view, it goes where the pointer goes.
-        if (!space.stabilizing && key >= Desk.SCREENS) showInView(pointer.plane)
+        if (key != overKey) {
+            overKey = key
+            // Without the head to turn the view, it goes where the pointer goes.
+            if (!space.stabilizing && key >= Desk.SCREENS) showInView(pointer.plane)
+        }
         val hide = dockShouldHide()
         if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
     }
@@ -314,9 +315,12 @@ class Desktop(
         if (shell.home || shell.overview || shell.panel) return false
         val window = windows.focused ?: return false
         if (window.screen != 0 || !window.fills) return false
-        // At the lower edge of the view the dock is called back.
+        if (pointer.key == Desk.DOCK) return false
+        if (pointer.plane != window.slot) return true
+        // Below where it would be the dock is called back, and it stays until the pointer is above it.
         val dock = windows.space.rect(windows.shellPlane(Desk.DOCK))
-        return pointer.key != Desk.DOCK && !(pointer.plane == window.slot && pointer.y > window.bounds.bottom - dock.height / 3)
+        val reach = desk.metrics.margin + if (shell.dockHidden) 0 else dock.height
+        return pointer.y < window.bounds.bottom - desk.metrics.handle - reach / windows.space.planes[window.slot].scale
     }
 
     // ------------------------------------------------------------ turning
