@@ -1,5 +1,7 @@
 package com.unrealvision.preview
 
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
@@ -118,12 +120,14 @@ class SettingsShots : Stage() {
     @Test fun connected() {
         connect(connected)
         set("active", true)
+        set("glassesDisplay", RuntimeEnvironment.getApplication().getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
         val arbiter = VisionSession::class.java.getDeclaredField("arbiter").also { it.isAccessible = true }.get(VisionSession) as PointerArbiter
         arbiter.moved(PointerArbiter.Source.MOUSE, 1)
         InputDevices::class.java.getDeclaredField("live").also { it.isAccessible = true }.set(VisionSession.devices, true)
         page("s-connected", SettingsPage.CONTROL)
         InputDevices::class.java.getDeclaredField("live").also { it.isAccessible = true }.set(VisionSession.devices, false)
         set("active", false)
+        set("glassesDisplay", null)
         connect(emptyList())
     }
 
@@ -179,7 +183,9 @@ class SettingsShots : Stage() {
 
     // ---- the glasses
 
-    private fun panel(name: String, page: SettingsPage, scenery: Scenery = Scenery.ROOM, act: (SettingsPanel) -> Unit = {}) = glasses(name, scenery = scenery) { scene ->
+    private fun panel(
+        name: String, page: SettingsPage, scenery: Scenery = Scenery.ROOM, open: List<String> = emptyList(), act: (SettingsPanel) -> Unit = {},
+    ) = glasses(name, open, scenery) { scene ->
         VisionSession.openHome(HomeView.Tab.SETTINGS)
         idle(600)
         val panel = all(scene).first { it is SettingsPanel } as SettingsPanel
@@ -193,6 +199,12 @@ class SettingsShots : Stage() {
     @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassView() = panel("g-view", SettingsPage.VIEW)
 
     @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassViewDusk() = panel("g-view-dusk", SettingsPage.VIEW, Scenery.DUSK)
+
+    /** Before a white page and in bright surroundings, where the least is to be read. */
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassWhite() = panel("g-white", SettingsPage.VIEW, Scenery.STUDIO, listOf("notes", "browser", "mail"))
+
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassWhiteRows() =
+        panel("g-white-rows", SettingsPage.MORE, Scenery.STUDIO, listOf("notes", "browser", "mail"))
 
     @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassDesk() = panel("g-desk", SettingsPage.DESK)
 
