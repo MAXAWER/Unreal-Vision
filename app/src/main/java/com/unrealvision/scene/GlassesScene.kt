@@ -186,7 +186,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
             message.background = ui.glass(D.PLATE)
             message.gravity = Gravity.CENTER
             message.setPadding(ui.dp(D.GUTTER), ui.dp(D.INSET), ui.dp(D.GUTTER), ui.dp(D.INSET))
-            snapView.background = ui.rounded(SNAP_FILL, D.CUT, SNAP_EDGE, 1.5f)
+            snapView.background = ui.rounded(SNAP_FILL, D.CUT, SNAP_EDGE, 2.5f)
         }
         message.maxWidth = controller.displaySize.width * 7 / 10
         val room = controller.planeRect(controller.shellPlane(Desk.HOME))
@@ -655,8 +655,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
 
         /** The surroundings are far away: they turn less than the desktop does. */
         const val SCENERY_TURN = 0.35
-        const val SNAP_FILL = 0x33FFFFFF
-        const val SNAP_EDGE = 0x99FFFFFF.toInt()
+        /** Tinted, not white: it has to be seen before a white page as well as before the night. */
+        const val SNAP_FILL = 0x4D6DB1FF
+        const val SNAP_EDGE = 0xE66DB1FF.toInt()
 
         // How much of the scene is painted; the first three are the glass's levels.
         const val WITH_WINDOWS = 1

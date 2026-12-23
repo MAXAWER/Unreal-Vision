@@ -278,9 +278,10 @@ class Shots : Stage() {
         idle(50)
         engine.primaryDown()
         idle(50)
-        val to = desk.screens.minBy { it.yaw }.let { desk.layout.heading(desk.planeOf(it), desk.screenRect(it).right - 10f, desk.screenRect(it).centerY.toFloat()) }
         repeat(200) {
             val now = VisionSession.windows.pointer.heading
+            // The view turns along with what is carried, and the screen's edge comes nearer.
+            val to = desk.screens.minBy { it.yaw }.let { desk.layout.heading(desk.planeOf(it), desk.screenRect(it).right - 10f, desk.screenRect(it).centerY.toFloat()) }
             val dx = ((to.around - now.around) * desk.layout.focal).toFloat().coerceIn(-30f, 30f)
             val dy = ((now.rise - to.rise) * desk.layout.focal).toFloat().coerceIn(-30f, 30f)
             engine.moveBy(dx, dy)
