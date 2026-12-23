@@ -62,7 +62,9 @@ internal val viewSettings = listOf(
         form.toggle("Объём", { prefs.stereoDepth }, "Каждому глазу своя картинка. До 90 Гц.") { prefs.stereoDepth = it }
     },
     Setting(SettingsPage.VIEW, "Наклоны головы", "камера лицо наклониться приблизиться движение 6dof подойти") {
-        form.toggle("Наклоны головы", { prefs.followHead && ui.context.permitted(Manifest.permission.CAMERA) }, { VisionSession.headState ?: HEAD_HINT }) { on ->
+        form.toggle("Наклоны головы", { prefs.followHead && ui.context.permitted(Manifest.permission.CAMERA) }, {
+            if (prefs.stabilization == Stabilization.OFF) "Окна «Перед глазами» на наклон не отвечают." else VisionSession.headState ?: HEAD_HINT
+        }) { on ->
             if (on) allowed(Manifest.permission.CAMERA) { prefs.followHead = true } else prefs.followHead = false
         }
     },

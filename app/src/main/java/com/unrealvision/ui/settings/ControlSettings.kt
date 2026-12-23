@@ -40,8 +40,8 @@ private val WAYS = listOf(
     },
     Way(SettingsPage.HEAD, PointerArbiter.Source.HEAD, { VisionSession.headTracked }) {
         when {
-            !VisionSession.headTracked -> "Нет связи с очками"
             !headWhenAway && controlMode != ControlMode.HEAD -> "Выключена"
+            !VisionSession.headTracked -> "Нет связи с очками"
             else -> "Готова"
         }
     },
@@ -121,8 +121,8 @@ private val SHORTCUTS = listOf(
         listOf("Alt", "Tab") to "Другое окно",
         listOf("Win", "Tab") to "Все окна",
         listOf("Win", "← →") to "Половина экрана",
-        listOf("Win", "↑") to "Весь экран",
-        listOf("Win", "↓") to "Обычный размер",
+        listOf("Win", "↑") to "Вверх, на весь экран",
+        listOf("Win", "↓") to "Вниз, обычный размер",
         listOf("Win", "+", "−") to "Крупнее и мельче",
         listOf("Win", "Shift", "← →") to "На соседний экран",
         listOf("Win", "Q") to "Закрыть окно",
@@ -238,7 +238,7 @@ internal val controlSettings = listOf(
             listOf(
                 Triple("Сами", "Управляют, пока нет мыши, геймпада и тачпада. Иначе — яркость.", GlassesButtons.AUTO),
                 Triple("Яркость", "Светлее и темнее, как всегда.", GlassesButtons.BRIGHTNESS),
-                Triple("Управляют", "Плюс — нажать, минус — назад, оба — всё по центру.", GlassesButtons.CONTROL),
+                Triple("Управляют", "Плюс — нажать, минус — назад, минус сразу после плюса — по центру.", GlassesButtons.CONTROL),
             ),
             { prefs.glassesButtons },
         ) { prefs.glassesButtons = it }
@@ -252,8 +252,8 @@ internal val controlSettings = listOf(
     Setting(SettingsPage.VOICE, "") {
         form.heading("Как попросить")
         form.keys(listOf("Win", "H"), "На клавиатуре")
-        form.keys(listOf("Правый стик"), "На геймпаде (держать)")
-        form.keys(listOf("Наклон к плечу"), "Головой (подержать)")
+        form.keys(listOf("Правый стик"), "На геймпаде: нажать и держать")
+        form.keys(listOf("Наклон к плечу"), "Головой: подержать")
         form.heading("Что можно сказать")
         for ((said, done) in SAYINGS) form.readout("«$said»") { done }
     },
@@ -263,7 +263,7 @@ internal val controlSettings = listOf(
 private val SAYINGS = listOf(
     "Открой Музыку" to "Приложение",
     "Окно вправо" to "Половина экрана",
-    "Крупнее" to "Окно больше",
+    "Сверни" to "Окно в док",
     "Листай вниз" to "Прокрутка",
     "Напиши привет" to "Текст в поле",
 )
