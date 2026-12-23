@@ -634,7 +634,7 @@ class Desktop(
         when {
             h.grip == Grip.MOVE -> {
                 windows.change(commit = false) {
-                    if (window.screen != 0) {
+                    if (window.screen != 0 || window.fills) {
                         val (x, y) = lift(window, pointer.x, pointer.y)
                         val frame = layout.rect(window.slot)
                         h.px = x - frame.left

@@ -487,6 +487,36 @@ class DeskTest {
     }
 
     @Test
+    fun `one that fills the view shrinks under the pointer when it is taken`() {
+        for (seen in listOf(0.5, 1.0, 2.0)) {
+            val desk = desk()
+            desk.metrics = desk.metrics.copy(seen = seen)
+            val window = desk.open()
+            desk.toggleFill(window)
+            val x = window.bounds.left + 300f
+            val y = window.bounds.bottom - 20f
+            val held = desk.layout.heading(window.slot, x, y)
+            val (nextX, nextY) = desk.lift(window, x, y)
+            assertFalse(window.fills)
+            assertEquals(1392, window.width)
+            assertEquals("still held by its bar", window.bounds.bottom - 20f, nextY, 0.5f)
+            val now = desk.layout.heading(window.slot, nextX, nextY)
+            assertEquals(held.around, now.around, 1e-3)
+            assertEquals(held.rise, now.rise, 1e-3)
+        }
+    }
+
+    @Test
+    fun `room is found beside one that fills the view, however small things are seen`() {
+        val desk = desk()
+        desk.metrics = desk.metrics.copy(seen = 0.5)
+        val full = desk.open()
+        desk.toggleFill(full)
+        val next = desk.open()
+        assertTrue(abs(desk.layout.relativeYaw(full.slot) - desk.layout.relativeYaw(next.slot)) > desk.layout.halfWidth(full.slot) + desk.layout.halfWidth(next.slot))
+    }
+
+    @Test
     fun `a window brought to the top stays where it is on the canvas`() {
         val desk = desk()
         val windows = List(5) { desk.open() }
