@@ -34,6 +34,16 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
     val landscape = phone && (config.screenWidthDp >= Design.WIDE ||
         (config.screenHeightDp < Design.LOW && config.screenWidthDp > config.screenHeightDp))
     val short = phone && config.screenHeightDp < Design.LOW
+
+    /** The levels of type: of a page, of a part of it, of a row, and of the word beside or below it. */
+    val titleSize = if (phone) Design.TITLE else 28f
+    val headSize = if (phone) Design.HEAD else 20f
+    val rowSize = Design.LEAD
+    val noteSize = if (phone) Design.CAPTION else Design.SMALL
+
+    /** The least height of anything to be hit: a finger is surer than a pointer in the air. */
+    val target = if (phone) 48 else 52
+
     fun dp(value: Float): Int = (value * density + 0.5f).toInt()
     fun dp(value: Int): Int = dp(value.toFloat())
     fun sp(value: Float): Float = if (phone) TypedValue.applyDimension(
@@ -105,7 +115,8 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
     fun action(v: View, click: () -> Unit) {
         v.isFocusable = true
         v.minimumWidth = dp(Design.HIT)
-        v.minimumHeight = dp(Design.HIT)
+        // What was made higher on purpose stays so.
+        v.minimumHeight = maxOf(v.minimumHeight, dp(Design.HIT))
         v.setOnClickListener { feedback(it); click() }
         v.accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -156,6 +167,13 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
         it.scaleType = android.widget.ImageView.ScaleType.CENTER
         it.background = rounded(tint, 8f)
         it.setImageDrawable(glyph(icon, Palette.WHITE, 18))
+    }
+
+    /** The symbol of a topic, in the accent on a soft patch of it. */
+    fun emblem(icon: Int): android.widget.ImageView = android.widget.ImageView(context).also {
+        it.scaleType = android.widget.ImageView.ScaleType.CENTER
+        it.background = rounded((p.ACCENT and 0xFFFFFF) or 0x24000000, 12f)
+        it.setImageDrawable(glyph(icon, p.ACCENT, 20))
     }
 
     fun chip(text: CharSequence, selected: Boolean, size: Float = Design.SMALL, onClick: () -> Unit): TextView {

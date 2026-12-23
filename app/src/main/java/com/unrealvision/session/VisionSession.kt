@@ -893,6 +893,14 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** True when the head is meant to point but the glasses' sensor is not heard. */
     val headPointerWaiting: Boolean get() = active && prefs.controlMode == ControlMode.HEAD && !headTracked
 
+    /** What leads the pointer now; null while nothing does. */
+    val pointedBy: PointerArbiter.Source?
+        get() = when {
+            !active -> null
+            head.pointing -> PointerArbiter.Source.HEAD
+            else -> arbiter.last.takeIf { it != PointerArbiter.Source.HEAD }
+        }
+
     /** How following the head with the phone's camera is going, in the user's words; null when there is nothing to say. */
     val headState: String? get() = if (::app.isInitialized) follower.text else null
 
@@ -1058,7 +1066,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         val current = prefs.video3d
         if (current == Video3d.OFF) {
             prefs.video3d = lastVideo3d
-            showMessage("3D-видео: каждый глаз видит свою половину. Формат и смена глаз — в настройках, раздел «3D-видео».")
+            showMessage("3D-видео: каждый глаз видит свою половину.")
         } else {
             lastVideo3d = current
             prefs.video3d = Video3d.OFF

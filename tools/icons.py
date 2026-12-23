@@ -26,7 +26,7 @@ ICONS = {
     "uv_sliders": ("bold", "sliders-horizontal"), "uv_sun": ("fill", "sun"),
     "uv_night": ("fill", "moon-stars"), "uv_computer": ("fill", "desktop"),
     "uv_headset": ("fill", "virtual-reality"), "uv_film": ("fill", "film-slate"),
-    "uv_walk": ("fill", "person-simple-walk"), "uv_pin": ("fill", "push-pin"),
+    "uv_pin": ("fill", "push-pin"),
     "uv_pause": ("fill", "pause"), "uv_sound": ("fill", "speaker-high"),
     "uv_sound_low": ("fill", "speaker-low"), "uv_battery": ("fill", "battery-full"),
     "uv_battery_mid": ("fill", "battery-medium"), "uv_battery_low": ("fill", "battery-low"),
@@ -37,7 +37,7 @@ ICONS = {
     "uv_phone": ("fill", "device-mobile"), "uv_phone_off": ("fill", "device-mobile-slash"),
     "uv_mouse": ("fill", "mouse-simple"), "uv_move": ("bold", "arrows-out-cardinal"),
     "uv_window": ("fill", "app-window"), "uv_split": ("fill", "square-split-horizontal"),
-    "uv_pip": ("fill", "picture-in-picture"), "uv_ruler": ("fill", "ruler"),
+    "uv_pip": ("fill", "picture-in-picture"),
     "uv_link": ("bold", "link"), "uv_shield": ("fill", "shield-check"),
     "uv_folder": ("fill", "folder-open"), "uv_reset": ("bold", "arrow-counter-clockwise"),
     "uv_corners": ("bold", "corners-out"), "uv_contrast": ("fill", "circle-half"),
@@ -45,6 +45,7 @@ ICONS = {
     "uv_one": ("fill", "number-circle-one"), "uv_two": ("fill", "number-circle-two"),
     "uv_three": ("fill", "number-circle-three"), "uv_four": ("fill", "number-circle-four"),
     "uv_rewind": ("fill", "rewind"), "uv_ahead": ("fill", "fast-forward"),
+    "uv_gamepad": ("fill", "game-controller"), "uv_voice": ("fill", "microphone"), "uv_head": ("fill", "user"),
 }
 
 HEAD = """<?xml version="1.0" encoding="utf-8"?>

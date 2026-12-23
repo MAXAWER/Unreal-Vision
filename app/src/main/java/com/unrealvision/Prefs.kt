@@ -6,6 +6,8 @@ import android.content.SharedPreferences
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.layout.Video3d
 import com.unrealvision.core.tracking.ViewGeometry
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
@@ -73,6 +75,9 @@ class Prefs(context: Context) {
     private val listeners = ArrayList<() -> Unit>()
     private var batchDepth = 0
     private var changedInBatch = false
+
+    /** The keys of what the user chooses: [reset] forgets them, and nothing else. */
+    private val choices = HashSet<String>()
 
     init {
         migrate()
@@ -190,11 +195,10 @@ class Prefs(context: Context) {
     var pcAudio: Boolean by boolPref("pc_audio", true)
 
     /** The PC connected to last, by its host id. */
-    var pcLastHost: String by stringPref("pc_last_host", "")
+    var pcLastHost: String by stringPref("pc_last_host", "", chosen = false)
 
     // Pointer
     var controlMode: ControlMode by enumPref("control_mode", ControlMode.TOUCHPAD)
-    var pointerStyle: PointerStyle by enumPref("pointer_style", PointerStyle.TOUCH)
     var touchpadSensitivity: Float by floatPref("touchpad_sensitivity", 1f)
     var touchpadAcceleration: Float by floatPref("touchpad_acceleration", 1f)
     var scrollSpeed: Float by floatPref("scroll_speed", 1f)
@@ -217,8 +221,6 @@ class Prefs(context: Context) {
     var gyroRollCompensation: Boolean by boolPref("gyro_roll_compensation", true)
 
     // Hands-free control
-    var headPointerGain: Float by floatPref("head_pointer_gain", 1.6f)
-    var dwellClick: Boolean by boolPref("dwell_click", true)
     var dwellMs: Int by intPref("dwell_ms", 900)
     var dockMode: DockMode by enumPref("dock_mode", DockMode.AUTO)
     var pocketLock: Boolean by boolPref("pocket_lock", true)
@@ -237,7 +239,7 @@ class Prefs(context: Context) {
     var touchpadWhileScreenOff: Boolean by boolPref("touchpad_while_screen_off", true)
     var volumeKeysAsButtons: Boolean by boolPref("volume_keys_as_buttons", false)
     var uiScale: Float by floatPref("ui_scale", 1f)
-    var screenOffHintSeen: Boolean by boolPref("screen_off_hint_seen", false)
+    var screenOffHintSeen: Boolean by boolPref("screen_off_hint_seen", false, chosen = false)
 
     /**
      * Not a setting: remembers that the glasses' density is overridden right now, so the override
@@ -282,10 +284,10 @@ class Prefs(context: Context) {
     var notices: Boolean by boolPref("notices", false)
 
     /** Not a setting: the screens to set up while no desktop has been kept yet. */
-    var firstScreens: DeskPreset by enumPref("first_screens", DeskPreset.ONE)
+    var firstScreens: DeskPreset by enumPref("first_screens", DeskPreset.ONE, chosen = false)
 
     /** Not a setting: the user has been shown the choice of screens. */
-    var screensOffered: Boolean by boolPref("screens_offered", false)
+    var screensOffered: Boolean by boolPref("screens_offered", false, chosen = false)
 
     /** Not a setting: a session was running and was not ended by the user. */
     var sessionWanted: Boolean
@@ -298,7 +300,8 @@ class Prefs(context: Context) {
      * Settings written by an older version that a newer one replaces, once.
      * 7 (0.6.0): direct mode and the single screen give way to the desktop in space.
      * 8 (0.7.0): one desktop instead of six modes. Monitors become its screens, the size of the
-     * picture becomes the size of the windows, and their distance a thing of its own.
+     * picture becomes the size of the windows, and their distance a thing of its own. What can no
+     * longer be chosen is forgotten, so that nothing odd lives on where nobody can see it.
      */
     private fun migrate() {
         val version = store.getInt("defaults_version", 0)
@@ -327,7 +330,19 @@ class Prefs(context: Context) {
             val size = ViewGeometry.sizeFactor(diagonal.toFloat(), distance / 100f, store.getInt("glasses_fov", 46).toFloat()).toFloat()
             if (diagonal != DEFAULT_DIAGONAL || distance != DEFAULT_DISTANCE_CM) editor.putFloat("window_size", size.coerceIn(MIN_WINDOW_SIZE, MAX_WINDOW_SIZE))
             if (distance != DEFAULT_DISTANCE_CM) editor.putInt("window_distance_cm", distance.coerceIn(70, 400))
+            // The cinema of the VR player keeps them, unless it would be a stamp or a wall.
+            if (size !in 0.6f..2f) editor.remove("screen_diagonal").remove("screen_distance_cm")
+
+            // One speed for everything that moves the cursor, and what the new controls can show.
+            val speed = store.getFloat("touchpad_sensitivity", 1f)
+            val step = CURSOR_SPEEDS.minBy { abs(ln(it / speed)) }
+            editor.putFloat("touchpad_sensitivity", step).putFloat("pointer_speed", step)
+            editor.putInt("stab_smoothing", store.getInt("stab_smoothing", 2).coerceIn(1, 3))
+            editor.putInt("glasses_fov", store.getInt("glasses_fov", 46).coerceIn(40, 56))
         }
+        for (key in RETIRED) editor.remove(key)
+        // Left on by mistake it would turn every 3D video inside out, and its switch has moved.
+        editor.remove("video_3d_swap")
         editor.putInt("defaults_version", DEFAULTS_VERSION).apply()
     }
 
@@ -386,6 +401,17 @@ class Prefs(context: Context) {
         }
     }
 
+    /**
+     * The usual settings again. What is no choice stays: the windows, the dock and its favourites,
+     * the access, the apps known to refuse windows, and everything the app remembers for itself.
+     */
+    fun reset() {
+        val editor = store.edit()
+        for (key in choices) editor.remove(key)
+        editor.apply()
+        changed()
+    }
+
     private fun changed() {
         if (batchDepth > 0) {
             changedInBatch = true
@@ -395,6 +421,10 @@ class Prefs(context: Context) {
     }
 
     private fun intPref(key: String, default: Int) = object : ReadWriteProperty<Prefs, Int> {
+        init {
+            choices += key
+        }
+
         override fun getValue(thisRef: Prefs, property: KProperty<*>): Int = store.getInt(key, default)
 
         override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Int) {
@@ -404,7 +434,11 @@ class Prefs(context: Context) {
         }
     }
 
-    private fun stringPref(key: String, default: String) = object : ReadWriteProperty<Prefs, String> {
+    private fun stringPref(key: String, default: String, chosen: Boolean = true) = object : ReadWriteProperty<Prefs, String> {
+        init {
+            if (chosen) choices += key
+        }
+
         override fun getValue(thisRef: Prefs, property: KProperty<*>): String = store.getString(key, default) ?: default
 
         override fun setValue(thisRef: Prefs, property: KProperty<*>, value: String) {
@@ -415,6 +449,10 @@ class Prefs(context: Context) {
     }
 
     private fun floatPref(key: String, default: Float) = object : ReadWriteProperty<Prefs, Float> {
+        init {
+            choices += key
+        }
+
         override fun getValue(thisRef: Prefs, property: KProperty<*>): Float = store.getFloat(key, default)
 
         override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Float) {
@@ -424,7 +462,11 @@ class Prefs(context: Context) {
         }
     }
 
-    private fun boolPref(key: String, default: Boolean) = object : ReadWriteProperty<Prefs, Boolean> {
+    private fun boolPref(key: String, default: Boolean, chosen: Boolean = true) = object : ReadWriteProperty<Prefs, Boolean> {
+        init {
+            if (chosen) choices += key
+        }
+
         override fun getValue(thisRef: Prefs, property: KProperty<*>): Boolean = store.getBoolean(key, default)
 
         override fun setValue(thisRef: Prefs, property: KProperty<*>, value: Boolean) {
@@ -434,8 +476,12 @@ class Prefs(context: Context) {
         }
     }
 
-    private inline fun <reified T : Enum<T>> enumPref(key: String, default: T) =
+    private inline fun <reified T : Enum<T>> enumPref(key: String, default: T, chosen: Boolean = true) =
         object : ReadWriteProperty<Prefs, T> {
+            init {
+                if (chosen) choices += key
+            }
+
             override fun getValue(thisRef: Prefs, property: KProperty<*>): T {
                 val name = store.getString(key, null) ?: return default
                 return enumValues<T>().firstOrNull { it.name == name } ?: default
@@ -454,6 +500,14 @@ class Prefs(context: Context) {
 
     /** Of a mouse and a gamepad; the touchpad has a speed of its own. */
     var pointerSpeed: Float by floatPref("pointer_speed", 1f)
+
+    /** To the user the cursor has one speed, whatever moves it. One of [CURSOR_SPEEDS]. */
+    var cursorSpeed: Float
+        get() = touchpadSensitivity
+        set(value) = batch {
+            touchpadSensitivity = value
+            pointerSpeed = value
+        }
 
     /** The wheel moves the content the way it turns, as a finger would. */
     var mouseNaturalScroll: Boolean by boolPref("mouse_natural_scroll", false)
@@ -476,5 +530,18 @@ class Prefs(context: Context) {
         const val DEFAULT_WINDOW_DISTANCE_CM = 150
         const val MIN_WINDOW_SIZE = 0.5f
         const val MAX_WINDOW_SIZE = 2f
+
+        /** From slow to fast, in steps that feel alike. */
+        val CURSOR_SPEEDS = listOf(0.6f, 0.8f, 1f, 1.35f, 1.8f)
+
+        /** Written by older versions, read by none any more. */
+        private val RETIRED = listOf(
+            "desktop_arrangement", "desktop_bring_to_front", "desktop_count", "desktop_current", "desktop_gap",
+            "desktop_previous_mode", "desktop_primary", "desktop_rows", "desktop_screens", "desktop_taskbar",
+            "dwell_click", "float_dpi", "float_height", "float_width", "head_pointer_gain",
+            "mono_anchor", "mono_dpi", "mono_eye", "mono_height", "mono_width", "pointer_style",
+            "screen_offset_x", "screen_offset_y", "screen_scale", "split_dpi", "split_ratio", "stab_auto_recenter",
+            "virtual_dpi", "virtual_height", "virtual_width",
+        )
     }
 }
