@@ -26,6 +26,7 @@ import com.unrealvision.scene.VdWindow
 import com.unrealvision.scene.WindowController
 import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppRepository
+import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -154,13 +155,19 @@ class Desktop(
             // Placed, not pushed.
             if (toX != pointer.x || toY != pointer.y) pointer.put(toX, toY)
         } else {
+            val on = pointer.plane
             pointer.push(toX, toY, engine.pressed)
             pushed = true
+            val past = if (shell.dockHidden && !engine.pressed && pointer.plane == on) toY - windows.space.rect(on).bottom else 0f
+            pull = if (past > 0) pull + past else 0f
         }
         out[0] = pointer.x
         out[1] = pointer.y
         return true
     }
+
+    /** How far the pointer was pushed against the lower edge of what it is on, where the dock is that stepped aside. */
+    private var pull = 0f
 
     private var overKey = -1
 
@@ -186,8 +193,7 @@ class Desktop(
             // Without the head to turn the view, it goes where the pointer goes.
             if (!space.stabilizing && key >= Desk.SCREENS) showInView(pointer.plane)
         }
-        val hide = dockShouldHide()
-        if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
+        moveDock()
     }
 
     /** What is wider or higher than the view is seen by pushing the pointer along it, while there is no head to look with. */
@@ -252,7 +258,7 @@ class Desktop(
         val rect = when {
             shell.home -> windows.planeRect(windows.shellPlane(Desk.HOME))
             window != null && window.slot >= 0 -> desk.contentRect(window)
-            else -> desk.screens.minByOrNull { kotlin.math.abs(it.yaw - desk.frontYaw) }?.let { desk.screenRect(it) }
+            else -> desk.screens.minByOrNull { abs(it.yaw - desk.frontYaw) }?.let { desk.screenRect(it) }
                 ?: windows.planeRect(windows.shellPlane(Desk.DOCK))
         }
         pointer.put(rect.centerX.toFloat(), rect.centerY.toFloat())
@@ -281,6 +287,7 @@ class Desktop(
         // What is pressed keeps the pointer, also when the head looks past its edge at something else.
         val beyond = if (engine.pressed && plane != pointer.plane) windows.space.spotSeen(pointer.plane, space.gaze) else null
         if (beyond != null) pointer.push(beyond.first, beyond.second, pressed = true) else pointer.put(plane, x, y)
+        if (shell.dockHidden && desk.callsDock(space.gaze)) windows.shell = shell.copy(dockHidden = false)
         engine.moveTo(pointer.x, pointer.y)
     }
 
@@ -357,18 +364,21 @@ class Desktop(
         if (!pointer.over) pointAtFront()
     }
 
-    /** A window that fills the view has it to itself until the pointer goes for the dock. */
-    private fun dockShouldHide(): Boolean {
-        if (shell.home || shell.overview || shell.panel) return false
-        val window = windows.focused ?: return false
-        if (window.screen != 0 || !window.fills) return false
-        val plane = windows.shellPlane(Desk.DOCK)
-        if (pointer.plane == plane) return false
-        if (pointer.plane != window.slot) return true
-        // Below where it would be the dock is called back, and it stays until the pointer is above it.
-        val dock = windows.space.rect(plane)
-        val reach = desk.metrics.margin + if (shell.dockHidden) 0 else dock.height
-        return pointer.y < window.bounds.bottom - desk.metrics.handle - reach / windows.space.planes[window.slot].scale
+    /**
+     * The dock leaves its place to what reaches down there, a large window or one that fills the
+     * view, until the pointer goes to the lower edge or is pushed against it; then it stays until
+     * the pointer is above it.
+     */
+    private fun dockShouldHide(): Boolean = when {
+        shell.home || shell.overview || shell.panel -> false
+        windows.windows.all { it.minimized } -> false
+        pointer.key == Desk.DOCK && pointer.over -> false
+        else -> desk.dockInTheWay && !desk.callsDock(pointer.heading)
+    }
+
+    private fun moveDock() {
+        val hide = dockShouldHide()
+        if (shell.dockHidden != hide) windows.shell = shell.copy(dockHidden = hide)
     }
 
     // ------------------------------------------------------------ turning
@@ -662,8 +672,20 @@ class Desktop(
         h.changed = true
     }
 
+    /** Which way the dock stood when it was last asked whether it is in the way. */
+    private var dockAt = 0.0
+
     /** Lets what is held follow the pointer; once per frame, [dt] seconds after the last. */
     fun frame(dt: Double = 0.0) {
+        if (pull > DOCK_PULL) {
+            pull = 0f
+            windows.shell = shell.copy(dockHidden = false)
+        }
+        if (abs(desk.shellYaw - dockAt) > DOCK_TURN) {
+            // It went along with the head, and stands before something else now.
+            dockAt = desk.shellYaw
+            moveDock()
+        }
         val h = held ?: return lookAlong()
         if (h.moved && h.grip == Grip.MOVE && !space.stabilizing) turnAlong(h, dt)
         if (!h.changed) return
@@ -682,10 +704,10 @@ class Desktop(
 
     /** Without the head to turn the view, it goes along when something is carried to its edge. */
     private fun turnAlong(h: Held, dt: Double) {
-        val over = kotlin.math.abs(h.aim.around) - halfView * EDGE_SHARE
+        val over = abs(h.aim.around) - halfView * EDGE_SHARE
         if (over <= 0) return
         val turn = kotlin.math.sign(h.aim.around) * (over * EDGE_PULL).coerceAtMost(EDGE_SPEED) * dt
-        if (kotlin.math.abs(desk.frontYaw + turn) > Desk.MAX_YAW) return
+        if (abs(desk.frontYaw + turn) > Desk.MAX_YAW) return
         desk.frontYaw += turn
         // The hand stays where it is seen; the space moves under it.
         h.changed = true
@@ -849,6 +871,12 @@ class Desktop(
         const val EDGE_SHARE = 0.72
         const val EDGE_PULL = 6.0
         const val EDGE_SPEED = 0.9
+
+        /** A push against the lower edge that means the dock and not only what is at that edge, pixels. */
+        const val DOCK_PULL = 60f
+
+        /** After so much of a turn the dock is asked anew whether it is in the way, radians. */
+        const val DOCK_TURN = 0.03
 
         /** This much around the pointer stays in the picture, radians. */
         val SIGHT = Math.toRadians(0.4)

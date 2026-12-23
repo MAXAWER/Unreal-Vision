@@ -2,6 +2,7 @@ package com.unrealvision.ui.settings
 
 import android.Manifest
 import com.unrealvision.Stabilization
+import com.unrealvision.core.shell.SizeStep
 import com.unrealvision.phone.PermissionActivity
 import com.unrealvision.phone.permitted
 import com.unrealvision.session.VisionSession
@@ -14,18 +15,26 @@ import com.unrealvision.ui.Ui
 import kotlin.math.abs
 
 /** How large windows look; what stands between two of these was set in the control centre. */
-enum class SizeStep(val title: String, val size: Float) {
-    COMPACT("Компактный", 0.75f), NORMAL("Обычный", 1f), LARGE("Большой", 1.25f), CINEMA("Кинозал", 1.6f);
-
-    companion object {
-        fun of(size: Float): SizeStep? = entries.firstOrNull { abs(it.size / size - 1) < 0.03f }
+val SizeStep.title: String
+    get() = when (this) {
+        SizeStep.COMPACT -> "Компактный"
+        SizeStep.NORMAL -> "Обычный"
+        SizeStep.LARGE -> "Большой"
+        SizeStep.CINEMA -> "Кинозал"
     }
-}
+
+private val SizeStep.hint: String
+    get() = when (this) {
+        SizeStep.COMPACT -> "Больше окон видно сразу."
+        SizeStep.NORMAL -> "Точка в точку: самый чёткий текст."
+        SizeStep.LARGE -> "Док уступает место окнам. Ведите курсор вниз — он выедет."
+        SizeStep.CINEMA -> "Больше, чем видно сразу: осматривайтесь. Док выезжает снизу."
+    }
 
 /** Of a window as wide as a new one is, how much of the view it takes. */
 private const val WINDOW_SHARE = 0.725f
 
-private val SIZES = SizeStep.entries.map { step -> Look<SizeStep?>(step, step.title) { SizeSketch(it, step.size * WINDOW_SHARE) } }
+private val SIZES = SizeStep.entries.map { step -> Look<SizeStep?>(step, step.title, step.hint) { SizeSketch(it, step.factor * WINDOW_SHARE) } }
 
 private val FOLLOWING = listOf(
     Look(Stabilization.FOLLOW, "Идут за мной", "Повернётесь — плавно догонят.") { FollowSketch(it, FollowSketch.How.ALONG) },
@@ -42,7 +51,7 @@ private fun picture(ui: Ui) = if (ui.phone) 56 else 64
 internal val viewSettings = listOf(
     Setting(SettingsPage.VIEW, "Размер", "окна мелко крупно большой маленький масштаб диагональ дюймы кинозал увеличить уменьшить") {
         form.label("Размер")
-        form.pictures(SIZES, picture(ui), { SizeStep.of(prefs.windowSize) }) { step -> step?.let { prefs.windowSize = it.size } }
+        form.pictures(SIZES, picture(ui), { SizeStep.of(prefs.windowSize) }) { step -> step?.let { prefs.windowSize = it.factor } }
     },
     Setting(SettingsPage.VIEW, "Окна", "окно следуют идут за мной стоят на месте закрепить перед глазами стабилизация висят голова поворот") {
         form.label("Окна")

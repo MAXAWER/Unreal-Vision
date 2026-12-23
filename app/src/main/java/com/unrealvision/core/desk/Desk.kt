@@ -200,6 +200,33 @@ class Desk<W : DeskWindow> {
     private val dockZone: Int get() = shell.dockSize.height + 2 * metrics.margin
     val lift: Double get() = atan(dockZone / 2.0 / metrics.focal)
 
+    /** What of the view's height is left above the dock, counted from its middle, over the distance. */
+    private val dockTop: Double get() = (metrics.view.height / 2.0 - metrics.margin - shell.dockSize.height) / metrics.focal
+
+    /**
+     * Something in the space reaches down to where the dock is, as larger windows do: what it is
+     * held and closed by would lie behind the dock.
+     */
+    val dockInTheWay: Boolean
+        get() {
+            val half = atan(shell.dockSize.width / 2.0 / metrics.focal)
+            return layout.planes.indices.any { index ->
+                val plane = layout.planes[index]
+                if (plane.hold != Hold.SPACE || !plane.reachable || plane.alpha <= 0f) return@any false
+                if (abs(layout.relativeYaw(index) - shellYaw) > half + layout.halfWidth(index)) return@any false
+                val rect = layout.rect(index)
+                layout.heading(index, rect.centerX.toFloat(), rect.bottom.toFloat()).rise < -dockTop - TOUCH
+            }
+        }
+
+    /** A pointer in direction [at] calls a hidden dock back, at the lower edge of the view, or keeps the one that is there. */
+    fun callsDock(at: Heading): Boolean {
+        val aside = at.around - shellYaw
+        if (abs(aside) > 1) return false
+        val low = if (shell.dockHidden) (metrics.view.height / 2.0 - metrics.margin) / metrics.focal else dockTop
+        return at.rise / cos(aside) < -low
+    }
+
     /** A standard screen: as large as the view leaves room for above the dock, 16:9. */
     val standardScreen: Size
         get() {
@@ -765,7 +792,10 @@ class Desk<W : DeskWindow> {
             window.stood = Triple(window.yaw, window.pitch, window.zoom)
             window.pinned = true
             fitPinned(window)
-            putInCorner(window, 1, 1)
+            val (right, up) = CORNERS.firstOrNull { (right, up) ->
+                windows.none { it !== window && it.pinned && !it.minimized && it.yaw * right > 0 && (it.pitch ?: 0.0) * up > 0 }
+            } ?: CORNERS[0]
+            putInCorner(window, right, up)
         } else {
             val (yaw, pitch) = window.stood ?: Triple(frontYaw, null, 1.0)
             unpin(window)
@@ -1168,6 +1198,12 @@ class Desk<W : DeskWindow> {
         const val TOAST = 4
         const val SCREENS = 50
         const val WINDOWS = 100
+
+        /** Where pinned windows go, one after the other: to the right or left, up or down. */
+        private val CORNERS = listOf(1 to 1, -1 to 1, 1 to -1, -1 to -1)
+
+        /** Things may touch the dock by so much, over the distance. */
+        private const val TOUCH = 0.002
 
         /** The shell's planes the pointer can be on, the uppermost first. */
         private val SHELL_ORDER = intArrayOf(TOAST, PANEL, DOCK, HOME)

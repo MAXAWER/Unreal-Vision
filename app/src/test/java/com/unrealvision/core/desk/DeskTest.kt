@@ -651,4 +651,41 @@ class DeskTest {
         desk.layOut()
         assertFalse(toast().reachable)
     }
+
+    @Test
+    fun `a window that reaches down to the dock is in its way, one of the usual size is not`() {
+        assertFalse(desk().dockInTheWay)
+        assertFalse(desk().also { it.open() }.dockInTheWay)
+        assertFalse(desk().also { it.apply(DeskPreset.THREE) }.dockInTheWay)
+        assertTrue(desk(1.25).also { it.open() }.dockInTheWay)
+        assertTrue(desk(1.25).also { it.apply(DeskPreset.THREE) }.dockInTheWay)
+        val desk = desk()
+        val window = desk.open()
+        desk.toggleFill(window)
+        assertTrue(desk.dockInTheWay)
+        window.yaw = 1.0
+        desk.layOut()
+        assertFalse("far beside the dock", desk.dockInTheWay)
+    }
+
+    @Test
+    fun `the dock is called at the lower edge, and stays until the pointer is above it`() {
+        val desk = desk()
+        fun at(y: Double, around: Double = 0.0) = desk.callsDock(Heading(around, -(y - view.height / 2.0) / focal))
+        desk.shell = desk.shell.copy(dockHidden = true)
+        assertFalse(at(view.height - 30.0))
+        assertTrue(at(view.height - 10.0))
+        desk.shell = desk.shell.copy(dockHidden = false)
+        assertTrue(at(view.height - 30.0))
+        assertFalse(at(view.height - 20.0 - desk.shell.dockSize.height - 5.0))
+        assertFalse("behind the viewer there is no edge", at(view.height + 500.0, around = 2.0))
+    }
+
+    @Test
+    fun `pinned windows each take a corner of their own`() {
+        val desk = desk()
+        val pinned = List(4) { desk.open().also { window -> desk.pin(window, true) } }
+        assertEquals(4, pinned.map { (it.yaw > 0) to (it.pitch!! > 0) }.toSet().size)
+        assertTrue("the first at the top right", pinned[0].yaw > 0 && pinned[0].pitch!! > 0)
+    }
 }

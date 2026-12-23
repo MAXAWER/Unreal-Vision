@@ -5,6 +5,7 @@ import com.unrealvision.Prefs
 import com.unrealvision.R
 import com.unrealvision.core.settings.Findable
 import com.unrealvision.core.settings.Search
+import com.unrealvision.core.shell.SizeStep
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Form
 import com.unrealvision.ui.Ui

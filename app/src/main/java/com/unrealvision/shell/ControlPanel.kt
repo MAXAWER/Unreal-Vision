@@ -18,11 +18,12 @@ import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.core.shell.SizeScale
 import com.unrealvision.core.shell.SizeStep
 import com.unrealvision.session.VisionSession
-import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Ui
+import com.unrealvision.ui.settings.title
 import com.unrealvision.ui.title
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.unrealvision.ui.Design as D
 
 /**
  * The control centre, what one reaches for in the middle of something: how the windows behave, how
@@ -155,13 +156,7 @@ class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) 
     private val volume: Float
         get() = audio?.let { it.getStreamVolume(AudioManager.STREAM_MUSIC) / it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1).toFloat() } ?: 0f
 
-    private fun nameOf(factor: Float): String = when (SizeStep.of(factor)) {
-        SizeStep.COMPACT -> "Компактный"
-        SizeStep.NORMAL -> "Обычный"
-        SizeStep.LARGE -> "Большой"
-        SizeStep.CINEMA -> "Кинозал"
-        null -> "Размер"
-    }
+    private fun nameOf(factor: Float): String = SizeStep.of(factor)?.title ?: "Размер"
 
     private fun setSize(place: Float, done: Boolean): Float {
         val factor = scale.factor(place)

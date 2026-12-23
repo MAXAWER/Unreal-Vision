@@ -78,6 +78,27 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `the buttons of a large window are not behind the dock`() = desktop("large", size = 1.25f) {
+        val window = window("youtube")
+        VisionSession.windows.focus(window)
+        desktop.pointAtFront()
+        idle(300)
+        assertTrue(desk.shell.dockHidden)
+        val b = window.bounds
+        for (step in 0 until 100) if (pointer.y < b.bottom - 20f) move(1, 0f, 10f)
+        assertEquals("on the strip it is held and closed by", keyOf("youtube"), pointer.key)
+        assertInPicture("the strip")
+        move(4, 0f, 10f)
+        assertTrue("a little too far is no wish for the dock", desk.shell.dockHidden)
+        move(10, 0f, 10f)
+        assertFalse("further down there is the dock", desk.shell.dockHidden)
+        assertEquals(Desk.DOCK, pointer.key)
+        move(20, 0f, -10f)
+        assertEquals(keyOf("youtube"), pointer.key)
+        assertTrue("above it it goes again", desk.shell.dockHidden)
+    }
+
+    @Test
     fun `what is carried does not leave the picture and takes the view along`() = desktop("carry") {
         take("youtube", 0.5f)
         move(20, 100f, 0f)
