@@ -42,10 +42,15 @@ private fun Rows.directApps() {
             for (name in apps.sortedBy { nameOf(it) }) list.removable(nameOf(name)) { prefs.directApps = prefs.directApps - name }
         }
     }
-    form.note("Эти приложения прячут картинку, и в окне были бы чёрными. Уберите — и они снова попробуют открыться в окне.")
+    // Their names are known once the list of apps has been read.
+    AppRepository.load(ui.context) {
+        shown = null
+        form.refresh()
+    }
+    form.note("В окне они были бы чёрными. Уберите — попробуют снова.")
 }
 
-private fun nameOf(packageName: String): String = AppRepository.find(packageName)?.label ?: packageName.substringAfterLast('.')
+private fun nameOf(packageName: String): String = AppRepository.find(packageName)?.label ?: packageName
 
 internal val moreSettings = listOf(
     Setting(SettingsPage.MORE, "Частота", "герцы гц fps плавность батарея греется 120 90 60 обновление", PICTURE) {

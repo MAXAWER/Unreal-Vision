@@ -264,6 +264,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         val shown = ui.label("", if (icon == 0) ui.rowSize else D.SMALL, ui.p.TEXT_DIM)
         shown.gravity = Gravity.END
         shown.maxLines = 2
+        ui.pad(shown, 0, ALONE)
         shown.ellipsize = android.text.TextUtils.TruncateAt.END
         val split = Split(ui, words(ui, title, hint, ALONE), shown)
         row.addView(split, ui.lp(0, Ui.WRAP, 1f))
