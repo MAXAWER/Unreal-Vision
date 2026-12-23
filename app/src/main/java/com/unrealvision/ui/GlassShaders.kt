@@ -100,6 +100,9 @@ half4 main(float2 at) {
     c *= mix(float3(1.0), float3(0.70, 0.80, 1.06), tone.z * pale * smoothstep(0.25, 0.9, top));
     float push = tone.x * top / tone.y;
     c *= tone.x / sqrt(1.0 + push * push);
+    // Black is see-through on the glasses: where nothing is behind it the pane is no hole, it keeps
+    // a little light of its own.
+    c += tone.z * float3(0.060, 0.062, 0.072) * (1.0 - smoothstep(0.0, 0.30, top));
     // The very edge gathers light from all around.
     c *= 1.0 + tone.z * 0.7 * t * t * t;
     return half4(half3(c) * cover, cover);
