@@ -212,6 +212,14 @@ class WorkspaceKeeperTest {
     }
 
     @Test
+    fun `an app that was opened again and closed does not come back with those that were too much`() {
+        begin(attempts = 3)
+        windows.close(windows.launch(AppEntry("Mail", ComponentName("a.mail", ".Main")), 0.0, 0.0)!!)
+        val text = written()
+        assertTrue(text, "a.mail/.Main" !in text && "a.maps/.Main" in text)
+    }
+
+    @Test
     fun `ended and begun anew at once, an answer from before closes nobody's display`() {
         begin()
         keeper.onHelper()

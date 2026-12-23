@@ -275,6 +275,7 @@ class WorkspaceKeeper(
 
     fun onClosed(window: VdWindow) {
         queue?.remove(window.key, SystemClock.uptimeMillis())
+        unopened = unopened.filter { it.packageName != window.packageName }
         files.execute { picture(window.key).delete() }
     }
 
