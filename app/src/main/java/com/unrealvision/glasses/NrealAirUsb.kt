@@ -367,7 +367,14 @@ class NrealAirUsb(context: Context) {
                 // A timeout is the normal pause between samples; a failure that returns at once
                 // would otherwise spin this thread.
                 failures = if (read < 0) failures + 1 else 0
-                if (failures > 3) Thread.sleep(20)
+                if (failures > 3) {
+                    try {
+                        Thread.sleep(20)
+                    } catch (e: InterruptedException) {
+                        // How closeImu ends it; uncaught it would end the whole app.
+                        return
+                    }
+                }
                 continue
             }
             failures = 0
