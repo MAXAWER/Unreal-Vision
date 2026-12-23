@@ -1633,10 +1633,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 desktop.activate(window)
                 Notices.open(this.app, notice.key, notification, window.displayId)
             }
-            app != null && windows.hosting -> {
+            app != null && windows.hosting && prefs.windowMode == WindowMode.SPACE && app.packageName !in prefs.directApps -> {
                 // Its window first; what the notification is about is opened in it.
                 opening = Triple(notice.packageName, notice.key, notification)
                 launchApp(app)
+                if (windows.windows.none { it.packageName == notice.packageName }) opening = null
             }
             else -> Notices.open(this.app, notice.key, notification, glassesDisplay?.displayId ?: -1)
         }
@@ -1898,7 +1899,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (window.phase == WindowPhase.LIVE) Notices.open(app, key, notification, window.displayId)
     }
 
-    override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
+    override fun onWindowClosed(window: VdWindow) {
+        if (opening?.first == window.packageName) opening = null
+        keeper.onClosed(window)
+    }
 
     override fun onWindowError(message: String) = showMessage(message)
 
