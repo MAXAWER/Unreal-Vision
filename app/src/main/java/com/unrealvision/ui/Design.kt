@@ -127,12 +127,6 @@ object Design {
     const val TILE = 112
     const val TASK_MAX = 170
     const val SWITCH = 51
-    const val HERO = 188
-    const val HERO_LOW = 116
-    const val DIALOG = 520
-    const val PAD_SPACE = 0.46f
-    const val PAD_SPLIT = 0.9f
-    const val LIST_SPACE = 0.52f
     const val MAP_DASH = 5f
     const val PEN = 1.5f
     const val HAIR_DP = 1
@@ -150,10 +144,8 @@ object Design {
     const val CUT = 10f
     const val WINDOW = 28f
     const val CAPSULE = 999f
-    const val FLOAT = 8f
     const val MAP = 176
     const val READING = 720
-    const val REMOTE = 1024
     const val WIDE = 720
     const val OPTICAL_WIDTH = 320f
     const val OPTICAL_HEIGHT = 300f

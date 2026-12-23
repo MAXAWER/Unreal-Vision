@@ -14,7 +14,7 @@ ICONS = {
     "uv_back": ("bold", "caret-left"), "uv_check": ("bold", "check"), "uv_close": ("bold", "x"),
     "uv_displays": ("fill", "monitor"), "uv_down": ("bold", "caret-down"),
     "uv_erase": ("fill", "backspace"), "uv_focus": ("bold", "crosshair-simple"),
-    "uv_help": ("bold", "question"), "uv_home": ("fill", "house"), "uv_info": ("fill", "info"),
+    "uv_home": ("fill", "house"), "uv_info": ("fill", "info"),
     "uv_keyboard": ("fill", "keyboard"), "uv_lock": ("fill", "lock-simple"),
     "uv_mark": ("fill", "eyeglasses"), "uv_moon": ("fill", "moon"), "uv_play": ("fill", "play"),
     "uv_resize": ("bold", "arrows-out-simple"), "uv_restore": ("bold", "arrows-in-simple"),
@@ -43,8 +43,9 @@ ICONS = {
     "uv_corners": ("bold", "corners-out"), "uv_contrast": ("fill", "circle-half"),
     "uv_gauge": ("fill", "gauge"), "uv_plug": ("fill", "plugs-connected"), "uv_sparkle": ("fill", "sparkle"),
     "uv_one": ("fill", "number-circle-one"), "uv_two": ("fill", "number-circle-two"),
-    "uv_three": ("fill", "number-circle-three"), "uv_four": ("fill", "number-circle-four"),
+    "uv_three": ("fill", "number-circle-three"),
     "uv_rewind": ("fill", "rewind"), "uv_ahead": ("fill", "fast-forward"),
+    "uv_voice": ("fill", "microphone"), "uv_enter": ("bold", "arrow-elbow-down-left"),
 }
 
 HEAD = """<?xml version="1.0" encoding="utf-8"?>

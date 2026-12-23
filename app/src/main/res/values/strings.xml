@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Unreal Vision</string>
-    <string name="channel_session">Вывод на очки</string>
-    <string name="notification_title">Unreal Vision работает</string>
-    <string name="notification_text">Нажмите, чтобы открыть пульт управления</string>
-    <string name="action_stop">Остановить</string>
+    <string name="channel_session">Работа очков</string>
+    <string name="notification_title">Очки работают</string>
+    <string name="notification_text">Нажмите, чтобы открыть пульт</string>
+    <string name="action_stop">Закончить</string>
     <string name="action_screen_on">Включить экран</string>
     <string name="accessibility_label">Unreal Vision: управление очками</string>
-    <string name="accessibility_description">Позволяет курсору Unreal Vision нажимать и пролистывать в приложениях на экране очков, рисовать курсор поверх них, понимать сочетания клавиш, мышь и кнопки громкости и вписывать продиктованный текст. Клавиши доступны службе, только пока идёт вывод на очки. Содержимое экрана не читается и никуда не передаётся.</string>
+    <string name="accessibility_description">Позволяет курсору Unreal Vision нажимать и пролистывать в приложениях на экране очков, рисовать курсор поверх них, понимать сочетания клавиш, мышь и кнопки громкости и вписывать продиктованный текст. Клавиши доступны службе, только пока вы пользуетесь очками. Содержимое экрана не читается и никуда не передаётся.</string>
 </resources>
