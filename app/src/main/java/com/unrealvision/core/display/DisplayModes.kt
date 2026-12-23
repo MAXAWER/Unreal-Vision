@@ -22,6 +22,13 @@ object ModePicker {
             ?: native.minByOrNull { it.refreshRate }
     }
 
+    /**
+     * The mode that lets another screen keep pace with a picture of [hz]: the same rate, else the
+     * next faster one. A slower one only where there is nothing else.
+     */
+    fun pace(modes: List<ModeInfo>, hz: Float): ModeInfo? =
+        modes.filter { it.refreshRate >= hz - RATE_TOLERANCE }.minByOrNull { it.refreshRate } ?: modes.maxByOrNull { it.refreshRate }
+
     /** True when [mode] already runs at (about) [desiredHz]. */
     fun matches(mode: ModeInfo, desiredHz: Int): Boolean = abs(mode.refreshRate - desiredHz) <= RATE_TOLERANCE
 

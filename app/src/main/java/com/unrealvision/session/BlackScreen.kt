@@ -105,7 +105,7 @@ class BlackScreen(private val context: Context, private val onHold: () -> Unit) 
         return WindowManager.LayoutParams(match, match, type, flags, PixelFormat.OPAQUE).apply {
             title = "Unreal Vision black"
             screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
-            preferredRefreshRate = rate
+            preferredRefreshRate = phoneRate(context, rate)
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             setFitInsetsTypes(0)
         }

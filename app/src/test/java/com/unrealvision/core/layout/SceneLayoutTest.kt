@@ -78,4 +78,15 @@ class ModePickerTest {
     fun refreshRatesAreRoundedAndLimitedToNativeResolution() {
         assertEquals(listOf(60, 90, 120), ModePicker.refreshRates(modes))
     }
+
+    @Test
+    fun `the phone keeps pace with the glasses`() {
+        val phone = listOf(60f, 90f, 120.00001f, 144f, 165f).mapIndexed { id, rate -> ModeInfo(id, 1080, 2400, rate) }
+        fun pace(hz: Float) = ModePicker.pace(phone, hz)!!.refreshRate
+        assertEquals("exactly as the phone itself names it", 120.00001f, pace(119.88f), 0f)
+        assertEquals(60f, pace(60.000004f), 0f)
+        assertEquals("rather a little fast than too slow", 90f, pace(72f), 0f)
+        assertEquals("the best there is", 60f, ModePicker.pace(phone.take(1), 120f)!!.refreshRate, 0f)
+        assertNull(ModePicker.pace(emptyList(), 120f))
+    }
 }
