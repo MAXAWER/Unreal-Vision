@@ -1,9 +1,13 @@
 package com.unrealvision.phone
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -87,6 +91,11 @@ class MainActivity : Activity() {
     /** Since when the glasses are on the cable without a picture. */
     private var darkSince = NEVER
 
+    /** Glasses without a picture leave without a word: no display goes with them, and nobody may be talking to them. */
+    private val unplugged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh()
+    }
+
     /** The glasses were just plugged in, which is what brought the app up. */
     private var plugged = false
 
@@ -123,6 +132,8 @@ class MainActivity : Activity() {
         VisionSession.addListener(listener)
         PrivilegedClient.addListener(listener)
         VrPlayback.addListener(listener)
+        val gone = IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, gone, RECEIVER_NOT_EXPORTED) else registerReceiver(unplugged, gone)
     }
 
     override fun onResume() {
@@ -140,6 +151,8 @@ class MainActivity : Activity() {
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             intent.action = null
             plugged = true
+            // Into another port, maybe, while the page was away.
+            darkSince = NEVER
             VisionSession.onGlassesPlugged()
         }
         refresh()
@@ -162,6 +175,7 @@ class MainActivity : Activity() {
         VisionSession.removeListener(listener)
         PrivilegedClient.removeListener(listener)
         VrPlayback.removeListener(listener)
+        unregisterReceiver(unplugged)
         handler.removeCallbacksAndMessages(null)
         super.onStop()
     }
