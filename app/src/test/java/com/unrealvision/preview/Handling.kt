@@ -71,7 +71,7 @@ class Handling : Stage() {
         assertFalse("called at the lower edge", desk.shell.dockHidden)
         val steps = generateSequence { move(1, 0f, -5f); pointer.key }.take(60).toList()
         assertTrue("and in reach there", Desk.DOCK in steps)
-        while (pointer.key == Desk.DOCK) move(1, 0f, -10f)
+        for (step in 0 until 60) if (pointer.key == Desk.DOCK) move(1, 0f, -10f)
         move(5, 0f, -10f)
         assertTrue("gone again above it", desk.shell.dockHidden)
     }
@@ -130,6 +130,55 @@ class Handling : Stage() {
         idle(600)
         assertEquals(x + 30f, drawnAt.first, 45f)
         assertEquals(y - 30f, drawnAt.second, 45f)
+        engine.primaryUp()
+    }
+
+    /** With the glasses' sensors, the desktop standing still in the room. */
+    private fun room(name: String, run: () -> Unit) = glasses("h-$name", listOf("notes", "youtube", "code")) {
+        VisionSession.prefs.stabilization = Stabilization.FIXED
+        VisionSession.prefs.windowDistanceCm = 70
+        VisionSession.prefs.headWhenAway = false
+        head = 0f to 0f
+        idle(500)
+        assertTrue(VisionSession.space.stabilizing)
+        try {
+            run()
+        } finally {
+            head = null
+        }
+    }
+
+    @Test
+    fun `with the head turned the pointer goes onto a window where that is seen`() = room("parallax") {
+        val pinned = window("code")
+        desktop.togglePin(pinned)
+        turnHead(-18f, 0f, 1000)
+        idle(1500)
+        val x = pinned.bounds.left + 4f
+        val y = pinned.bounds.bottom - 200f
+        val edge = VisionSession.space.picture.middle[pinned.slot].let { m -> (m[0] * x + m[1] * y + m[2]) / (m[6] * x + m[7] * y + m[8]) }
+        val beside = space.seen(pinned.slot, x - 60f, y)
+        val plane = desk.planeUnder(beside)
+        val behind = space.spotSeen(plane, beside)!!
+        engine.placeAt(behind.first, behind.second)
+        assertTrue(pointer.plane == plane && plane != pinned.slot && pointer.key >= Desk.WINDOWS)
+        val before = drawnAt.first
+        assertTrue("$before $edge", before < edge)
+        for (step in 0 until 100) if (pointer.plane == plane) move(1, 3f, 0f)
+        assertEquals(keyOf("code"), pointer.key)
+        assertEquals(edge, drawnAt.first, 8f)
+    }
+
+    @Test
+    fun `what is pressed keeps the pointer when the head looks past its edge`() = room("press") {
+        val notes = window("notes")
+        val b = notes.bounds
+        engine.placeAt(b.centerX.toFloat(), b.top + 200f)
+        engine.primaryDown()
+        val at = pointer.y
+        desktop.gaze(window("code").slot, window("code").bounds.centerX.toFloat(), window("code").bounds.centerY.toFloat())
+        assertEquals(keyOf("notes"), pointer.key)
+        assertTrue("$at ${pointer.y}", pointer.x > b.right)
         engine.primaryUp()
     }
 }

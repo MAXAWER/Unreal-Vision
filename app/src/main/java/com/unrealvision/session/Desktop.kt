@@ -259,7 +259,9 @@ class Desktop(
             followGaze()
             return
         }
-        pointer.put(plane, x, y)
+        // What is pressed keeps the pointer, also when the head looks past its edge at something else.
+        val beyond = if (engine.pressed && plane != pointer.plane) windows.space.spotSeen(pointer.plane, space.gaze) else null
+        if (beyond != null) pointer.push(beyond.first, beyond.second, pressed = true) else pointer.put(plane, x, y)
         engine.moveTo(pointer.x, pointer.y)
     }
 
