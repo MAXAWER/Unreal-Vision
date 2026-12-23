@@ -90,7 +90,7 @@ class RemoteKey(private val ui: Ui, icon: Int, title: String, private val feel: 
             }
             MotionEvent.ACTION_UP -> {
                 down = false
-                if (late) performClick()
+                if (late && event.x >= 0 && event.x < width && event.y >= 0) performClick()
             }
             MotionEvent.ACTION_CANCEL -> down = false
             else -> return true
@@ -167,20 +167,29 @@ class KeyStrip(private val ui: Ui, private val press: (Int) -> Unit) : LinearLay
 
     /** Repeats [again] while [key] is held. */
     private class Hold(private val key: View, private val again: () -> Unit) : Runnable {
+        private var repeated = false
+
         init {
             @SuppressLint("ClickableViewAccessibility")
             key.setOnTouchListener { view, event ->
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> view.postDelayed(this, FIRST_MS)
+                    MotionEvent.ACTION_DOWN -> {
+                        repeated = false
+                        view.postDelayed(this, FIRST_MS)
+                    }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.removeCallbacks(this)
                 }
-                false
+                // Letting go of a key that has repeated is not one more press.
+                val over = repeated && event.actionMasked == MotionEvent.ACTION_UP
+                if (over) view.isPressed = false
+                over
             }
         }
 
         override fun run() {
             if (!key.isPressed || !key.isAttachedToWindow) return
-            key.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            repeated = true
+            if (VisionSession.prefs.haptics) key.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             again()
             key.postDelayed(this, NEXT_MS)
         }

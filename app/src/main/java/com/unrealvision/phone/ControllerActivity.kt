@@ -58,6 +58,7 @@ class ControllerActivity : Activity() {
     private lateinit var tip: View
     private lateinit var tipShown: Appear
     private var typing: TypingBar? = null
+    private var typingInto: Any? = null
     private var sheet: Sheet? = null
     private val handler = Handler(Looper.getMainLooper())
     private val listener: () -> Unit = { refresh() }
@@ -79,6 +80,7 @@ class ControllerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or UNFOCUSED_FLAGS)
+        if (savedInstanceState == null) VisionSession.prefs.run { if (remoteVisits <= VISITS_WITH_HINTS) remoteVisits++ }
         build()
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
@@ -123,7 +125,6 @@ class ControllerActivity : Activity() {
             return
         }
         startRequested = false
-        if (!VisionSession.active) VisionSession.prefs.remoteVisits++
         VisionSession.start()
         // Whatever was open on the phone meanwhile took the key focus from the glasses.
         if (returning) VisionSession.refocusGlasses()
@@ -236,6 +237,9 @@ class ControllerActivity : Activity() {
 
     // ------------------------------------------------------------ state
 
+    /** The window that what is typed goes to; null while it is Home's own field. */
+    private val typedInto: Any? get() = if (VisionSession.desktop.homeShown) null else VisionSession.windows.focused
+
     private fun refresh() {
         if (!VisionSession.active) {
             // Ended from elsewhere: a touchpad without a session is of no use.
@@ -257,6 +261,10 @@ class ControllerActivity : Activity() {
         name.setTextColor(if (access) NAME else ui.p.WARN)
         name.isClickable = !access
 
+        if (typedInto !== typingInto) {
+            typingInto = typedInto
+            typing?.startAnew()
+        }
         touchpad.applySettings()
         applyPocketLock(VisionSession.pocketLocked)
         touchpad.locked = VisionSession.pocketLocked
@@ -302,6 +310,7 @@ class ControllerActivity : Activity() {
         pocketApplied = locked
         if (!locked) return
         dropTouches = true
+        touching = false
         val now = SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
         cancel.source = InputDevice.SOURCE_TOUCHSCREEN
@@ -320,7 +329,16 @@ class ControllerActivity : Activity() {
             dropTouches = false
         }
         // The first touch brings the light back, and counts.
-        if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) stir()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                touching = true
+                stir()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                touching = false
+                stir()
+            }
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -393,8 +411,11 @@ class ControllerActivity : Activity() {
     // ------------------------------------------------------------ resting
 
     private var resting = false
+
+    /** A finger is on the glass: however long it stays there, the light does too. */
+    private var touching = false
     private val rest = Runnable {
-        if (sheet?.isUp == true || typing != null || keyboardUp || tip.visibility == View.VISIBLE) stir() else dim(true)
+        if (touching || sheet?.isUp == true || typing != null || keyboardUp || tip.visibility == View.VISIBLE) stir() else dim(true)
     }
 
     /** Somebody is there: light, and again a while until it is taken away. */
@@ -492,13 +513,10 @@ class ControllerActivity : Activity() {
         val prefs = VisionSession.prefs
         val choice = Sheet(ui, frame, "Чем управлять")
         fun option(mode: ControlMode, icon: Int, hint: String) {
-            val chosen = prefs.controlMode == mode
-            val row = choice.row(icon, controlName(mode), hint) {
+            choice.row(icon, controlName(mode), hint, chosen = prefs.controlMode == mode) {
                 VisionSession.engine.cancelGestures()
                 prefs.controlMode = mode
             }
-            row.isSelected = chosen
-            if (chosen) row.background = ui.pressable(ui.p.FILL, ui.p.FILL_PRESSED, Sheet.ROUND)
         }
         option(ControlMode.TOUCHPAD, R.drawable.uv_air, "Палец водит курсор")
         option(ControlMode.AIR_MOUSE, R.drawable.uv_phone, "Телефон как пульт")
@@ -582,14 +600,14 @@ class ControllerActivity : Activity() {
 
         /** The gestures that work whatever moves the pointer. */
         val GESTURES = listOf(
-            "Подержать палец" to "Перетащить",
-            "Два пальца вести" to "Прокрутка",
-            "Два пальца развести" to "Крупнее",
+            "Задержать палец и вести" to "Перетащить",
+            "Вести двумя пальцами" to "Прокрутить",
+            "Развести два пальца" to "Увеличить",
             "От края внутрь" to "Назад",
             "Снизу вверх" to "Дом",
             "Снизу вверх и задержать" to "Все окна",
-            "Три пальца вбок" to "Другое окно",
-            "Три пальца подержать" to "Погасить телефон",
+            "Тремя пальцами вбок" to "Другое окно",
+            "Подержать три пальца" to "Погасить телефон",
         )
     }
 }

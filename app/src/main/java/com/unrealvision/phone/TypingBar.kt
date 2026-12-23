@@ -29,7 +29,7 @@ class TypingBar(
     private val press: (Int) -> Unit,
     private val done: () -> Unit,
 ) : LinearLayout(ui.context), TextWatcher {
-    private val input: EditText = ui.field("Печатайте — текст появится в окне")
+    private val input: EditText = ui.field(if (ui.compact) "Печатайте здесь" else "Печатайте — текст появится в окне")
     private val live = LiveText()
     private val handler = Handler(Looper.getMainLooper())
     private val send = Runnable { pass() }
@@ -89,6 +89,12 @@ class TypingBar(
         handler.removeCallbacks(send)
         pass()
         press(code)
+        startAnew()
+    }
+
+    /** Another line, or another window: what is in the field belongs to the one before. */
+    fun startAnew() {
+        handler.removeCallbacks(send)
         clearing = true
         input.text.clear()
         clearing = false

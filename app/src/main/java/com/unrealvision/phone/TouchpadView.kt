@@ -112,8 +112,11 @@ class TouchpadView(private val ui: Ui) : View(ui.context), Motion.Moving {
 
     private val ticker = object : Runnable {
         override fun run() {
+            val held = detector.isHolding
             detector.onTime(SystemClock.uptimeMillis())
             steady(fingers)
+            // The disc draws together under a finger that does not move.
+            if (detector.isHolding != held && !dark) Motion.start(this@TouchpadView)
             if (detector.needsTicks) postOnAnimation(this)
         }
     }
@@ -240,7 +243,9 @@ class TouchpadView(private val ui: Ui) : View(ui.context), Motion.Moving {
             trail.there.step(there, dt, if (trail.down) Feel.PRESS.response else Feel.FADE.response * 1.4)
             val held = if (trail.down && detector.isHolding) 1.0 else 0.0
             trail.held.step(held, dt, Feel.HOVER.response, Feel.HOVER.damping)
-            if (trail.down || !trail.there.rests(0.0, 0.004)) moving = true
+            val rests = trail.there.rests(there, 0.004) &&
+                (!trail.down || trail.held.rests(held, 0.004) && trail.x.rests(trail.toX, 0.3) && trail.y.rests(trail.toY, 0.3))
+            if (!rests) moving = true
         }
         invalidate()
         return moving && isAttachedToWindow && !dark
