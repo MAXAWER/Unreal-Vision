@@ -140,6 +140,8 @@ class Desk<W : DeskWindow> {
             field = value
             // Everything is seen larger or smaller now: things move apart with it, so that none overlap.
             if (before.seen > 0 && value.seen > 0 && before.seen != value.seen) spread(value.seen / before.seen)
+            // What is pinned takes the same part of the view whatever that is.
+            for (window in windows) if (window.pinned) fitPinned(window)
         }
     var shell = ShellState()
 
@@ -322,7 +324,7 @@ class Desk<W : DeskWindow> {
         val dockPitch = -atan((view.height / 2.0 - m.margin - s.dockSize.height / 2.0) / focal)
         planes += SpacePlane(
             DOCK, s.dockSize, 0.0, if (s.dockHidden) dockPitch - lift else dockPitch, hold = Hold.SHELL, near = NEAR_DOCK,
-            alpha = if (s.dockHidden) 0f else 1f,
+            reachable = !s.dockHidden, alpha = if (s.dockHidden) 0f else 1f,
         )
         planes += SpacePlane(
             PANEL, s.panelSize, 0.0, -atan((view.height / 2.0 - zone - s.panelSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
@@ -354,7 +356,8 @@ class Desk<W : DeskWindow> {
                 near = far, reachable = !s.home, alpha = alpha,
             )
         }
-        for (window in windows) {
+        // By their keys: brought to the top, a window stays where it is on the canvas, and so does a click under way.
+        for (window in windows.sortedBy { it.key }) {
             if (window.minimized || window.screen != 0) continue
             if (window.pinned) {
                 planes += SpacePlane(
@@ -366,7 +369,7 @@ class Desk<W : DeskWindow> {
                 WINDOWS + window.key, outer(window), window.yaw,
                 // One that fills the view fills it whatever size was chosen, its handle just below the edge.
                 if (window.before != null) -atan(m.handle / 2.0 / focal) else (window.pitch ?: 0.0) + lift,
-                if (window.before != null) filling(window) * back / m.seen else window.zoom * back,
+                zoomOf(window) * back,
                 near = far, reachable = !s.home, alpha = alpha,
             )
         }
@@ -376,9 +379,16 @@ class Desk<W : DeskWindow> {
     private fun filling(window: DeskWindow): Double =
         min(metrics.view.width / window.width.coerceAtLeast(1).toDouble(), metrics.view.height / window.height.coerceAtLeast(1).toDouble())
 
+    /** How much larger than its pixels a free [window] is seen; one that fills the view does so at any chosen size. */
+    private fun zoomOf(window: DeskWindow): Double = if (window.fills) filling(window) / metrics.seen else window.zoom
+
     /** Computes the planes and every window's frame anew. */
     fun layOut() {
-        for (window in windows) if (window.width <= 0 || window.height <= 0) firstSize(window)
+        for (window in windows) {
+            if (window.width <= 0 || window.height <= 0) firstSize(window)
+            // Its first place on a screen is its own from then on, whatever others come and go.
+            if (window.zone == null && window.loose == null) window.loose = frameOnScreen(window)
+        }
         val next = plan()
         next.shellYaw = shellYaw
         next.viewYaw = viewYaw
@@ -566,7 +576,8 @@ class Desk<W : DeskWindow> {
 
     private fun place(w: DeskWindow): Placing.Taken {
         val size = outer(w)
-        return Placing.Taken(w.yaw, w.pitch ?: 0.0, Placing.angle(size.width * w.zoom, reach) / 2, Placing.angle(size.height * w.zoom, reach) / 2)
+        val zoom = zoomOf(w)
+        return Placing.Taken(w.yaw, w.pitch ?: 0.0, Placing.angle(size.width * zoom, reach) / 2, Placing.angle(size.height * zoom, reach) / 2)
     }
 
     /** Puts [window] on its own, as near to direction [prefer] as there is room. */
@@ -680,21 +691,16 @@ class Desk<W : DeskWindow> {
     fun toggleFill(window: W) {
         if (window !in windows) return
         if (window.pinned) pin(window, false)
-        val back = window.before
         if (window.screen != 0) {
             if (!window.fills) {
                 setZone(window, Zone.FULL)
                 return
             }
-            window.zone = back?.zone
-            window.loose = back?.loose ?: window.loose
+            window.zone = window.before?.zone
+            window.loose = window.before?.loose ?: window.loose
             window.before = null
-        } else if (back != null) {
-            window.width = back.width
-            window.height = back.height
-            window.zoom = back.zoom
-            window.pitch = back.pitch
-            window.before = null
+        } else if (window.before != null) {
+            unfill(window)
         } else {
             window.before = remember(window)
             window.pitch = null
@@ -705,6 +711,16 @@ class Desk<W : DeskWindow> {
         }
         raise(window)
         layOut()
+    }
+
+    /** Gives a free [window] that fills the view the size and height back that it had. */
+    private fun unfill(window: DeskWindow) {
+        val back = window.before ?: return
+        window.width = back.width
+        window.height = back.height
+        window.zoom = back.zoom
+        window.pitch = back.pitch
+        window.before = null
     }
 
     /** Gives a free window a picture of [width] × [height] seen [zoom] times larger; a loose one that size. */
@@ -750,14 +766,21 @@ class Desk<W : DeskWindow> {
             fitPinned(window)
             putInCorner(window, 1, 1)
         } else {
-            val (yaw, pitch, zoom) = window.stood ?: Triple(frontYaw, null, 1.0)
-            window.zoom = zoom
+            val (yaw, pitch) = window.stood ?: Triple(frontYaw, null, 1.0)
+            unpin(window)
             setFree(window, yaw)
             window.pitch = pitch
-            window.stood = null
         }
         raise(window)
         layOut()
+    }
+
+    /** [window] does not go with the view any more, and is as large again as it was. */
+    private fun unpin(window: DeskWindow) {
+        if (!window.pinned) return
+        window.pinned = false
+        window.zoom = window.stood?.third ?: 1.0
+        window.stood = null
     }
 
     /** Sizes a pinned window to a part of the view, whatever its picture is. */
@@ -793,7 +816,7 @@ class Desk<W : DeskWindow> {
     /** Puts everything side by side again: screens as they stand, free windows in a row beside them. */
     fun tidy() {
         frontYaw = 0.0
-        for (window in windows.toList()) if (window.screen == 0 && window.fills) toggleFill(window)
+        for (window in windows) if (window.screen == 0 && window.fills) unfill(window)
         val free = row.filter { it.screen == 0 && !it.pinned }
         if (screens.isEmpty()) {
             val yaws = SpaceArranger.row(free.map { place(it).halfWidth * 2 }, metrics.gap)
@@ -886,8 +909,8 @@ class Desk<W : DeskWindow> {
         return if (order.isEmpty()) null else order[steps.mod(order.size)]
     }
 
-    /** The window that was used longest ago, for putting away when there are too many. */
-    fun idlest(): W? = windows.firstOrNull { !it.minimized && it !== focused }
+    /** The window that was used longest ago, for putting away when there are too many. What is pinned is there to be seen, not used. */
+    fun idlest(): W? = windows.firstOrNull { !it.minimized && !it.pinned && it !== focused }
 
     // ------------------------------------------------------------ sent with the keyboard
 
@@ -955,6 +978,7 @@ class Desk<W : DeskWindow> {
         if (window !in windows || ordered.isEmpty() || (at >= 0 && ordered.size < 2)) return
         window.screen = ordered[if (at < 0) 0 else (at + step).mod(ordered.size)].id
         window.minimized = false
+        unpin(window)
         if (at < 0) window.zone = Zone.FULL
         raise(window)
         layOut()
@@ -975,14 +999,19 @@ class Desk<W : DeskWindow> {
 
     /**
      * Takes [window] off its screen into the pointer's hand: it becomes a free window held at
-     * ([x], [y]) of the canvas. One that filled a part of the screen shrinks to a window's size
-     * under the pointer first. Returns where on the canvas the held point lies now.
+     * ([x], [y]) of the canvas. One that filled a part of the screen, or all of the view, shrinks to
+     * a window's size under the pointer first. Returns where on the canvas the held point lies now.
      */
     fun lift(window: W, x: Float, y: Float): Pair<Float, Float> {
-        val screen = screenOf(window) ?: return x to y
+        val screen = screenOf(window)
+        if (screen == null && !window.fills) return x to y
         val heading = layout.heading(window.slot, x, y)
         val old = window.bounds
         val share = if (old.width > 0) ((x - old.left) / old.width).coerceIn(0.05f, 0.95f) else 0.5f
+        if (screen == null) {
+            unfill(window)
+            return hold(window, heading, share * window.width, window.height + metrics.handle - (old.bottom - y))
+        }
         val down = (y - old.top).coerceIn(metrics.title * 0.2f, metrics.title * 0.8f)
         if (window.zone != null) {
             val size = (window.before?.loose ?: window.loose)?.size() ?: Size(old.width * 2 / 3, old.height * 2 / 3)
@@ -998,11 +1027,16 @@ class Desk<W : DeskWindow> {
         window.loose = null
         window.before = null
         window.zoom = screen.zoom
-        aim(window, heading, share * window.width, down)
+        return hold(window, heading, share * window.width, down)
+    }
+
+    /** Brings [window] to the top with the point ([px], [py]) of its frame in direction [heading]; returns that point of the canvas. */
+    private fun hold(window: W, heading: Heading, px: Float, py: Float): Pair<Float, Float> {
+        aim(window, heading, px, py)
         raise(window)
         layOut()
         val rect = layout.rect(window.slot)
-        return (rect.left + share * window.width) to (rect.top + down)
+        return (rect.left + px) to (rect.top + py)
     }
 
     /** Turns a free [window] so that the point ([px], [py]) of its frame is seen in direction [heading]. */

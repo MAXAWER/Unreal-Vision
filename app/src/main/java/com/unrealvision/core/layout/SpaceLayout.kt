@@ -237,6 +237,8 @@ class SpaceLayout(
             if (alongNear < 0 && middle < MIN_AHEAD) continue
             val across = if (sideways) max(max(low - startPitch, startPitch - high), 0.0) else max(max(left - startYaw, startYaw - right), 0.0)
             if (across > MAX_ASIDE) continue
+            // Nor is what stands beside it and only reaches further: that is met by going there.
+            if (across > 0 && alongNear < -MIN_AHEAD) continue
             val cost = max(alongNear, 0.0) + across * 2.5 + if (alongNear < -0.05) 0.2 else 0.0
             if (cost < bestCost) {
                 bestCost = cost
@@ -246,12 +248,13 @@ class SpaceLayout(
         if (best < 0) return edgeX to edgeY
         val there = rects[best]
         val (inX, inY) = pointAt(best, heading(from, edgeX, edgeY)) ?: (there.centerX.toFloat() to there.centerY.toFloat())
+        // In at the side it is met from; where that lies further back than the pointer is already, from there on.
         val margin = 2f
         return when {
-            sideways && pushX > 0 -> (there.left + min(pushX.toFloat(), margin)) to inY.coerceIn(there.top + 0f, there.bottom - 1f)
-            sideways -> (there.right - 1f - min(-pushX.toFloat(), margin)) to inY.coerceIn(there.top + 0f, there.bottom - 1f)
-            pushY > 0 -> inX.coerceIn(there.left + 0f, there.right - 1f) to (there.bottom - 1f - min(pushY.toFloat(), margin))
-            else -> inX.coerceIn(there.left + 0f, there.right - 1f) to (there.top + min(-pushY.toFloat(), margin))
+            sideways && pushX > 0 -> max(inX, there.left + min(pushX.toFloat(), margin)).coerceAtMost(there.right - 1f) to inY.coerceIn(there.top + 0f, there.bottom - 1f)
+            sideways -> min(inX, there.right - 1f - min(-pushX.toFloat(), margin)).coerceAtLeast(there.left + 0f) to inY.coerceIn(there.top + 0f, there.bottom - 1f)
+            pushY > 0 -> inX.coerceIn(there.left + 0f, there.right - 1f) to min(inY, there.bottom - 1f - min(pushY.toFloat(), margin)).coerceAtLeast(there.top + 0f)
+            else -> inX.coerceIn(there.left + 0f, there.right - 1f) to max(inY, there.top + min(-pushY.toFloat(), margin)).coerceAtMost(there.bottom - 1f)
         }
     }
 

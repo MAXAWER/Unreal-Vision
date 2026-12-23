@@ -58,6 +58,69 @@ class DeskPointerTest {
     }
 
     @Test
+    fun `below a window that fills the view there is no hidden dock to jump to`() {
+        desk.metrics = desk.metrics.copy(handle = 54, margin = 21)
+        val window = open()
+        desk.toggleFill(window)
+        desk.shell = desk.shell.copy(dockHidden = true, dockSize = Size(900, 200))
+        desk.layOut()
+        putOn(window, 0.5f, 0.9f)
+        val x = pointer.x
+        push(0f, 15f, 60)
+        assertEquals(Desk.WINDOWS + window.key, pointer.key)
+        assertEquals(x, pointer.x, 0f)
+        assertEquals(window.bounds.bottom - 1f, pointer.y, 0f)
+    }
+
+    @Test
+    fun `pushed over the top of a window it does not go to a taller one beside it`() {
+        val window = open()
+        val tall = DeskWindow(keys++).also { it.upright = true }
+        desk.open(tall)
+        assertTrue(tall.bounds.height > window.bounds.height + 60)
+        putOn(window, 0.8f, 0.2f)
+        assertEquals(listOf(Desk.WINDOWS + window.key), push(0f, -20f, 40))
+        assertEquals(window.bounds.top.toFloat(), pointer.y, 0f)
+        // Sideways it is met as ever.
+        assertEquals(listOf(window, tall).map { Desk.WINDOWS + it.key }, push(20f, 0f, 60))
+    }
+
+    @Test
+    fun `it comes onto the next thing where it left the last, also at the very end of it`() {
+        val tall = open()
+        desk.setSize(tall, 900, 1000)
+        for (seen in listOf(0.5, 0.8, 1.0, 1.3, 1.7)) for (width in 500..1400 step 100) {
+            desk.metrics = desk.metrics.copy(seen = seen)
+            val low = open()
+            desk.setSize(low, width, 500)
+            for (share in listOf(0.02f, 0.97f)) for ((from, to, step) in listOf(Triple(tall, low, 20f), Triple(low, tall, -20f))) {
+                if (from === low && share > 0.5f) continue
+                putOn(from, if (step > 0) 0.95f else 0.05f, share)
+                val height = pointer.heading.rise
+                val met = push(step, 0f, 12)
+                assertEquals("seen $seen width $width", listOf(from, to).map { Desk.WINDOWS + it.key }, met)
+                assertEquals(height, pointer.heading.rise, 0.12 * seen)
+            }
+            desk.remove(low)
+        }
+    }
+
+    @Test
+    fun `with everything else behind its back it still is on something`() {
+        val near = open()
+        val far = open()
+        far.yaw = 2.6
+        desk.layOut()
+        putOn(far)
+        val before = desk.layout
+        desk.remove(far)
+        pointer.follow(before)
+        assertTrue(pointer.over)
+        assertTrue(desk.layout.rect(pointer.plane).contains(pointer.x, pointer.y))
+        assertEquals(1, desk.windows.count { it === near })
+    }
+
+    @Test
     fun `it goes onto a window that lies across its way`() {
         val behind = open()
         val front = open()
@@ -197,6 +260,38 @@ class DeskPointerTest {
         desk.pin(pinned, false)
         assertEquals(1.0, pinned.zoom, 0.0)
         assertEquals(null, pinned.pitch)
+    }
+
+    @Test
+    fun `a pinned window is as large and as near the edge at every size of the others`() {
+        val pinned = open()
+        desk.pin(pinned, true)
+        fun seen() = desk.layout.rect(pinned.slot).let { Pair(desk.layout.heading(pinned.slot, it.left.toFloat(), it.top.toFloat()), desk.layout.heading(pinned.slot, it.right.toFloat(), it.bottom.toFloat())) }
+        val before = seen()
+        for (size in listOf(2.0, 0.5, 1.3)) {
+            desk.metrics = desk.metrics.copy(seen = size)
+            desk.layOut()
+            assertEquals(before.first.around, seen().first.around, 1e-6)
+            assertEquals(before.second.around, seen().second.around, 1e-6)
+            assertEquals(before.first.rise, seen().first.rise, 1e-6)
+        }
+    }
+
+    @Test
+    fun `a pinned window put onto a screen is one of its windows, not above them for ever`() {
+        val pinned = open()
+        desk.setSize(pinned, 1000, 600, 1.2)
+        desk.pin(pinned, true)
+        desk.addScreen(look = 1.0)
+        desk.toNextScreen(pinned)
+        assertFalse(pinned.pinned)
+        val screen = desk.screens.single()
+        val next = open(look = screen.yaw)
+        assertEquals(screen.id, next.screen)
+        val middle = next.bounds.let { desk.windowAt(it.centerX.toFloat(), it.centerY.toFloat()) }
+        assertEquals(next.key, middle?.key)
+        desk.toSpace(pinned)
+        assertEquals("as large as before it was pinned", 1.2, pinned.zoom, 0.0)
     }
 
     @Test
