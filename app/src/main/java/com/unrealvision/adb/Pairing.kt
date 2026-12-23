@@ -195,7 +195,13 @@ object Pairing {
      * after [PAIR_TIMEOUT_MS] the connection is closed and the attempt counts as failed.
      */
     private fun pair(context: Context, target: Int, digits: String): String? {
-        val link = AdbLink(context)
+        val link = try {
+            AdbLink(context)
+        } catch (t: Throwable) {
+            // The app's key cannot be read, or made, right now.
+            AccessLog.fail("ключ приложения", t)
+            return "Телефон не ответил. Попробуйте ещё раз."
+        }
         var result: String? = NO_ANSWER
         val thread = Thread({
             result = try {
