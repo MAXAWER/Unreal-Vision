@@ -33,7 +33,7 @@ ICONS = {
     "uv_battery_charge": ("fill", "battery-charging"), "uv_wifi": ("bold", "wifi-high"),
     "uv_glasses": ("fill", "eyeglasses"), "uv_cube": ("fill", "cube"), "uv_space": ("bold", "cube-focus"),
     "uv_scenery": ("fill", "mountains"), "uv_search": ("bold", "magnifying-glass"),
-    "uv_trash": ("fill", "trash"), "uv_overview": ("fill", "grid-four"), "uv_stack": ("fill", "stack"),
+    "uv_trash": ("fill", "trash"), "uv_stack": ("fill", "stack"),
     "uv_phone": ("fill", "device-mobile"), "uv_phone_off": ("fill", "device-mobile-slash"),
     "uv_mouse": ("fill", "mouse-simple"), "uv_move": ("bold", "arrows-out-cardinal"),
     "uv_window": ("fill", "app-window"), "uv_split": ("fill", "square-split-horizontal"),
@@ -45,6 +45,7 @@ ICONS = {
     "uv_one": ("fill", "number-circle-one"), "uv_two": ("fill", "number-circle-two"),
     "uv_three": ("fill", "number-circle-three"), "uv_four": ("fill", "number-circle-four"),
     "uv_rewind": ("fill", "rewind"), "uv_ahead": ("fill", "fast-forward"),
+    "uv_gamepad": ("fill", "game-controller"), "uv_direct": ("fill", "monitor-arrow-up"), "uv_size": ("fill", "frame-corners"),
 }
 
 HEAD = """<?xml version="1.0" encoding="utf-8"?>

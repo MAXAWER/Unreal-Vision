@@ -4,172 +4,172 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioManager
 import android.view.Gravity
-import android.view.View
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
+import com.unrealvision.ControlMode
+import com.unrealvision.Prefs
 import com.unrealvision.R
 import com.unrealvision.Stabilization
-import com.unrealvision.core.layout.Video3d
+import com.unrealvision.core.shell.SizeScale
+import com.unrealvision.core.shell.SizeStep
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.Segments
-import com.unrealvision.ui.Slider
-import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
-import kotlin.math.exp
-import kotlin.math.ln
+import com.unrealvision.ui.title
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** A round button with a symbol and its name below; lit while what it stands for is on. */
-@SuppressLint("ViewConstructor")
-class RoundSwitch(context: Context, private val ui: Ui, private val icon: Int, title: String, click: () -> Unit) : LinearLayout(context) {
-    private val disc = ImageView(context)
-    val label: TextView = ui.label(title, D.MICRO, ui.p.TEXT_DIM)
-    private var on: Boolean? = null
-
-    init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        disc.scaleType = ImageView.ScaleType.CENTER
-        addView(disc, ui.lp(54, 54))
-        label.gravity = Gravity.CENTER
-        label.maxLines = 2
-        label.setLineSpacing(0f, 1.05f)
-        addView(label, ui.lp(Ui.MATCH, top = D.DENSE))
-        contentDescription = title
-        ui.action(this, click)
-        Touch.lively(this, hover = 1.05f)
-        set(false)
-    }
-
-    fun set(state: Boolean) {
-        if (on == state) return
-        on = state
-        isSelected = state
-        disc.background = if (state) ui.pressable(0xFFFFFFFF.toInt(), 0xE6FFFFFF.toInt(), D.CAPSULE) else ui.pressable(ui.p.FILL, ui.p.FILL_PRESSED, D.CAPSULE)
-        disc.setImageDrawable(ui.glyph(icon, if (state) 0xFF1B1C20.toInt() else ui.p.TEXT, 24))
-    }
-}
-
 /**
- * The control centre: how the space behaves, how large the windows are, light and sound, and the
- * things one reaches for in the middle of something. Opens above the dock.
+ * The control centre, what one reaches for in the middle of something: how the windows behave, how
+ * large everything is, light and sound; beside them what has a state, and below that what is done
+ * with one click. Opens above the dock and is wide rather than high, so that the window behind it
+ * stays in sight.
  */
 @SuppressLint("ViewConstructor")
 class ControlPanel(context: Context, private val ui: Ui) : FrameLayout(context) {
     private val prefs = VisionSession.prefs
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val column = ui.column()
-    private val follow = Segments(ui, listOf("Следует", "Закреплено", "Как монитор")) {
+    private val follow = ChoiceBar(ui, listOf("Идут за мной", "Стоят на месте", "Перед глазами")) {
         prefs.stabilization = arrayOf(Stabilization.FOLLOW, Stabilization.FIXED, Stabilization.OFF)[it]
     }
-    private val followHint = ui.label("", D.MICRO, ui.p.TEXT_DIM)
-    private val size = Slider(ui, R.drawable.uv_corners, THICK) { value, done -> setSize(value, done) }
-    private val sizeValue = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
-    private val light = Slider(ui, R.drawable.uv_sun, THICK) { value, _ -> VisionSession.setGlassesBrightness(value) }
-    private val sound = Slider(ui, R.drawable.uv_sound, THICK) { value, _ -> setVolume(value) }
-    private val depth = RoundSwitch(context, ui, R.drawable.uv_cube, "Объём") { prefs.stereoDepth = !prefs.stereoDepth }
-    private val video = RoundSwitch(context, ui, R.drawable.uv_film, "3D-видео") { VisionSession.toggleVideo3d() }
-    private val phone = RoundSwitch(context, ui, R.drawable.uv_phone_off, "Погасить\nтелефон") { VisionSession.toggleScreenOff() }
-    private val centre = RoundSwitch(context, ui, R.drawable.uv_focus, "По центру") {
+    private val hint = ui.label("", D.SMALL, ui.p.TEXT_DIM)
+
+    private val scale = SizeScale(Prefs.MIN_WINDOW_SIZE, Prefs.MAX_WINDOW_SIZE)
+    private val size = LevelSlider(ui, R.drawable.uv_size, "Размер", SizeStep.entries.map { scale.place(it.factor) }.toFloatArray()) { place, done ->
+        setSize(place, done)
+    }
+    private val light = LevelSlider(ui, R.drawable.uv_sun, "Яркость") { place, _ ->
+        VisionSession.setGlassesBrightness(place)
+        place
+    }
+    private val sound = LevelSlider(ui, R.drawable.uv_sound, "Звук") { place, _ ->
+        setVolume(place)
+        place
+    }
+
+    private val screens = StateTile(context, ui, "Экраны") { VisionSession.openHome(HomeView.Tab.SCREENS) }
+    private val control = StateTile(context, ui, "Управление") { nextControl() }
+    private val depth = StateTile(context, ui, "Объём") { prefs.stereoDepth = !prefs.stereoDepth }
+
+    private val centre = RoundButton(context, ui, R.drawable.uv_focus, "По центру") {
         VisionSession.recenterView()
         VisionSession.desktop.hidePanel()
     }
-    private val tidy = RoundSwitch(context, ui, R.drawable.uv_split, "Окна в ряд") {
+    private val phone = RoundButton(context, ui, R.drawable.uv_phone_off, "Погасить\nтелефон") { VisionSession.toggleScreenOff() }
+    private val tidy = RoundButton(context, ui, R.drawable.uv_split, "Выровнять\nокна") {
         VisionSession.desktop.tidy()
         VisionSession.desktop.hidePanel()
     }
-    private val scenery = RoundSwitch(context, ui, R.drawable.uv_scenery, "Окружение") { VisionSession.openHome(HomeView.Tab.SCENERY) }
-    private val settings = RoundSwitch(context, ui, R.drawable.uv_settings, "Настройки") { VisionSession.openHome(HomeView.Tab.SETTINGS) }
-    private val stop = RoundSwitch(context, ui, R.drawable.uv_stop, "Выключить") { VisionSession.stop() }
+    private val scenery = RoundButton(context, ui, R.drawable.uv_scenery, "Окружение") { VisionSession.openHome(HomeView.Tab.SCENERY) }
+    private val settings = RoundButton(context, ui, R.drawable.uv_settings, "Настройки") { VisionSession.openHome(HomeView.Tab.SETTINGS) }
+    private val end = RoundButton(context, ui, R.drawable.uv_stop, "Закончить") { ending.click() }
+    private val ending: SecondClick = SecondClick(end, { asks ->
+        end.warning = asks
+        end.show(R.drawable.uv_stop, if (asks) "Точно?" else "Закончить")
+    }) { VisionSession.stop() }
 
     init {
         background = ui.glass(D.WINDOW)
         isClickable = true
-        ui.pad(column, D.GUTTER)
+        clipChildren = false
+        val column = ui.column()
+        column.clipChildren = false
+        column.clipToPadding = false
+        ui.pad(column, D.GUTTER + D.FINE)
+        column.addView(follow, ui.lp(Ui.MATCH, D.ACTION))
+        hint.gravity = Gravity.CENTER
+        column.addView(hint, ui.lp(Ui.MATCH, top = D.GAP, bottom = D.SPACE))
 
-        column.addView(title("Пространство"), ui.lp(Ui.MATCH, bottom = D.GAP))
-        column.addView(follow, ui.lp(Ui.MATCH))
-        column.addView(followHint, ui.lp(Ui.MATCH, top = D.GAP, left = D.TINY))
-
-        // Sliders on the left, switches on the right: wide rather than high, so that it fits
-        // above the dock and leaves the window behind it in sight.
-        val halves = ui.row(Gravity.CENTER_VERTICAL)
-        val sliders = ui.column()
-        val sizeRow = ui.row()
-        sizeRow.addView(title("Размер окон"), ui.lp(0, Ui.WRAP, 1f))
-        sizeRow.addView(sizeValue)
-        sliders.addView(sizeRow, ui.lp(Ui.MATCH, bottom = D.GAP))
-        sliders.addView(size, ui.lp(Ui.MATCH))
-        sliders.addView(light, ui.lp(Ui.MATCH, top = D.INSET))
-        sliders.addView(sound, ui.lp(Ui.MATCH, top = D.INSET))
-        halves.addView(sliders, ui.lp(0, Ui.WRAP, 1f, right = D.GUTTER))
-        val switches = ui.column()
-        for ((index, group) in listOf(listOf(depth, video, phone, centre), listOf(tidy, scenery, settings, stop)).withIndex()) {
-            val row = ui.row(Gravity.TOP)
-            for (button in group) row.addView(button, ui.lp(SWITCH, Ui.WRAP))
-            switches.addView(row, ui.lp(Ui.WRAP, top = if (index == 0) 0 else D.INSET))
+        // Three sliders are exactly as high as the tiles and the round buttons with their names.
+        val halves = ui.row(Gravity.TOP)
+        val levels = ui.column()
+        for ((index, slider) in listOf(size, light, sound).withIndex()) {
+            levels.addView(slider, ui.lp(Ui.MATCH, top = if (index == 0) 0 else D.OFFSET))
         }
-        halves.addView(switches)
-        column.addView(halves, ui.lp(Ui.MATCH, top = D.SPACE))
-        light.contentDescription = "Яркость очков"
-        sound.contentDescription = "Громкость"
-        size.contentDescription = "Размер окон"
-        addView(column, LayoutParams(ui.dp(WIDTH), Ui.WRAP))
+        val rest = ui.column()
+        val states = ui.row()
+        for ((index, tile) in listOf(screens, control, depth).withIndex()) {
+            states.addView(tile, ui.lp(0, TILE, 1f, left = if (index == 0) 0 else D.INSET))
+        }
+        rest.addView(states, ui.lp(Ui.MATCH))
+        val once = ui.row(Gravity.TOP)
+        for (button in listOf(centre, phone, tidy, scenery, settings, end)) once.addView(button, ui.lp(0, Ui.WRAP, 1f))
+        rest.addView(once, ui.lp(Ui.MATCH, top = D.OFFSET))
+        for (group in arrayOf(halves, levels, rest, states, once)) group.clipChildren = false
+        halves.addView(levels, ui.lp(LEVELS))
+        halves.addView(rest, ui.lp(REST, left = D.GUTTER + D.FINE))
+        column.addView(halves, ui.lp(Ui.WRAP))
+        addView(column, LayoutParams(Ui.WRAP, Ui.WRAP))
     }
 
-    private fun title(text: String) = ui.label(text, D.CAPTION, ui.p.TEXT_DIM, bold = true)
-
+    /** Brings everything in line with how things stand. */
     fun refresh() {
-        follow.select(
+        follow.select(prefs.stabilization.let { if (it == Stabilization.FOLLOW) 0 else if (it == Stabilization.FIXED) 1 else 2 })
+        hint.say(
             when (prefs.stabilization) {
-                Stabilization.FOLLOW -> 0
-                Stabilization.FIXED -> 1
-                Stabilization.OFF -> 2
+                Stabilization.FOLLOW -> "Повернётесь — плавно догонят."
+                Stabilization.FIXED -> "Как мебель: остаются там, где поставили."
+                Stabilization.OFF -> "Всегда посередине."
             },
         )
-        followHint.text = when (prefs.stabilization) {
-            Stabilization.FOLLOW -> "Окна висят в воздухе и плавно идут за вами. Хорошо на ходу."
-            Stabilization.FIXED -> "Окна стоят на своих местах, пока вы не нажмёте «По центру»."
-            Stabilization.OFF -> "Картинка неподвижна относительно очков."
-        }
-        size.value = (ln(prefs.windowSize / MIN_SIZE) / ln(MAX_SIZE / MIN_SIZE)).toFloat()
-        sizeValue.text = "${(prefs.windowSize * 100).roundToInt()} %"
+        size.show(scale.place(prefs.windowSize))
+        size.word = nameOf(prefs.windowSize)
         val brightness = VisionSession.glassesBrightness
-        light.visibility = if (brightness == null) View.GONE else View.VISIBLE
-        brightness?.let { light.value = it }
+        light.known = brightness != null
+        light.show(brightness ?: 0f)
         audio?.let {
             val top = it.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            sound.value = it.getStreamVolume(AudioManager.STREAM_MUSIC) / top.toFloat()
+            sound.show(it.getStreamVolume(AudioManager.STREAM_MUSIC) / top.toFloat())
         }
-        depth.set(prefs.stereoDepth)
-        video.set(prefs.video3d != Video3d.OFF)
-        phone.set(VisionSession.screenOff)
+        screens.show(R.drawable.uv_displays, VisionSession.windows.desk.preset?.title ?: "По-своему")
+        when (prefs.controlMode) {
+            ControlMode.TOUCHPAD -> control.show(R.drawable.uv_phone, "Тачпад")
+            ControlMode.AIR_MOUSE -> control.show(R.drawable.uv_air, "Указка")
+            ControlMode.HEAD -> control.show(R.drawable.uv_glasses, "Голова")
+        }
+        depth.show(R.drawable.uv_cube, if (prefs.stereoDepth) "Включён" else "Выключен", lit = prefs.stereoDepth)
+        if (VisionSession.screenOff) phone.show(R.drawable.uv_phone, "Включить\nтелефон") else phone.show(R.drawable.uv_phone_off, "Погасить\nтелефон")
     }
 
-    private fun setSize(value: Float, done: Boolean) {
-        val factor = MIN_SIZE * exp(value * ln(MAX_SIZE / MIN_SIZE))
-        sizeValue.text = "${(factor * 100).roundToInt()} %"
-        if (done || kotlin.math.abs(factor / prefs.windowSize - 1) > 0.02) prefs.windowSize = factor.toFloat()
+    private fun nameOf(factor: Float): String = when (SizeStep.of(factor)) {
+        SizeStep.COMPACT -> "Компактный"
+        SizeStep.NORMAL -> "Обычный"
+        SizeStep.LARGE -> "Большой"
+        SizeStep.CINEMA -> "Кинозал"
+        null -> "Размер"
     }
 
-    private fun setVolume(value: Float) {
+    private fun setSize(place: Float, done: Boolean): Float {
+        val factor = scale.factor(place)
+        size.word = nameOf(factor)
+        // Everything is laid out anew for it: not for every pixel of the way.
+        if (done || SizeStep.of(factor) != null || abs(factor / prefs.windowSize - 1) > 0.02f) prefs.windowSize = factor
+        return scale.place(factor)
+    }
+
+    private fun setVolume(place: Float) {
         val manager = audio ?: return
         val top = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         try {
-            manager.setStreamVolume(AudioManager.STREAM_MUSIC, (value * top).roundToInt(), 0)
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, (place * top).roundToInt(), 0)
         } catch (e: SecurityException) {
             // «Не беспокоить» may forbid it; the slider goes back at the next refresh.
         }
     }
 
+    /** What the phone is for, one after the other; a mouse or a gamepad works beside any of them. */
+    private fun nextControl() {
+        prefs.controlMode = when (prefs.controlMode) {
+            ControlMode.TOUCHPAD -> ControlMode.AIR_MOUSE
+            ControlMode.AIR_MOUSE -> ControlMode.HEAD
+            ControlMode.HEAD -> ControlMode.TOUCHPAD
+        }
+    }
+
     private companion object {
-        const val WIDTH = 640
-        const val SWITCH = 82
-        const val THICK = 44f
-        const val MIN_SIZE = 0.5
-        const val MAX_SIZE = 2.0
+        const val LEVELS = 224
+        const val REST = 564
+
+        /** Together with the round buttons and the gap between them as high as three sliders and their gaps. */
+        const val TILE = 80
     }
 }

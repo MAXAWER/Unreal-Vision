@@ -7,16 +7,18 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.ImageView
+import com.unrealvision.R
 import com.unrealvision.Scenery
 import com.unrealvision.core.scenery.SceneryPainter
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Design as D
-import com.unrealvision.ui.Palette
+import com.unrealvision.ui.Glide
 import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
 import java.util.concurrent.Executors
@@ -114,36 +116,40 @@ class SceneryView(context: Context) : View(context) {
 /** The choice of surroundings, as pictures of them. */
 @SuppressLint("ViewConstructor")
 class SceneryPicker(context: Context, private val ui: Ui) : FrameLayout(context) {
-    private val names = LinkedHashMap<Scenery, View>()
+    private val cards = LinkedHashMap<Scenery, SceneryCard>()
 
     init {
+        clipChildren = false
         val column = ui.column()
+        column.clipChildren = false
         column.gravity = Gravity.CENTER_HORIZONTAL
-        column.addView(ui.label("Окружение", D.TITLE, bold = true), ui.lp(Ui.WRAP))
-        val hint = ui.label("Что видно за окнами. «Комната» прозрачна: вокруг остаётся настоящий мир.", D.BODY, ui.p.TEXT_DIM)
-        hint.gravity = Gravity.CENTER
-        column.addView(hint, ui.lp(Ui.WRAP, top = D.GAP, bottom = D.SECTION))
-        var row = ui.row()
-        TITLES.forEachIndexed { index, (scenery, name) ->
-            if (index == 0 || index == FIRST_ROW) {
-                row = ui.row()
-                column.addView(row, ui.lp(Ui.WRAP, bottom = D.SPACE))
+        val title = ui.label("Окружение", D.TITLE - 4, bold = true)
+        title.standOut(ui)
+        column.addView(title, ui.lp())
+        val hint = ui.label("«Комната» прозрачна: вокруг остаётся настоящий мир.", D.LEAD)
+        hint.standOut(ui)
+        column.addView(hint, ui.lp(top = D.GAP, bottom = D.SECTION))
+        for (line in TITLES.chunked(FIRST_ROW)) {
+            val row = ui.row()
+            row.clipChildren = false
+            for ((scenery, name) in line) {
+                val card = SceneryCard(context, ui, scenery, name)
+                ui.action(card) {
+                    VisionSession.prefs.scenery = scenery
+                    refresh()
+                }
+                Touch.lively(card, hover = 1.04f)
+                cards[scenery] = card
+                row.addView(card, ui.lp(SceneryCard.WIDE, SceneryCard.HIGH, left = D.GAP, right = D.GAP))
             }
-            val card = SceneryCard(context, ui, scenery, name)
-            ui.action(card) {
-                VisionSession.prefs.scenery = scenery
-                refresh()
-            }
-            Touch.lively(card, hover = 1.04f)
-            names[scenery] = card
-            row.addView(card, ui.lp(Ui.WRAP, left = D.GAP, right = D.GAP))
+            column.addView(row, ui.lp(bottom = D.SPACE))
         }
         addView(column, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
         refresh()
     }
 
     fun refresh() {
-        for ((scenery, card) in names) card.isSelected = VisionSession.prefs.scenery == scenery
+        for ((scenery, card) in cards) card.isSelected = VisionSession.prefs.scenery == scenery
     }
 
     companion object {
@@ -156,58 +162,71 @@ class SceneryPicker(context: Context, private val ui: Ui) : FrameLayout(context)
     }
 }
 
+/** A piece of the surroundings around the horizon, where these pictures live; the ring marks the chosen one. */
 @SuppressLint("ViewConstructor")
 private class SceneryCard(context: Context, private val ui: Ui, private val scenery: Scenery, name: String) : FrameLayout(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
     private val picture = if (scenery == Scenery.ROOM) null else SceneryView.bitmapOf(scenery, 480, 240)
-    private val label: TextView = ui.label(name, D.SMALL, bold = true)
+    private var ring = 0f
+    private val glide = Glide(this) {
+        ring = it.coerceIn(0f, 1f)
+        invalidate()
+    }
 
     init {
         setWillNotDraw(false)
-        ui.pad(label, D.SPACE, D.INSET)
+        line.style = Paint.Style.STROKE
+        val symbol = ImageView(context)
         if (scenery == Scenery.ROOM) {
-            val symbol = android.widget.ImageView(context)
-            symbol.setImageDrawable(ui.glyph(com.unrealvision.R.drawable.uv_glasses, ui.p.TEXT_DIM, 40))
+            symbol.setImageDrawable(ui.glyph(R.drawable.uv_glasses, ui.p.TEXT_DIM, 40))
             addView(symbol, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
         }
-        label.setShadowLayer(ui.dp(4).toFloat(), 0f, 0f, 0xAA000000.toInt())
+        val label = ui.label(name, D.LEAD, bold = true)
+        ui.pad(label, D.GUTTER, D.SPACE)
+        label.standOut(ui)
         addView(label, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.START))
         contentDescription = name
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(
-        MeasureSpec.makeMeasureSpec(ui.dp(236), MeasureSpec.EXACTLY),
-        MeasureSpec.makeMeasureSpec(ui.dp(140), MeasureSpec.EXACTLY),
-    )
+    override fun setSelected(selected: Boolean) {
+        if (selected == isSelected) return
+        super.setSelected(selected)
+        glide.to(if (selected) 1f else 0f, jump = !isShown)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (picture == null) {
+            fill.color = ui.p.FILL
+            return
+        }
+        val shader = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val part = Matrix()
+        part.setRectToRect(RectF(120f, 55f, 360f, 55f + 240f * h / w), RectF(0f, 0f, w.toFloat(), h.toFloat()), Matrix.ScaleToFit.FILL)
+        shader.setLocalMatrix(part)
+        fill.shader = shader
+    }
 
     override fun onDraw(canvas: Canvas) {
         val r = ui.dp(D.PLATE).toFloat()
-        val inset = ui.dp(3f).toFloat()
-        paint.style = Paint.Style.FILL
-        if (picture != null) {
-            val shader = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            val m = Matrix()
-            // The part around the horizon, where these pictures live.
-            m.setRectToRect(
-                android.graphics.RectF(120f, 55f, 360f, 55f + 240f * height / width), android.graphics.RectF(0f, 0f, width.toFloat(), height.toFloat()),
-                Matrix.ScaleToFit.FILL,
-            )
-            shader.setLocalMatrix(m)
-            paint.shader = shader
-        } else {
-            paint.shader = null
-            paint.color = ui.p.FILL
-        }
-        canvas.drawRoundRect(inset, inset, width - inset, height - inset, r, r, paint)
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = if (isSelected) inset else ui.density
-        paint.color = if (isSelected) Palette.WHITE else ui.p.STROKE
-        canvas.drawRoundRect(inset / 2, inset / 2, width - inset / 2, height - inset / 2, r + inset / 2, r + inset / 2, paint)
+        val room = ui.dp(4f).toFloat()
+        canvas.drawRoundRect(room, room, width - room, height - room, r, r, fill)
+        line.strokeWidth = ui.density
+        line.color = EDGE
+        canvas.drawRoundRect(room, room, width - room, height - room, r, r, line)
+        if (ring == 0f) return
+        line.strokeWidth = ui.dp(2.5f).toFloat()
+        line.color = LIT
+        line.alpha = (255 * ring).toInt()
+        // It comes in from a little outside.
+        val at = line.strokeWidth / 2 - (1 - ring) * room
+        canvas.drawRoundRect(at, at, width - at, height - at, r + room - at, r + room - at, line)
     }
 
-    override fun drawableStateChanged() {
-        super.drawableStateChanged()
-        invalidate()
+    companion object {
+        const val WIDE = 240
+        const val HIGH = 144
+        private const val EDGE = 0x33FFFFFF
     }
 }

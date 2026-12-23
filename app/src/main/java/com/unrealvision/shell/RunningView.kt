@@ -2,123 +2,166 @@ package com.unrealvision.shell
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.unrealvision.R
+import com.unrealvision.core.desk.DeskScreen
+import com.unrealvision.core.workspace.WindowPhase
+import com.unrealvision.scene.VdWindow
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Design as D
+import com.unrealvision.ui.OptionFlow
+import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
 
-/** What is open and what was used lately, as a list: to go there, or to close it. */
+/** What is open and what was used lately: a click goes there, the cross at the side closes it. */
 @SuppressLint("ViewConstructor")
-class RunningView(context: Context, private val ui: Ui) : ScrollView(context) {
-    private val windowsColumn = ui.column()
-    private var windowModel: List<Any?>? = null
-    private var apps: List<AppEntry> = emptyList()
+class RunningView(context: Context, private val ui: Ui, private val toApps: () -> Unit) : FrameLayout(context) {
+    private val scroll = ScrollView(context)
+    private val open = Group("Открыты")
+    private val recent = Group("Недавние")
+    private val empty = EmptyState(context, ui)
+    private val all = ui.button("Закрыть все", size = D.SMALL) { closing.click() }
+    private val closing: SecondClick = SecondClick(all, { asks ->
+        all.say(if (asks) "Точно?" else "Закрыть все")
+        all.setTextColor(if (asks) ui.p.DANGER else ui.p.TEXT)
+    }) { VisionSession.windows.closeAll() }
 
     init {
-        isFillViewport = true
-        isVerticalScrollBarEnabled = false
-        addView(windowsColumn, LayoutParams(Ui.MATCH, Ui.WRAP))
+        val column = ui.column()
+        column.clipChildren = false
+        val head = ui.row()
+        head.addView(open.title, ui.lp(0, Ui.WRAP, 1f))
+        all.minimumHeight = ui.dp(D.HIT)
+        ui.pad(all, D.EDGE, 0)
+        head.addView(all)
+        head.minimumHeight = ui.dp(D.HIT)
+        head.clipChildren = false
+        column.addView(head, ui.lp(Ui.MATCH, bottom = D.GAP))
+        column.addView(open.cards, ui.lp(Ui.MATCH))
+        recent.title.minimumHeight = ui.dp(D.HIT)
+        recent.title.gravity = Gravity.CENTER_VERTICAL
+        column.addView(recent.title, ui.lp(Ui.MATCH, top = D.INSET, bottom = D.GAP))
+        column.addView(recent.cards, ui.lp(Ui.MATCH, bottom = D.INSET))
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.clipChildren = false
+        scroll.addView(column, LayoutParams(Ui.MATCH, Ui.WRAP))
+        addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
+        empty.show(R.drawable.uv_tasks, "Пока ничего не открыто", "Выбрать приложение") { toApps() }
+        addView(empty, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
     }
 
-    fun refresh(all: List<AppEntry>) {
-        apps = all
-        build()
+    /** Heading and cards of one kind. The cards stay the same as long as what they stand for is there. */
+    private inner class Group(name: String) {
+        val title = ui.label(name, D.HEAD - 2, bold = true)
+        val cards = OptionFlow(context, ui.dp(D.INSET), COLUMNS, equal = true).also { it.clipChildren = false }
+        private val byKey = HashMap<Any, Card>()
+
+        /** Shows cards for [keys] in this order, each brought up to date by [bind]. */
+        fun <T : Any> show(keys: List<T>, bind: Card.(T) -> Unit) {
+            for (gone in byKey.keys - keys.toSet()) cards.removeView(byKey.remove(gone))
+            keys.forEachIndexed { index, key ->
+                val card = byKey.getOrPut(key) { Card() }
+                if (cards.getChildAt(index) !== card) {
+                    cards.removeView(card)
+                    cards.addView(card, index)
+                }
+                card.bind(key)
+            }
+            title.show(keys.isNotEmpty())
+        }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw) post { if (isAttachedToWindow) build() }
+    private inner class Card : LinearLayout(context) {
+        private val icon = ImageView(context)
+        private val name = ui.singleLine(ui.label("", D.BODY, bold = true))
+        private val note = ui.singleLine(ui.label("", D.SMALL, ui.p.TEXT_DIM))
+        private var go: () -> Unit = {}
+        private var end: () -> Unit = {}
+        private val cross = ui.icon(R.drawable.uv_close, "Закрыть") { end() }
+        private var picture: Any? = null
+
+        init {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            background = ui.pressable(ui.p.CARD, ui.p.CARD_PRESSED, D.PLATE)
+            ui.pad(this, D.INSET, D.COMPACT)
+            addView(icon, ui.lp(HIGH - 2 * D.COMPACT, HIGH - 2 * D.COMPACT))
+            val words = ui.column()
+            words.addView(name)
+            words.addView(note, ui.lp(top = D.FINE))
+            addView(words, ui.lp(0, Ui.WRAP, 1f, left = D.INSET, right = D.GAP))
+            cross.background = ui.pressable(0, ui.p.FILL_PRESSED, D.CAPSULE)
+            cross.setImageDrawable(ui.glyph(R.drawable.uv_close, ui.p.TEXT_DIM, 14))
+            addView(cross, ui.lp(D.ACTION, D.ACTION, right = -D.TINY))
+            ui.action(this) { go() }
+            Touch.lively(this, hover = 1.02f, press = 0.98f)
+            minimumHeight = ui.dp(HIGH)
+        }
+
+        fun show(title: String, state: String?, image: Bitmap?, symbol: Int, front: Boolean, go: () -> Unit, end: (() -> Unit)?) {
+            this.go = go
+            this.end = end ?: {}
+            name.say(title)
+            note.say(state.orEmpty())
+            note.show(!state.isNullOrEmpty())
+            note.setTextColor(if (front) ui.p.ACCENT else ui.p.TEXT_DIM)
+            contentDescription = title
+            cross.contentDescription = "Закрыть $title"
+            cross.show(end != null)
+            if (picture == (image ?: symbol)) return
+            picture = image ?: symbol
+            if (image != null) icon.setImageBitmap(image) else icon.setImageDrawable(ui.glyph(symbol, ui.p.TEXT_DIM, D.INDENT))
+        }
     }
 
-    /** The app switcher: windows (or desktops) that are open, then the apps used lately. */
-    private fun build() {
+    /** Brings the cards in line with the windows; [apps] are all there are on the phone. */
+    fun refresh(apps: List<AppEntry>) {
         val controller = VisionSession.windows
-        val nextModel = listOf(controller.windows.map { listOf(it.key, it.title, it.minimized) }, controller.focused?.key,
-            VisionSession.canCloseApps, VisionSession.prefs.recentApps, apps, width)
-        if (windowModel == nextModel) return
-        windowModel = nextModel
-        windowsColumn.removeAllViews()
-        sectionTitle("Окна")
-        buildOpenWindows()
-        buildRecentApps()
-    }
-
-    private fun sectionTitle(text: String) {
-        windowsColumn.addView(ui.label(text, D.BODY, ui.p.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, Ui.WRAP, top = D.COMPACT, bottom = D.DENSE))
-    }
-
-    private fun buildOpenWindows() {
-        val controller = VisionSession.windows
-        if (controller.windows.isEmpty()) {
-            windowsColumn.addView(
-                ui.label("Открытых окон нет.", D.SMALL, ui.p.TEXT_DIM),
-                ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE),
-            )
-            return
+        val desk = controller.desk
+        val windows = desk.row + controller.windows.filter { it.minimized }
+        val screens = desk.screens.sortedBy { it.yaw }
+        open.show(windows) { window ->
+            show(
+                window.title.ifEmpty { "Окно" }, whereIs(window, window === controller.focused, screens),
+                window.packageName?.let { AppRepository.find(it)?.icon }, if (window.remote) R.drawable.uv_computer else R.drawable.uv_window,
+                window === controller.focused, { VisionSession.desktop.activate(window) },
+            ) { controller.close(window) }
         }
-        for (window in controller.desk.row + controller.windows.filter { it.minimized }) {
-            val note = if (window === controller.focused) "Впереди" else if (window.minimized) "Свёрнуто" else null
-            addApp(window.packageName?.let { AppRepository.find(it) }, window.title.ifEmpty { "Окно ${window.key}" }, note,
-                { VisionSession.desktop.activate(window) }) { controller.close(window) }
-        }
-        if (controller.windows.size > 1) {
-            windowsColumn.addView(ui.button("Закрыть все", size = D.SMALL) { controller.closeAll() }, ui.lp(top = D.TINY, bottom = D.DENSE))
-        }
-    }
-
-    /** One app: the whole row goes to it, the cross at its end closes it. */
-    private fun addApp(entry: AppEntry?, title: String, note: String?, go: () -> Unit, close: (() -> Unit)?) {
-        val row = ui.row()
-        row.background = ui.pressable(ui.p.CARD, ui.p.CARD_PRESSED, D.PLATE)
-        ui.pad(row, D.COMPACT, D.DENSE)
-        ui.action(row, go)
-        row.contentDescription = title
-        val icon = ImageView(context)
-        val picture = entry?.icon
-        if (picture != null) icon.setImageBitmap(picture) else icon.setImageDrawable(ui.glyph(R.drawable.uv_window, ui.p.TEXT_DIM, D.ICON_SMALL))
-        row.addView(icon, ui.lp(D.ICON_SMALL, D.ICON_SMALL))
-        row.addView(ui.singleLine(ui.label(title, D.BODY)), ui.lp(0, Ui.WRAP, 1f, left = D.INSET, right = D.INSET))
-        if (note != null) row.addView(ui.label(note, D.CAPTION, ui.p.TEXT_DIM), ui.lp(right = D.INSET))
-        if (close != null) row.addView(ui.icon(R.drawable.uv_close, "Закрыть $title", run = close).also {
-            it.setImageDrawable(ui.glyph(R.drawable.uv_close, ui.p.TEXT, 14))
-        }, ui.lp(D.ICON_SMALL, D.ICON_SMALL))
-        windowsColumn.addView(row, ui.lp(Ui.MATCH, Ui.WRAP, bottom = D.DENSE))
-    }
-
-    /** Apps launched lately, to go back to or to close. */
-    private fun buildRecentApps() {
-        val open = VisionSession.windows.windows.mapNotNull { it.packageName }.toSet()
-        val recent = VisionSession.prefs.recentApps
-            .filter { it !in open }
-            .mapNotNull { AppRepository.find(it) }
-            .take(MAX_RECENT_SHOWN)
-        sectionTitle("Недавние")
-        if (recent.isEmpty()) {
-            windowsColumn.addView(
-                ui.label("Здесь появятся приложения, открытые через Unreal Vision.", D.SMALL, ui.p.TEXT_DIM),
-                ui.lp(Ui.MATCH, Ui.WRAP),
-            )
-            return
-        }
-        val canClose = VisionSession.canCloseApps
-        for (entry in recent) {
-            addApp(entry, entry.label, null, { VisionSession.launchApp(entry) },
-                if (canClose) ({ VisionSession.closeApp(entry.packageName) }) else null)
-        }
-        if (!canClose) {
-            windowsColumn.addView(
-                ui.label("Закрывать приложения можно со встроенным доступом.", D.CAPTION, ui.p.TEXT_DIM),
-                ui.lp(Ui.MATCH, Ui.WRAP, top = D.TINY),
+        all.show(windows.size > 1)
+        val shown = windows.mapNotNull { it.packageName }.toSet()
+        val lately = VisionSession.prefs.recentApps.filter { it !in shown }.mapNotNull { name -> apps.firstOrNull { it.packageName == name } }.take(MOST_RECENT)
+        recent.show(lately) { app ->
+            show(
+                app.label, null, app.icon, R.drawable.uv_window, false, { VisionSession.launchApp(app) },
+                if (VisionSession.canCloseApps) ({ VisionSession.closeApp(app.packageName) }) else null,
             )
         }
+        val nothing = windows.isEmpty() && lately.isEmpty()
+        empty.show(nothing)
+        scroll.show(!nothing)
+    }
+
+    private fun whereIs(window: VdWindow, front: Boolean, screens: List<DeskScreen>): String = when {
+        window.minimized -> "Свёрнуто"
+        window.phase == WindowPhase.FAILED -> "Закрылось"
+        window.phase == WindowPhase.ELSEWHERE -> "Открыто на телефоне"
+        front -> "Перед вами"
+        window.pinned -> "Закреплено в углу"
+        window.screen != 0 && screens.size > 1 -> "Экран ${screens.indexOfFirst { it.id == window.screen } + 1}"
+        window.screen != 0 -> "На экране"
+        else -> "В пространстве"
     }
 
     private companion object {
-        const val MAX_RECENT_SHOWN = 10
+        const val COLUMNS = 2
+        const val HIGH = 64
+        const val MOST_RECENT = 6
     }
 }
