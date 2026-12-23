@@ -32,7 +32,7 @@ val DeskPreset.title: String
  * glasses, on Home, and on the phone.
  */
 @SuppressLint("ViewConstructor")
-class ScreensPanel(context: Context, private val ui: Ui) : ScrollView(context) {
+class ScreensPanel(context: Context, private val ui: Ui, titled: Boolean = !ui.phone) : ScrollView(context) {
     private val column = ui.column()
     private val cards = LinkedHashMap<DeskPreset, PresetCard>()
     private val own = ui.label("", D.CAPTION, ui.p.TEXT_DIM)
@@ -42,10 +42,10 @@ class ScreensPanel(context: Context, private val ui: Ui) : ScrollView(context) {
         clipToPadding = false
         clipChildren = false
         column.clipChildren = false
-        if (!ui.phone) column.addView(ui.label("Экраны", 26f, bold = true), ui.lp(Ui.MATCH))
+        if (titled) column.addView(ui.label("Экраны", 26f, bold = true), ui.lp(Ui.MATCH))
         column.addView(
             ui.label("Как разложить рабочий стол. Открытые окна никуда не денутся.", D.SMALL, ui.p.TEXT_DIM),
-            ui.lp(Ui.MATCH, top = if (ui.phone) 0 else D.TINY, bottom = D.SPACE),
+            ui.lp(Ui.MATCH, top = if (titled) D.TINY else 0, bottom = D.SPACE),
         )
         val flow = ui.flow(if (ui.phone) 2 else 4, equal = true)
         flow.clipChildren = false

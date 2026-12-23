@@ -196,6 +196,11 @@ class InputDevices(
         }
     }
 
+    /** Looks at what is connected while no session does so all the time. */
+    fun look() {
+        if (!live) refreshList()
+    }
+
     private fun refreshList() {
         val keyboardBefore = hasKeyboard
         listed = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }

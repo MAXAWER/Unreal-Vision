@@ -7,6 +7,7 @@ import android.widget.ScrollView
 import com.unrealvision.Scenery
 import com.unrealvision.core.input.ConnectedDevice
 import com.unrealvision.core.input.NodeKind
+import com.unrealvision.core.input.PointerArbiter
 import com.unrealvision.phone.SettingsActivity
 import com.unrealvision.session.InputDevices
 import com.unrealvision.session.VisionSession
@@ -116,7 +117,13 @@ class SettingsShots : Stage() {
 
     @Test fun connected() {
         connect(connected)
+        set("active", true)
+        val arbiter = VisionSession::class.java.getDeclaredField("arbiter").also { it.isAccessible = true }.get(VisionSession) as PointerArbiter
+        arbiter.moved(PointerArbiter.Source.MOUSE, 1)
+        InputDevices::class.java.getDeclaredField("live").also { it.isAccessible = true }.set(VisionSession.devices, true)
         page("s-connected", SettingsPage.CONTROL)
+        InputDevices::class.java.getDeclaredField("live").also { it.isAccessible = true }.set(VisionSession.devices, false)
+        set("active", false)
         connect(emptyList())
     }
 

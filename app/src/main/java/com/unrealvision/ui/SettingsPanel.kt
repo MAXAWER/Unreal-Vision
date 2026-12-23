@@ -136,7 +136,7 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
 
     private fun opened(page: SettingsPage): Opened {
         if (page == SettingsPage.SCREENS) {
-            val screens = ScreensPanel(context, ui)
+            val screens = ScreensPanel(context, ui, titled = false)
             return Opened(page, screens, screens::refresh)
         }
         val form = Form(ui)

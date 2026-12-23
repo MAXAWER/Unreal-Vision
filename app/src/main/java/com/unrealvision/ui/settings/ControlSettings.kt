@@ -53,16 +53,25 @@ private val WAYS = listOf(
     Way(SettingsPage.VOICE) { if (voice) "Включён" else "Выключен" },
 )
 
-/** What leads the cursor just now, for the row of the topic. */
+/** How the phone leads the cursor, for the row of the topic. */
 internal fun Prefs.controlNow(): String = WAYS.first().state(this)
 
-/** Six ways to control, all of them at once: there is nothing to switch over. */
+/** Six ways to control, all of them at once: there is nothing to switch over. The ring is around the one that leads. */
 private fun Rows.ways() {
     val grid = CardGrid(ui) { width -> if (width >= THREE_ACROSS) 3 else 2 }
     val cards = WAYS.map { way -> StateCard(ui, way.page.icon, way.name) { open(way.page) } }
     for (card in cards) grid.addView(card)
     form.add(grid)
-    form.live { cards.forEachIndexed { index, card -> card.show(WAYS[index].state(prefs), WAYS[index].here()) } }
+    form.live {
+        VisionSession.devices.look()
+        val leading = VisionSession.pointedBy
+        // What led last may have been unplugged since.
+        grid.chosen = if (leading == null) -1 else WAYS.indexOfFirst { it.source == leading && it.here() != false }
+        cards.forEachIndexed { index, card ->
+            val way = WAYS[index]
+            card.show(if (index == grid.chosen && way.page == SettingsPage.HEAD) "Ведёт сейчас" else way.state(prefs), way.here())
+        }
+    }
 }
 
 private const val THREE_ACROSS = 480
