@@ -287,7 +287,8 @@ class WorkspaceKeeper(
         looking = true
         PrivilegedClient.async<List<TaskLine>?>(null, { it.listTasks().mapNotNull { line -> TaskLine.decode(line) } }) { found ->
             looking = false
-            if (found.isNullOrEmpty() || !running) return@async
+            // Something always runs. A list without it means that Android would not say, not that all are gone.
+            if (found == null || found.none { it.running } || !running) return@async
             compare(found)
         }
     }

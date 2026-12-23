@@ -39,12 +39,15 @@ class WorkspaceKeeperTest {
     /** The helper's displays by id, and Android's tasks: which display each is on, by package. */
     private val displays = LinkedHashMap<Int, String>()
     private val tasks = LinkedHashMap<String, Int>()
+
+    /** Android says what runs where, not only what was used lately. */
+    private var tasksKnown = true
     private val helper = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IPrivilegedService::class.java)) { _, method, args ->
         when (method.name) {
             "createVirtualDisplay" -> (20 + displays.size).also { displays[it] = args[0] as String }
             "closeVirtualDisplay" -> displays.remove(args[0]).let { null }
             "listVirtualDisplays" -> displays.map { "${it.key}\t${it.value}\t800\t600\t200" }
-            "listTasks" -> tasks.entries.mapIndexed { id, (name, display) -> "$id\t$display\t$name\t1\t1" }
+            "listTasks" -> tasks.entries.mapIndexed { id, (name, display) -> if (tasksKnown) "$id\t$display\t$name\t1\t1" else "$id\t-1\t$name\t0\t0" }
             "startActivityOnDisplay" -> true.also { tasks[(args[0] as Intent).component!!.packageName] = args[1] as Int }
             "bringTask" -> true.also { tasks[tasks.keys.elementAt(args[0] as Int)] = args[1] as Int }
             "asBinder" -> Binder()
@@ -167,6 +170,14 @@ class WorkspaceKeeperTest {
         idle(25_000)
         assertEquals(listOf(WindowPhase.LIVE, WindowPhase.ELSEWHERE), windows.windows.map { it.phase })
         assertEquals(0, tasks["a.maps"])
+    }
+
+    @Test
+    fun `not to know what runs does not close the windows`() {
+        begin()
+        tasksKnown = false
+        idle(12_000)
+        assertEquals(2, windows.windows.size)
     }
 
     @Test
