@@ -71,8 +71,12 @@ class WorkspaceKeeper(
     private val scheduler = SaveScheduler()
     private val guard = RestartGuard(guardFile.load { it })
 
-    /** Read but not on the glasses yet; nothing is written over it meanwhile. */
-    private var waiting: Workspace? = null
+    /**
+     * The desktop is not on the glasses yet. It is still what the file says: nothing of the session is
+     * written over it, but its screens can be chosen there, see [ScreensChoice].
+     */
+    var waiting = false
+        private set
     private var written = ""
     private var queue: RestoreQueue? = null
     private var running = false
@@ -118,16 +122,12 @@ class WorkspaceKeeper(
 
     // ------------------------------------------------------------ beginning and end
 
-    /** The session starts: reads the desktop. [putBack] follows once the scene is there. */
+    /** The session starts. [putBack] follows once the scene is there. */
     fun begin() {
         running = true
         quiet = false
         unopened = emptyList()
-        if (waiting == null) {
-            val kept = if (prefs.restoreDesk) SavedDesk.load(app) else null
-            waiting = kept ?: Workspace()
-            written = kept?.format().orEmpty()
-        }
+        waiting = true
         handler.removeCallbacks(watch)
         handler.postDelayed(watch, WATCH_MS)
     }
@@ -136,7 +136,7 @@ class WorkspaceKeeper(
     fun end() {
         flush()
         running = false
-        waiting = null
+        waiting = false
         queue = null
         for (task in arrayOf(save, step, watch, lookSoon, stood)) handler.removeCallbacks(task)
         PrivilegedClient.async(Unit, { it.watchTasks(null) })
@@ -145,11 +145,12 @@ class WorkspaceKeeper(
         keepGuard()
     }
 
-    /** Puts the desktop that was read on the glasses. */
+    /** Reads the desktop and puts it on the glasses. */
     fun putBack() {
-        val saved = waiting ?: return
-        if (!running || !session.showing) return
-        waiting = null
+        if (!waiting || !running || !session.showing) return
+        waiting = false
+        val saved = (if (prefs.restoreDesk) SavedDesk.load(app) else null) ?: Workspace()
+        written = if (saved.isEmpty) "" else saved.format()
         if (saved.isEmpty) {
             forgetPictures()
             // Nothing kept yet: the screens the user had before, or one to begin with.
@@ -209,14 +210,14 @@ class WorkspaceKeeper(
             it.watchTasks(watcher)
         })
         // Until the desktop is on the glasses nobody can tell whose displays there are.
-        if (adopting || waiting != null) return
+        if (adopting || waiting) return
         adopting = true
         PrivilegedClient.async<Pair<List<String>, List<TaskLine>>?>(null, { service ->
             service.listVirtualDisplays() to service.listTasks().mapNotNull { TaskLine.decode(it) }
         }) { found ->
             adopting = false
             // Asked before the session was ended and begun anew: the windows are yet to be put back.
-            if (found == null || !running || waiting != null) return@async
+            if (found == null || !running || waiting) return@async
             val (displays, tasks) = found
             Log.i(TAG, "helper keeps ${displays.size} displays")
             for (orphan in windows.adopt(displays, tasks)) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(orphan, prefs.closeAppsWithWindow) })
@@ -347,7 +348,7 @@ class WorkspaceKeeper(
 
     /** Something about the desktop changed. Cheap: called at every step of a drag. */
     fun changed() {
-        if (!running || waiting != null) return
+        if (!running || waiting) return
         scheduler.changed(SystemClock.uptimeMillis())
         plan()
     }
@@ -362,7 +363,7 @@ class WorkspaceKeeper(
         handler.removeCallbacks(save)
         if (!scheduler.pending) return
         scheduler.written()
-        if (waiting != null) return
+        if (waiting) return
         val desk = windows.snapshot(bootCount()).withUnopened(unopened)
         // Compared as text, which says nothing of a hair's breadth.
         val text = desk.format()

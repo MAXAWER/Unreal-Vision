@@ -196,6 +196,21 @@ class FirstPagesTest : Stage() {
         VisionSession.prefs.screensOffered = false
     }
 
+    /** The session was resumed without a picture on the glasses: its desktop is still in the file, and is what is changed. */
+    @Test
+    fun screensChosenBeforeTheGlassesComeAreKept() {
+        SavedDesk.keep(app, Workspace(DeskPicture.screensOf(DeskPreset.ONE), listOf(SavedWindow("demo.app/Main", title = "Код"))))
+        set("active", true)
+        VisionSession.keeper.begin()
+        ScreensChoice(app).apply(DeskPreset.THREE)
+        val kept = SavedDesk.load(app)!!
+        VisionSession.keeper.end()
+        assertEquals(3, kept.screens.size)
+        assertEquals(listOf("Код"), kept.windows.map { it.title })
+        set("active", false)
+        VisionSession.prefs.screensOffered = false
+    }
+
     /** Setting straight what is there says nothing of how many there shall be. */
     @Test
     fun tidyingLeavesTheQuestionOpen() {

@@ -394,7 +394,7 @@ class MainActivity : Activity() {
 
     private fun sayWhatIsBelow(running: Boolean) {
         val shown = when {
-            running -> VisionSession.windows.desk.screens
+            running && !VisionSession.keeper.waiting -> VisionSession.windows.desk.screens
             saved == null || !VisionSession.prefs.restoreDesk -> DeskPicture.screensOf(VisionSession.prefs.firstScreens)
             else -> saved?.screens.orEmpty()
         }

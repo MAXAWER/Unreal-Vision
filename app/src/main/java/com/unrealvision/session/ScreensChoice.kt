@@ -9,11 +9,11 @@ import com.unrealvision.core.desk.Workspace
 
 /**
  * The screens of the desktop, wherever they are chosen: on the one that stands on the glasses now,
- * or, before a session, on the one that will come up with the next. That one keeps its windows, too.
+ * or, before it does, on the one that will come up there next. That one keeps its windows, too.
  */
 class ScreensChoice(context: Context) {
     private val app = context.applicationContext
-    private val live: Boolean get() = VisionSession.active
+    private val live: Boolean get() = VisionSession.active && !VisionSession.keeper.waiting
     private var resting: Desk<DeskWindow>? = null
     private var kept: Workspace? = null
 
