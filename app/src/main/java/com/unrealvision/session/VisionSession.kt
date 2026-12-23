@@ -282,7 +282,13 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         followFocus()
         voice.prepare()
         // Only a missing scene is (re)created here: a running app on the glasses stays in front.
-        if (scene == null) showScene()
+        if (scene == null) {
+            showScene()
+        } else if (fresh) {
+            // Android brought it back before the session, or it has yet to go after the last one.
+            keeper.putBack()
+            keeper.onHelper()
+        }
         notifyChanged()
     }
 
