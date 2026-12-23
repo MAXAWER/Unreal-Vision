@@ -343,10 +343,11 @@ class Desktop(
         if (shell.home || shell.overview || shell.panel) return false
         val window = windows.focused ?: return false
         if (window.screen != 0 || !window.fills) return false
-        if (pointer.key == Desk.DOCK) return false
+        val plane = windows.shellPlane(Desk.DOCK)
+        if (pointer.plane == plane) return false
         if (pointer.plane != window.slot) return true
         // Below where it would be the dock is called back, and it stays until the pointer is above it.
-        val dock = windows.space.rect(windows.shellPlane(Desk.DOCK))
+        val dock = windows.space.rect(plane)
         val reach = desk.metrics.margin + if (shell.dockHidden) 0 else dock.height
         return pointer.y < window.bounds.bottom - desk.metrics.handle - reach / windows.space.planes[window.slot].scale
     }
