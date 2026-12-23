@@ -257,7 +257,10 @@ class WorkspaceKeeper(
     fun wake(window: VdWindow) {
         if (window.phase == WindowPhase.LIVE || window.phase == WindowPhase.STARTING || window.remote) return
         if (!PrivilegedClient.isReady) {
-            session.say("Доступ запускается. Окна откроются сразу после этого.")
+            session.say(
+                if (PrivilegedClient.isPaired) "Доступ запускается. Окна откроются сразу после этого."
+                else "Для окон нужен доступ. Настройте его на телефоне.",
+            )
             PrivilegedClient.ensureStarted(userInitiated = true)
             return
         }
