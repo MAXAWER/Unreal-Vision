@@ -59,8 +59,8 @@ class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Pre
         right.clipChildren = false
         val head = ui.row()
         head.minimumHeight = ui.dp(ui.target)
-        head.addView(back, ui.lp(ui.target, ui.target, right = D.INSET))
-        head.addView(title, ui.lp(0, Ui.WRAP, 1f))
+        head.addView(back, ui.lp(ui.target, ui.target, right = D.GAP))
+        head.addView(title, ui.lp(0, Ui.WRAP, 1f, left = D.TINY))
         right.addView(head, ui.lp(Ui.MATCH, bottom = D.INSET))
         right.addView(pages, ui.lp(Ui.MATCH, 0, 1f))
         addView(right, LayoutParams(Ui.MATCH, Ui.MATCH).also { it.leftMargin = ui.dp(NAV + D.SECTION) })

@@ -117,7 +117,10 @@ class ChoiceList(private val ui: Ui, title: String, private val names: List<Stri
 
     fun show(index: Int) {
         val name = names.getOrNull(index).orEmpty()
-        if (now.text.toString() != name) now.text = name
+        if (now.text.toString() != name) {
+            now.text = name
+            head.stateDescription = name
+        }
         marks.forEachIndexed { i, mark -> mark.on(i == index) }
         for (i in 0 until list.childCount) list.getChildAt(i).isSelected = i == index
     }
@@ -140,7 +143,7 @@ class Question(ui: Ui, title: String, text: String, yes: String, run: () -> Unit
         addView(head, ui.lp(Ui.MATCH))
 
         ui.pad(body, D.SPACE, 0)
-        body.addView(ui.label(text, ui.noteSize, ui.p.TEXT_DIM), ui.lp(Ui.MATCH))
+        body.addView(ui.label(Form.bound(text), ui.noteSize, ui.p.TEXT_DIM), ui.lp(Ui.MATCH))
         val answers = ui.row()
         val leave = ui.button("Оставить", size = D.BODY) { unfold.open(false) }
         val go = ui.button(yes, size = D.BODY) {

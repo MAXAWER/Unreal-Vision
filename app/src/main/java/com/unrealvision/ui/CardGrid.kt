@@ -166,6 +166,7 @@ class PictureCards(private val ui: Ui, looks: List<Look<*>>, high: Int, pick: (I
 
         /** Set a little tighter than other text, so that four fit into the width of a phone. */
         fun name(ui: Ui, text: String) = ui.label(text, ui.noteSize, bold = true).also {
+            it.typeface = Fonts.get(550, ui.noteSize)
             it.gravity = Gravity.CENTER
             it.letterSpacing = -0.025f
         }

@@ -169,7 +169,8 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
                 if (drag.move(event)) {
                     if (!before) {
                         grabbed = event.x - position * room
-                        isPressed = false
+                        // It is no click any more, and no long press either.
+                        cancel(event)
                     }
                     glide.hold(((event.x - grabbed) / room).coerceIn(0f, 1f))
                     return true
@@ -185,6 +186,13 @@ class Toggle(private val ui: Ui, initial: Boolean, private val change: (Boolean)
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun cancel(event: MotionEvent) {
+        val end = MotionEvent.obtain(event)
+        end.action = MotionEvent.ACTION_CANCEL
+        super.onTouchEvent(end)
+        end.recycle()
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

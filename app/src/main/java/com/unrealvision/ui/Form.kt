@@ -24,6 +24,9 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     /** What stands last keeps its own distance from what comes next. */
     private var spaced = true
 
+    /** The row to come belongs to the one above it: no line between them. */
+    private var joined = false
+
     init {
         // What is pressed grows a little, and the drop above a slider stands over its line.
         column.clipChildren = false
@@ -69,7 +72,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     fun heading(text: String) {
         val first = column.childCount == 0
         card = null
-        column.addView(ui.label(text, ui.noteSize, ui.p.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, left = D.SPACE, top = if (first) 0 else D.GUTTER, bottom = D.GAP))
+        column.addView(ui.label(text, ui.noteSize, ui.p.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, left = D.TINY, top = if (first) 0 else D.GUTTER, bottom = D.GAP))
         spaced = true
     }
 
@@ -86,7 +89,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         val view = ui.label("", ui.noteSize, ui.p.TEXT_DIM)
         column.addView(view, ui.lp(Ui.MATCH, left = D.TINY, right = D.TINY, top = D.COMPACT))
         live {
-            val now = text()
+            val now = bound(text())
             setText(view, now)
             view.visibility = if (now.isEmpty()) View.GONE else View.VISIBLE
         }
@@ -112,7 +115,8 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
             card = it
             spaced = false
         }
-        if (rule && on.childCount > 0) on.addView(ui.rule(), LinearLayout.LayoutParams(Ui.MATCH, 1).also { it.leftMargin = ui.dp(indent) })
+        if (rule && !joined && on.childCount > 0) on.addView(ui.rule(), LinearLayout.LayoutParams(Ui.MATCH, 1).also { it.leftMargin = ui.dp(indent) })
+        joined = false
         on.addView(view, ui.lp(Ui.MATCH))
         return view
     }
@@ -188,7 +192,8 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
 
     /**
      * A number on a slider. What it changes can be costly, so it is set when the slider rests.
-     * While it is not [ready] there is nothing to set, and [why] stands in place of the number.
+     * While it is not [ready] there is nothing to set, and [why] stands in place of the number; one
+     * without a [title] is not there at all then.
      */
     fun slider(
         title: String, range: IntRange, step: Int, format: (Int) -> String, get: () -> Int, hint: String = "", icon: Int = 0,
@@ -216,6 +221,11 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
             val value = get()
             val now = ready()
             if (control.isEnabled != now) control.isEnabled = now
+            if (title.isEmpty()) {
+                control.visibility = if (now) View.VISIBLE else View.GONE
+                row.minimumHeight = if (now) ui.dp(ROW) else 0
+                ui.pad(row, D.SPACE, if (now) D.INSET else D.DENSE)
+            }
             if (!control.isHeld) setText(shown, if (now) format(value) else why)
             control.value = (value - range.first) / span
         }
@@ -244,13 +254,16 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         val said = words(ui, title, hint(), ALONE)
         row.addView(said, ui.lp(0, Ui.WRAP, 1f, right = D.INSET))
         val control = Toggle(ui, get()) { set(it) }
-        control.contentDescription = title
+        // The whole row answers, not just the switch, and is read out as one thing.
+        control.isFocusable = false
+        control.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         row.addView(control)
-        // The whole row answers, not just the switch.
-        ui.action(row) { set(!get()) }
+        pressed(row) { set(!get()) }
         live {
-            control.set(get())
-            (said.getChildAt(1) as? TextView)?.let { setText(it, hint()) }
+            val on = get()
+            control.set(on)
+            row.stateDescription = if (on) "Включено" else "Выключено"
+            (said.getChildAt(1) as? TextView)?.let { setText(it, bound(hint())) }
         }
     }
 
@@ -311,16 +324,17 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         put(row)
     }
 
-    /** Something that went wrong, in the user's words; what helps comes next, on the same card. */
+    /** Something that went wrong, in the user's words; the row after it is what helps. */
     fun trouble(title: String, text: () -> String) {
         gap()
         val row = row(vertical = true)
         row.addView(ui.label(title, ui.rowSize, bold = true), ui.lp(Ui.MATCH))
         val said = ui.label("", D.SMALL, ui.p.TEXT_DIM)
         row.addView(said, ui.lp(Ui.MATCH, top = D.TINY))
-        row.setPadding(row.paddingLeft, ui.dp(D.OFFSET), row.paddingRight, ui.dp(D.GAP))
+        row.setPadding(row.paddingLeft, ui.dp(D.OFFSET), row.paddingRight, ui.dp(D.TINY))
         row.minimumHeight = 0
-        live { setText(said, text()) }
+        joined = true
+        live { setText(said, bound(text())) }
     }
 
     /** A line to read: a symbol of its state, what it is and what is to be known about it. */
@@ -372,11 +386,14 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
         /** The page of the settings on the glasses, less the padding of a row. */
         private const val ON_GLASSES = 520
 
+        /** [text] with its dashes held to the word before them: no line begins with one. */
+        fun bound(text: String): String = text.replace(" — ", "\u00A0— ")
+
         /** The name of a row and, smaller below it, what there is to know about it. */
         fun words(ui: Ui, title: String, hint: String, above: Int = 0, bold: Boolean = false): LinearLayout = ui.column().also {
             ui.pad(it, 0, above)
             it.addView(ui.label(title, ui.rowSize, bold = bold), ui.lp(Ui.MATCH))
-            if (hint.isNotEmpty()) it.addView(ui.label(hint, ui.noteSize, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.TINY))
+            if (hint.isNotEmpty()) it.addView(ui.label(bound(hint), ui.noteSize, ui.p.TEXT_DIM), ui.lp(Ui.MATCH, top = D.TINY))
         }
     }
 }

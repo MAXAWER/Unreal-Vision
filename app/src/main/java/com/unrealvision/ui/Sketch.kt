@@ -144,30 +144,46 @@ class FollowSketch(ui: Ui, private val how: How) : SketchView(ui, moves = true) 
     }
 }
 
-/** Three lines of text in a window, as large as they will be there. */
+/** A window with text as large as it will be there: the larger, the less of it has room. */
 @SuppressLint("ViewConstructor")
 class TextSketch(ui: Ui, private val scale: Float) : SketchView(ui) {
+    private val lines = ArrayList<String>()
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val wide = minOf(w * 0.94f, h * 1.7f)
+        box.set((w - wide) / 2, dp(2f), (w + wide) / 2, h - dp(2f))
+        pen.typeface = Fonts.get(500, Design.CAPTION)
+        pen.textSize = h * 0.165f * scale
+        lines.clear()
+        var line = ""
+        for (word in WORDS) {
+            val longer = if (line.isEmpty()) word else "$line $word"
+            if (line.isEmpty() || pen.measureText(longer) <= box.width() - 2 * dp(EDGE)) {
+                line = longer
+            } else {
+                lines += line
+                line = word
+            }
+        }
+        val room = ((box.height() - 2 * dp(EDGE) + pen.textSize * (SPACING - 1)) / (pen.textSize * SPACING)).toInt()
+        while (lines.size > room) lines.removeAt(lines.size - 1)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val w = minOf(width * 0.94f, height * 1.7f)
-        val left = (width - w) / 2
-        box.set(left, dp(2f), left + w, height - dp(2f))
         pen.color = (body and 0xFFFFFF) or 0x2E000000
         canvas.drawRoundRect(box, dp(7f), dp(7f), pen)
-        canvas.save()
-        canvas.clipRect(box)
         pen.color = Toggle.blend(ui.p.TEXT_DIM, ui.p.TEXT, 0.5f)
-        pen.typeface = Fonts.get(500, Design.CAPTION)
-        pen.textSize = height * 0.165f * scale
-        var y = box.top + dp(6f) + pen.textSize * 0.8f
-        for (i in LINES.indices) {
-            canvas.drawText(LINES[i], left + dp(7f), y, pen)
-            y += pen.textSize * 1.4f
+        var y = box.centerY() - pen.textSize * SPACING * (lines.size - 1) / 2 + pen.textSize * 0.36f
+        for (i in lines.indices) {
+            canvas.drawText(lines[i], box.left + dp(EDGE), y, pen)
+            y += pen.textSize * SPACING
         }
-        canvas.restore()
     }
 
     private companion object {
-        val LINES = listOf("Доброе утро! Сегодня", "солнечно, и вечером", "мы идём гулять в парк")
+        const val EDGE = 6f
+        const val SPACING = 1.35f
+        val WORDS = "Мы идём в парк у реки, там тепло и тихо, а вечером будем пить чай с пирогом и смотреть новое кино".split(' ')
     }
 }
 
