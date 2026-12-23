@@ -58,6 +58,7 @@ class PairingService : Service() {
         startPending = false
         when (intent?.action) {
             ACTION_CODE -> {
+                wanted = true
                 val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_CODE)?.toString().orEmpty()
                 Pairing.submit(this, code)
             }

@@ -3,9 +3,11 @@ package com.unrealvision.phone
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -91,13 +93,22 @@ class SetupActivity : Activity() {
             val top = ui.dp(D.GAP)
             slides.settle(bars.left, bars.top + top + ui.dp(HEAD), bars.right, bars.bottom)
             frame.getChildAt(1).setPadding(bars.left + ui.dp(D.SPACE), bars.top + top, bars.right + ui.dp(D.SPACE), 0)
+            // What the keyboard has covered comes up again.
+            if (codeField.hasFocus()) codeField.post { codeField.requestRectangleOnScreen(Rect(0, 0, codeField.width, codeField.height)) }
             insets
         }
         ui.spread(this, frame)
+        // Sharing the screen with the settings, as the page asks for, makes it anew.
+        savedInstanceState?.getString(TYPED)?.let {
+            typeHere()
+            codeField.setText(it)
+            codeField.setSelection(it.length)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(ASKED, asked)
+        if (typing) outState.putString(TYPED, codeField.text.toString())
         super.onSaveInstanceState(outState)
     }
 
@@ -137,7 +148,7 @@ class SetupActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        // Refused, the pages still do; the code is then typed here.
+        // Refused, the pages still do; the code is then typed on the page.
         waiting?.let { openSettings(it) }
         waiting = null
     }
@@ -164,11 +175,16 @@ class SetupActivity : Activity() {
 
     private lateinit var wirelessText: TextView
     private lateinit var wirelessButton: TextView
+    private lateinit var codeTitle: TextView
+    private lateinit var codeText: TextView
     private lateinit var codeButton: TextView
     private lateinit var codeState: TextView
     private lateinit var codeField: EditText
     private lateinit var codeCard: View
-    private lateinit var typeHere: TextView
+    private lateinit var instead: TextView
+
+    /** The code is typed on the page instead of in the notification. */
+    private var typing = false
 
     private fun slide(which: SetupStep): View {
         val scroll = ScrollView(this)
@@ -183,7 +199,8 @@ class SetupActivity : Activity() {
         fun spread() {
             if (ui.landscape) body.addView(View(this), ui.lp(0, 0, 1f))
         }
-        body.addView(ui.label(which.title, D.SECTION.toFloat(), bold = true), ui.lp(Ui.MATCH, bottom = D.COMPACT))
+        val title = ui.label(which.title, D.SECTION.toFloat(), bold = true)
+        body.addView(title, ui.lp(Ui.MATCH, bottom = D.COMPACT))
         val text = ui.label(which.text, D.LEAD, ui.p.TEXT_DIM)
         body.addView(text, ui.lp(Ui.MATCH))
         when (which) {
@@ -199,7 +216,11 @@ class SetupActivity : Activity() {
                 body.addView(wirelessButton, wide(top = apart))
                 body.addView(why(), wide(top = D.TINY))
             }
-            SetupStep.CODE -> buildCode(body, ::spread)
+            SetupStep.CODE -> {
+                codeTitle = title
+                codeText = text
+                buildCode(body, ::spread)
+            }
             SetupStep.DONE -> buildDone(body, text, ::spread)
         }
         if (ui.landscape) {
@@ -212,7 +233,7 @@ class SetupActivity : Activity() {
             val column = ui.column()
             ui.pad(column, D.GUTTER, 0)
             // The picture takes the room the words leave.
-            plate.minimumHeight = ui.dp(200)
+            plate.minimumHeight = ui.dp(if (ui.short) 120 else 200)
             column.addView(plate, ui.lp(Ui.MATCH, 0, 1f, bottom = D.SECTION))
             column.addView(body, ui.lp(Ui.MATCH, bottom = D.INSET))
             scroll.addView(column, ViewGroup.LayoutParams(Ui.MATCH, Ui.MATCH))
@@ -271,17 +292,24 @@ class SetupActivity : Activity() {
         codeCard = card
         body.addView(card, wide(top = D.SPACE))
         spread()
-        codeButton = main("Открыть настройки") { begin(SetupStep.CODE) }
+        codeButton = main("") { if (codeAccepted) PrivilegedClient.ensureStarted(userInitiated = true) else begin(SetupStep.CODE) }
         body.addView(codeButton, wide(top = apart))
-        typeHere = aside("Ввести код здесь") {
-            codeCard.visibility = View.VISIBLE
-            typeHere.visibility = View.GONE
+        instead = aside("Ввести код здесь") {
+            typeHere()
             begin()
             codeField.requestFocus()
             codeField.windowInsetsController?.show(WindowInsets.Type.ime())
         }
-        body.addView(typeHere, wide(top = D.TINY))
+        body.addView(instead, wide(top = D.TINY))
     }
+
+    private fun typeHere() {
+        typing = true
+        showCodeState()
+    }
+
+    /** The phone knows the app by now, only what comes after that did not work: no code is needed for another try. */
+    private val codeAccepted: Boolean get() = Pairing.step == Pairing.Step.FAILED && PrivilegedClient.isPaired
 
     private val chosen = Grant.entries.toMutableSet()
 
@@ -344,23 +372,40 @@ class SetupActivity : Activity() {
             if (!first) slides.announceForAccessibility(next.title)
         }
         val online = wifi.connected
-        wirelessText.text = if (online) SetupStep.WIRELESS.text else "Сначала подключитесь к любой сети Wi‑Fi. Интернет не нужен."
-        wirelessButton.text = if (online) "Открыть настройки" else "Открыть Wi‑Fi"
+        say(wirelessText, if (online) SetupStep.WIRELESS.text else "Сначала подключитесь к любой сети Wi‑Fi. Интернет не нужен.")
+        say(wirelessButton, if (online) "Открыть настройки" else "Открыть Wi‑Fi")
         showCodeState()
     }
 
+    /** Once a second everything is looked at, and most of the time nothing has changed. */
+    private fun say(on: TextView, text: String) {
+        if (on.text.toString() != text) on.text = text
+    }
+
     private fun showCodeState() {
+        // Without notifications there is no other place for it.
+        if (asked && !getSystemService(NotificationManager::class.java).areNotificationsEnabled()) typing = true
+        val accepted = codeAccepted
+        say(codeTitle, if (accepted) "Почти готово" else SetupStep.CODE.title)
+        say(codeText, if (accepted) "Код подошёл. Осталось включить доступ." else if (typing) CODE_HERE else SetupStep.CODE.text)
+        codeCard.visibility = if (typing && !accepted) View.VISIBLE else View.GONE
+        instead.visibility = if (typing || accepted) View.GONE else View.VISIBLE
         val message = Pairing.message
-        val said = when (Pairing.step) {
-            Pairing.Step.WORKING -> "Проверяю код…"
-            Pairing.Step.CODE_NEEDED -> message.ifEmpty { "Вижу окно с кодом" }
+        val starting = PrivilegedClient.state == PrivilegedClient.State.STARTING
+        val working = Pairing.step == Pairing.Step.WORKING
+        val said = when {
+            working -> message.ifEmpty { "Проверяю код…" }
+            starting -> "Запускаю…"
+            accepted -> PrivilegedClient.lastError ?: message
+            Pairing.step == Pairing.Step.CODE_NEEDED -> message.ifEmpty { "Вижу окно с кодом" }
             else -> message
         }
-        codeState.setTextColor(if (message.isNotEmpty() && Pairing.step != Pairing.Step.WORKING) ui.p.WARN else ui.p.ACCENT)
-        if (codeState.text.toString() != said) codeState.text = said
+        codeState.setTextColor(if ((accepted || message.isNotEmpty()) && !working && !starting) ui.p.WARN else ui.p.ACCENT)
+        say(codeButton, if (accepted) "Ещё раз" else "Открыть настройки")
+        say(codeState, said)
         codeState.visibility = if (said.isEmpty()) View.GONE else View.VISIBLE
-        codeField.isEnabled = Pairing.step != Pairing.Step.WORKING
-        if (message.isNotEmpty() && Pairing.step != Pairing.Step.WORKING && codeField.length() == CODE_LENGTH) codeField.text.clear()
+        codeField.isEnabled = !working
+        if (message.isNotEmpty() && !working && codeField.length() == CODE_LENGTH) codeField.text.clear()
     }
 
     private fun hideKeyboard() {
@@ -451,6 +496,8 @@ class SetupActivity : Activity() {
 
     private companion object {
         const val ASKED = "asked"
+        const val TYPED = "typed"
+        const val CODE_HERE = "Нажмите «Подключить с помощью кода» и не закрывайте окно. Шесть цифр введите ниже."
         const val NOTIFICATIONS = 2
         const val POLL_MS = 1000L
         const val CODE_LENGTH = 6

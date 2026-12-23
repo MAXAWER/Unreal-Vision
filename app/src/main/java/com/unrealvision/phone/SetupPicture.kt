@@ -175,7 +175,11 @@ class SetupPicture(private val ui: Ui, private val step: SetupStep) : View(ui.co
         // The notification.
         val upper = ui.dp(NOTICE).toFloat()
         val lower = ui.dp(WINDOW).toFloat()
-        val start = (height - upper - lower - ui.dp(D.SECTION)) / 2
+        val both = upper + lower + ui.dp(D.SECTION)
+        // Drawn smaller where the words leave little room.
+        val fit = ((height - left * 2) / both).coerceAtMost(1f)
+        canvas.scale(fit, fit, width / 2f, height / 2f)
+        val start = (height - both) / 2
         box.set(left, start, right, start + upper)
         paint.color = if (light) Palette.WHITE else 0xFF2A2E3A.toInt()
         canvas.drawRoundRect(box, round, round, paint)
