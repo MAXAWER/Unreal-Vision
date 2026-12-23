@@ -105,6 +105,9 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
 
     // What is painted.
     private var picture: SpaceFrame? = null
+
+    /** The plane the hands-free dock and the cursor were on at the last frame. */
+    private var pointedPlane = -1
     private val planeMatrix = Matrix()
     private val placeMatrix = Matrix()
     private var video = Video3d.OFF
@@ -366,19 +369,29 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
 
     // ------------------------------------------------------------ painting
 
-    /** Paints [frame] from now on. */
+    /**
+     * Paints [frame] from now on. While it stays the same (a picture that stands still before the
+     * eyes, or no head to follow) nothing is painted: what goes on inside a window or a pane asks
+     * for that by itself.
+     */
     fun show(frame: SpaceFrame) {
         val layout = frame.layout ?: return
+        // What is about to be snapped to fades by itself, and is only painted while there is something of it.
+        var anew = frame.changed() || picture !== frame || snapScreen != 0 || pointedPlane != controller.pointer.plane
         picture = frame
+        pointedPlane = controller.pointer.plane
+        fun fade(view: View, alpha: Float) {
+            if (view.alpha == alpha) return
+            view.alpha = alpha
+            anew = true
+        }
         fun solid(view: View, key: Int) {
             val index = layout.indexOf(key)
-            val alpha = if (index >= 0) frame.alpha[index] else 0f
-            if (view.alpha != alpha) view.alpha = alpha
+            fade(view, if (index >= 0) frame.alpha[index] else 0f)
         }
         for (view in screens) solid(view, Desk.SCREENS + view.screenId)
         for ((window, view) in views) {
-            val alpha = if (window.slot in 0 until layout.count) frame.alpha[window.slot] else 0f
-            if (view.alpha != alpha) view.alpha = alpha
+            fade(view, if (window.slot in 0 until layout.count) frame.alpha[window.slot] else 0f)
         }
         solid(homeHost, Desk.HOME)
         solid(panelHost, Desk.PANEL)
@@ -388,7 +401,7 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         val space = VisionSession.space
         sceneryView.look(space.lookYaw + layout.frontYaw * SCENERY_TURN, space.lookPitch, layout.focal)
         if (Build.VERSION.SDK_INT >= 31) backdrop?.look(space.lookYaw, space.lookPitch, layout.focal)
-        invalidate()
+        if (anew) invalidate()
     }
 
     /** The window in use shows a [format] 3D video: each eye gets its part of it, [swapped] or not. */
@@ -396,6 +409,12 @@ class GlassesScene(context: Context) : FrameLayout(context), EventDispatcher, Gl
         if (video == format && videoSwapped == swapped) return
         video = format
         videoSwapped = swapped
+        invalidate()
+    }
+
+    /** The views in here are only painted by [dispatchDraw], so whatever changes in one has it run again. */
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
         invalidate()
     }
 
