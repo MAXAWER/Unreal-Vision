@@ -33,6 +33,7 @@ import com.unrealvision.shell.HomeView
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Fonts
+import com.unrealvision.ui.spread
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -317,46 +318,35 @@ class Shots : Stage() {
 
     // ------------------------------------------------------------ the phone
 
-    /** Glass floating over a page of the phone. */
-    private fun phoneGlass(name: String) = phone(name, Activity::class.java) { activity ->
+    /** A page of the phone, scrolled so far that its title has gone into the glass above. */
+    private fun phoneGlass(name: String, scrolled: Int) = phone(name, Activity::class.java) { activity ->
         val ui = com.unrealvision.ui.Ui.forPhone(activity)
-        val page = ui.column()
-        ui.pad(page, 16, 60)
-        for (app in apps.take(9)) {
+        val stack = com.unrealvision.ui.PageStack(ui)
+        val page = com.unrealvision.ui.PhonePage(ui, "Приложения") {}
+        page.action(com.unrealvision.R.drawable.uv_settings, "Настройки") {}
+        for (app in apps + apps.take(4)) {
             val row = ui.row()
-            row.background = ui.rounded(ui.p.CARD, 22f)
+            row.background = ui.card()
             ui.pad(row, 16, 12)
             val image = ImageView(activity)
             image.setImageBitmap(icon(app))
             row.addView(image, ui.lp(44, 44))
             row.addView(ui.label(app.name, 17f, bold = true), ui.lp(0, -2, 1f, left = 14))
-            page.addView(row, ui.lp(-1, bottom = 10))
+            page.column.addView(row, ui.lp(-1, bottom = 10))
         }
-        val frame = com.unrealvision.ui.GlassFrame(activity, page, ui.p === com.unrealvision.ui.Palette.day, ui.density)
-        frame.setBackgroundColor(ui.p.PANEL)
-        val bar = ui.row(android.view.Gravity.CENTER)
-        bar.background = ui.floating(999f)
-        ui.pad(bar, 10)
-        for (id in listOf(com.unrealvision.R.drawable.uv_home, com.unrealvision.R.drawable.uv_scenery, com.unrealvision.R.drawable.uv_displays, com.unrealvision.R.drawable.uv_settings)) {
-            bar.addView(ui.icon(id, "") {}, ui.lp(52, 52, left = 6, right = 6))
-        }
-        frame.float(bar, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = ui.dp(40) })
-        val card = ui.column()
-        card.background = ui.floating(28f)
-        ui.pad(card, 20)
-        card.addView(ui.label("Очки подключены", 22f, bold = true))
-        card.addView(ui.label("Пространство · 120 Гц", 15f, ui.p.TEXT_DIM), ui.lp(top = 6))
-        frame.float(card, FrameLayout.LayoutParams(ui.dp(330), -2, android.view.Gravity.CENTER_HORIZONTAL).also { it.topMargin = ui.dp(230) })
-        activity.setContentView(frame)
+        ui.spread(activity, stack)
+        stack.push(page)
+        idle(200)
+        (all(page).first { it is android.widget.ScrollView }).scrollTo(0, ui.dp(scrolled))
     }
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
-    fun phoneGlassDay() = phoneGlass("p-glass-day")
+    fun phoneGlassDay() = phoneGlass("p-glass-day", 150)
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-night-xxhdpi")
-    fun phoneGlassNight() = phoneGlass("p-glass-night")
+    fun phoneGlassNight() = phoneGlass("p-glass-night", 0)
 
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
@@ -365,7 +355,7 @@ class Shots : Stage() {
     @Test
     @Config(qualifiers = "w411dp-h914dp-xxhdpi")
     fun phoneSettingsPage() = phone("p-settings-space", com.unrealvision.phone.SettingsActivity::class.java) {
-        all(it.window.decorView).first { v -> v.contentDescription == "Пространство" }.performClick()
+        all(it.window.decorView).first { v -> v.contentDescription == "Рабочий стол" }.performClick()
     }
 
     @Test

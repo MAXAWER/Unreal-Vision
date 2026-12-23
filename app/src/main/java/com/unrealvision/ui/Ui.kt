@@ -83,7 +83,10 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false) {
 
     /** A pane of glass (on the phone: a card). */
     fun glass(radius: Float = Design.PLATE, body: Float = 1f): Drawable =
-        if (phone) rounded(p.CARD, radius) else Glass(radius * density, density.coerceAtLeast(1f), body)
+        if (phone) SoftCard(radius * density, density.coerceAtLeast(1f), p === Palette.day) else Glass(radius * density, density.coerceAtLeast(1f), body)
+
+    /** What rows and pictures lie on: a pane on the phone, a brighter patch of the panel on the glasses. */
+    fun card(radius: Float = Design.PLATE): Drawable = if (phone) glass(radius) else rounded(p.CARD, radius)
 
     /** Glass over a page of the phone, in a [GlassFrame]; where nothing can be blurred, nearly solid. */
     fun floating(radius: Float = Design.PLATE): Drawable {

@@ -72,7 +72,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
     /** A row on the current card, set apart from the one above by a hairline that starts at [indent]. */
     fun row(vertical: Boolean, indent: Int = D.SPACE): LinearLayout {
         val on = card ?: ui.column().also {
-            it.background = ui.rounded(ui.p.CARD, D.PLATE)
+            it.background = ui.card()
             it.clipToOutline = true
             column.addView(it, ui.lp(Ui.MATCH))
             card = it

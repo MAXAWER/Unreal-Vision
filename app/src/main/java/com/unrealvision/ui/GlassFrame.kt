@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
 import android.widget.FrameLayout
@@ -15,7 +16,7 @@ import android.widget.FrameLayout
  * seen blurred. [bright] for the light theme, where the glass is milky and the text on it dark.
  */
 @SuppressLint("ViewConstructor")
-class GlassFrame(context: Context, private val page: View, bright: Boolean, density: Float) : FrameLayout(context), GlassStage {
+open class GlassFrame(context: Context, private val page: View, bright: Boolean, density: Float) : FrameLayout(context), GlassStage {
     override val backdrop: Backdrop? = if (Build.VERSION.SDK_INT >= 31 && !Backdrop.off) {
         Backdrop(this, this).also {
             it.bright = bright
@@ -24,6 +25,9 @@ class GlassFrame(context: Context, private val page: View, bright: Boolean, dens
     } else {
         null
     }
+
+    /** What the page itself lies on, when that is not this frame's own background. */
+    var ground: Drawable? = null
 
     init {
         addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -47,8 +51,8 @@ class GlassFrame(context: Context, private val page: View, bright: Boolean, dens
     }
 
     override fun drawBehind(canvas: Canvas, level: Int) {
-        // The frame's own colour is behind the page and has to shine through it as well.
-        background?.draw(canvas)
+        // What the page lies on has to shine through the glass as well.
+        (ground ?: background)?.draw(canvas)
         drawChild(canvas, page, drawingTime)
     }
 
