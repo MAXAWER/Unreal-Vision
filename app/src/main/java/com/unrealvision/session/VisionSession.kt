@@ -551,9 +551,6 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     private fun onVrChanged() {
         if (!::app.isInitialized) return
-        if (com.unrealvision.vr.VrPlayback.active && !active) {
-            toast("Подключите очки и начните: видео появится в них.")
-        }
         syncVr()
         applyGlassesTiming()
         syncSpace()
