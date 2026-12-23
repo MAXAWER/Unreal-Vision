@@ -54,6 +54,10 @@ abstract class Stage {
         val motion = com.unrealvision.ui.Motion::class.java
         (motion.getDeclaredField("moving").also { it.isAccessible = true }.get(com.unrealvision.ui.Motion) as MutableList<*>).clear()
         motion.getDeclaredField("running").also { it.isAccessible = true }.set(com.unrealvision.ui.Motion, false)
+        // The typeface comes from the app's files, and those of the last picture's app are closed.
+        (Fonts::class.java.getDeclaredField("cache").also { it.isAccessible = true }.get(Fonts) as MutableMap<*, *>).clear()
+        Fonts::class.java.getDeclaredField("context").also { it.isAccessible = true }.set(Fonts, null)
+        Fonts.init(org.robolectric.RuntimeEnvironment.getApplication())
     }
 
     /** Lets [ms] go by frame by frame: in one leap only the last of the frames would be drawn. */
