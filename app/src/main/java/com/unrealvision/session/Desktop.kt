@@ -294,7 +294,9 @@ class Desktop(
         // What is pressed keeps the pointer, also when the head looks past its edge at something else.
         val beyond = if (engine.pressed && plane != pointer.plane) windows.space.spotSeen(pointer.plane, space.gaze) else null
         if (beyond != null) pointer.push(beyond.first, beyond.second, pressed = true) else pointer.put(plane, x, y)
-        if (shell.dockHidden && desk.callsDock(plane, space.gaze)) callDock()
+        // A look past the lower edge is what a push against it is.
+        val past = windows.space.spotSeen(plane, space.gaze)?.let { it.second > windows.space.rect(plane).bottom } == true
+        if (shell.dockHidden && desk.callsDock(if (past) -1 else plane, space.gaze)) callDock()
         engine.moveTo(pointer.x, pointer.y)
     }
 

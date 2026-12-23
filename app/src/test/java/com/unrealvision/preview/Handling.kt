@@ -1,5 +1,6 @@
 package com.unrealvision.preview
 
+import com.unrealvision.ControlMode
 import com.unrealvision.Prefs
 import com.unrealvision.Stabilization
 import com.unrealvision.core.desk.Desk
@@ -334,5 +335,29 @@ class Handling : Stage() {
         assertEquals(keyOf("notes"), pointer.key)
         assertTrue("$at ${pointer.y}", pointer.x > b.right)
         engine.primaryUp()
+    }
+
+    @Test
+    fun `the head that points gets to the ends of a window larger than the view and calls the dock below it`() = glasses("h-gaze", listOf("notes")) {
+        val prefs = VisionSession.prefs
+        prefs.stabilization = Stabilization.FOLLOW
+        prefs.windowDistanceCm = 70
+        prefs.windowSize = 2f
+        prefs.controlMode = ControlMode.HEAD
+        head = 0f to 0f
+        idle(500)
+        try {
+            assertTrue(VisionSession.space.gazeValid && desk.shell.dockHidden)
+            turnHead(0f, -10f, 3000)
+            assertFalse("past its lower edge", desk.shell.dockHidden)
+            turnHead(0f, 10f, 3000)
+            assertTrue(desk.shell.dockHidden)
+            turnHead(15f, 0f, 3000)
+            assertEquals("on the corner it is pulled larger by", window("notes").bounds.right - 1f, pointer.x, 2f)
+        } finally {
+            head = null
+            prefs.windowSize = 1f
+            prefs.controlMode = ControlMode.TOUCHPAD
+        }
     }
 }
