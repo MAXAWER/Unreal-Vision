@@ -113,7 +113,7 @@ class RunningView(context: Context, private val ui: Ui, private val toApps: () -
             name.say(title)
             note.say(state.orEmpty())
             note.show(!state.isNullOrEmpty())
-            note.setTextColor(if (front) ui.p.ACCENT else ui.p.TEXT_DIM)
+            note.setTextColor(if (front) ui.accentWords else ui.p.TEXT_DIM)
             contentDescription = title
             cross.contentDescription = "Закрыть $title"
             cross.show(end != null)

@@ -298,7 +298,7 @@ class Form(private val ui: Ui, val column: LinearLayout = ui.column()) {
 
     fun action(title: String, danger: Boolean = false, run: () -> Unit) {
         val row = row(vertical = false)
-        row.addView(ui.label(title, ui.rowSize, if (danger) ui.p.DANGER else ui.p.ACCENT), ui.lp(0, Ui.WRAP, 1f))
+        row.addView(ui.label(title, ui.rowSize, if (danger) ui.p.DANGER else ui.accentWords), ui.lp(0, Ui.WRAP, 1f))
         pressed(row, run)
     }
 

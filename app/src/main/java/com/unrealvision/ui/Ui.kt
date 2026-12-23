@@ -35,6 +35,9 @@ class Ui(val context: Context, val density: Float, val phone: Boolean = false, s
         (config.screenHeightDp < Design.LOW && config.screenWidthDp > config.screenHeightDp))
     val short = phone && config.screenHeightDp < Design.LOW
 
+    /** The accent, for words. */
+    val accentWords = if (phone) p.ACCENT else Palette.ACCENT_WORDS
+
     /** The levels of type: of a page, of a part of it, of a row, and of the word beside or below it. */
     val titleSize = if (phone) Design.TITLE else 28f
     val headSize = if (phone) Design.HEAD else 20f
