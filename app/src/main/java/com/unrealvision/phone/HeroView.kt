@@ -342,6 +342,7 @@ private class HeroPlace(private val ui: Ui, private val scenery: Scenery) {
 
     private val sky = Paint(Paint.DITHER_FLAG)
     private val flat = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val floor = Paint(Paint.DITHER_FLAG)
     private val colours: IntArray = when (scenery) {
         Scenery.ROOM -> intArrayOf(0xFF1C2946.toInt(), 0xFF2C3E66.toInt(), 0xFF4A5480.toInt(), 0xFF1B2036.toInt())
         Scenery.DUSK -> intArrayOf(0xFF1B1636.toInt(), 0xFF54305E.toInt(), 0xFFC96A5C.toInt(), 0xFF3A1F3C.toInt())
@@ -386,6 +387,9 @@ private class HeroPlace(private val ui: Ui, private val scenery: Scenery) {
         w = width
         h = height
         sky.shader = LinearGradient(0f, 0f, 0f, h * 0.92f, colours, floatArrayOf(0f, 0.34f, 0.66f, 1f), Shader.TileMode.CLAMP)
+        // Where the wall meets the floor: soft, for a line would lie right behind the words.
+        val ground = if (scenery == Scenery.ROOM) 0x4D0E1428 else 0x33101116
+        floor.shader = LinearGradient(0f, h * 0.60f, 0f, h * 0.76f, ground and 0xFFFFFF, ground, Shader.TileMode.CLAMP)
         for (light in lights) {
             val clear = light.colour and 0xFFFFFF
             val half = clear or ((light.colour ushr 24) * 2 / 5 shl 24)
@@ -417,11 +421,7 @@ private class HeroPlace(private val ui: Ui, private val scenery: Scenery) {
             canvas.drawCircle(stars[i * 3] * w + dx * 0.3f, stars[i * 3 + 1] * h + dy * 0.3f, ui.density * (0.5f + stars[i * 3 + 2] * 0.7f), flat)
         }
         for (light in lights) canvas.drawPaint(light.paint)
-        if (scenery == Scenery.ROOM || scenery == Scenery.STUDIO) {
-            // Where the wall meets the floor.
-            flat.color = if (scenery == Scenery.ROOM) 0x4D0E1428 else 0x33101116
-            canvas.drawRect(0f, h * 0.68f + dy * 0.4f, w, h, flat)
-        }
+        if (scenery == Scenery.ROOM || scenery == Scenery.STUDIO) canvas.drawRect(0f, h * 0.60f, w, h, floor)
         ridges.forEachIndexed { index, ridge ->
             val share = 0.4f + 0.3f * index
             canvas.translate(dx * share, dy * share)
