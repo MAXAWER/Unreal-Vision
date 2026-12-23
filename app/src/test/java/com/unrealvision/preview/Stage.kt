@@ -55,6 +55,10 @@ abstract class Stage {
     fun steadyFrames() {
         org.robolectric.shadows.ShadowChoreographer.setPaused(true)
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        // What still moved when the last picture was taken waits for a frame that will never come.
+        val motion = com.unrealvision.ui.Motion::class.java
+        (motion.getDeclaredField("moving").also { it.isAccessible = true }.get(com.unrealvision.ui.Motion) as MutableList<*>).clear()
+        motion.getDeclaredField("running").also { it.isAccessible = true }.set(com.unrealvision.ui.Motion, false)
     }
 
     /** Lets [ms] go by frame by frame: in one leap only the last of the frames would be drawn. */

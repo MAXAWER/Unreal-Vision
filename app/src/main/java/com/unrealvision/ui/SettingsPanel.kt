@@ -2,313 +2,282 @@ package com.unrealvision.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import com.unrealvision.ControlMode
-import com.unrealvision.DockMode
-import com.unrealvision.DwellScope
-import com.unrealvision.GlassesButtons
-import com.unrealvision.GyroSource
-import com.unrealvision.PointerStyle
 import com.unrealvision.Prefs
 import com.unrealvision.R
-import com.unrealvision.Scenery
-import com.unrealvision.Stabilization
-import com.unrealvision.WindowMode
-import com.unrealvision.core.layout.Video3d
-import com.unrealvision.session.VisionSession
-import com.unrealvision.shell.HomeView
+import com.unrealvision.core.motion.Feel
+import com.unrealvision.core.motion.Spring
+import com.unrealvision.ui.settings.Rows
+import com.unrealvision.ui.settings.Settings
+import com.unrealvision.ui.settings.SettingsHost
+import com.unrealvision.ui.settings.SettingsPage
+import com.unrealvision.ui.settings.SettingsResults
 import com.unrealvision.ui.Design as D
-import kotlin.math.roundToInt
 
 /**
- * Every setting of the app: topics at the side (or first, on a narrow phone) and the chosen one's
- * rows beside them. Built from [Ui] primitives only, so the same panel serves the phone and Home
- * on the glasses.
+ * The settings on the glasses, inside Home's panel: the topics and the search at the left, the page
+ * at the right. What the pages show is in ui/settings and the same on the phone.
  */
 @SuppressLint("ViewConstructor")
-class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Prefs) : FrameLayout(context) {
-    private class Page(val title: String, val icon: Int, val tint: Int, val build: Form.() -> Unit) {
-        var view: ScrollView? = null
-        var form: Form? = null
-        var row: LinearLayout? = null
+class SettingsPanel(context: Context, private val ui: Ui, private val prefs: Prefs) : FrameLayout(context), SettingsHost {
+    /** A page that is open; one that leads to another stays below it as it was. */
+    private class Opened(val page: SettingsPage?, val view: View, val refresh: () -> Unit)
+
+    private val path = ArrayList<Opened>()
+    private val topics = Topics(ui) { choose(it) }
+    private val search = SearchField(ui, "Найти") { query ->
+        if (query.isBlank()) endSearch() else find(query)
     }
+    private val found = SettingsResults(ui, this)
+    private val back = ui.icon(R.drawable.uv_back, "Назад") { back() }
+    private val title = ui.singleLine(ui.label("", ui.titleSize, bold = true))
+    private val pages = Turning(context, ui)
+    private val listener: () -> Unit = { refresh() }
 
-    private val pages = listOf(
-        Page("Рабочий стол", R.drawable.uv_space, 0xFF4B7BFF.toInt()) { space() },
-        Page("Размер и объём", R.drawable.uv_ruler, 0xFFFF8A34.toInt()) { size() },
-        Page("Стабилизация", R.drawable.uv_walk, 0xFF2BB673.toInt()) { stabilization() },
-        Page("3D-видео", R.drawable.uv_film, 0xFFE0457B.toInt()) { video() },
-        Page("Управление", R.drawable.uv_mouse, 0xFF7A6BF2.toInt()) { control() },
-        Page("Без рук", R.drawable.uv_air, 0xFF14A8C4.toInt()) { handsFree() },
-        Page("Гироскоп", R.drawable.uv_reset, 0xFF6C7486.toInt()) { gyroscope() },
-        Page("Приложения", R.drawable.uv_apps, 0xFF5D6472.toInt()) { behaviour() },
-    )
-
-    private val nav = ui.column()
-    private val navScroll = ScrollView(context)
-    private val host = FrameLayout(context)
-    private val prefsListener: () -> Unit = { refresh() }
-    private var current = -1
-    private var wide = false
-
-    /** Told the title of the open topic, or null while only the list is shown (narrow screens). */
-    var onPage: ((String?) -> Unit)? = null
+    /** Some of what is shown changes without a word: what is connected, how the head is followed. */
+    private val look = object : Runnable {
+        override fun run() {
+            refresh()
+            postDelayed(this, LOOK_MS)
+        }
+    }
 
     init {
-        navScroll.isVerticalScrollBarEnabled = false
-        navScroll.addView(nav, LayoutParams(Ui.MATCH, Ui.WRAP))
-        addView(navScroll)
-        addView(host)
-        buildNav()
-    }
+        val left = ui.column()
+        left.clipChildren = false
+        left.addView(search, ui.lp(Ui.MATCH, bottom = D.INSET))
+        left.addView(topics, ui.lp(Ui.MATCH))
+        addView(left, LayoutParams(ui.dp(NAV), Ui.WRAP))
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val next = width >= ui.dp(D.LOW)
-        val first = navScroll.layoutParams.width == Ui.MATCH && host.layoutParams.width == Ui.MATCH && !built
-        if (next != wide || first) {
-            built = true
-            wide = next
-            val side = if (wide) ui.dp(NAV) else Ui.MATCH
-            navScroll.layoutParams = LayoutParams(side, Ui.MATCH)
-            host.layoutParams = LayoutParams(Ui.MATCH, Ui.MATCH).also { it.leftMargin = if (wide) ui.dp(NAV + D.SECTION) else 0 }
-            open(if (wide) current.coerceAtLeast(lastPage) else current, animate = false)
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val right = ui.column()
+        right.clipChildren = false
+        val head = ui.row()
+        head.minimumHeight = ui.dp(ui.target)
+        head.addView(back, ui.lp(ui.target, ui.target, right = D.INSET))
+        head.addView(title, ui.lp(0, Ui.WRAP, 1f))
+        right.addView(head, ui.lp(Ui.MATCH, bottom = D.INSET))
+        right.addView(pages, ui.lp(Ui.MATCH, 0, 1f))
+        addView(right, LayoutParams(Ui.MATCH, Ui.MATCH).also { it.leftMargin = ui.dp(NAV + D.SECTION) })
+        choose(last)
     }
-
-    private var built = false
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        prefs.addListener(prefsListener)
-        refresh()
+        prefs.addListener(listener)
     }
 
     override fun onDetachedFromWindow() {
-        prefs.removeListener(prefsListener)
+        prefs.removeListener(listener)
         super.onDetachedFromWindow()
     }
 
-    fun refresh() {
-        for (page in pages) page.form?.refresh()
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        removeCallbacks(look)
+        if (isVisible) look.run()
     }
 
-    /** Leaves the open topic for the list. False when there is nothing to leave. */
+    fun refresh() {
+        if (!isShown) return
+        path.lastOrNull()?.refresh?.invoke()
+    }
+
+    /** Leaves the page for the one that led to it. False when there is nothing to leave. */
     fun back(): Boolean {
-        if (wide || current < 0) return false
-        open(-1)
+        if (path.size < 2) {
+            if (search.text.isEmpty()) return false
+            search.text = ""
+            return true
+        }
+        path.removeAt(path.size - 1)
+        show(-1)
         return true
     }
 
-    private fun buildNav() {
-        // On the phone the topics lie on a card, like any other rows.
-        if (ui.phone) nav.background = ui.rounded(ui.p.CARD, D.PLATE)
-        pages.forEachIndexed { index, page ->
-            val row = ui.row()
-            ui.pad(row, D.INSET, 0)
-            row.minimumHeight = ui.dp(if (ui.phone) D.ACTION else D.HIT)
-            row.addView(ui.badge(page.icon, page.tint), ui.lp(30, 30))
-            row.addView(ui.singleLine(ui.label(page.title, D.BODY)), ui.lp(0, Ui.WRAP, 1f, left = D.INSET))
-            if (ui.phone) {
-                val arrow = ImageView(context)
-                arrow.setImageDrawable(ui.glyph(R.drawable.uv_forward, ui.p.TEXT_FAINT, 14))
-                row.addView(arrow)
-            }
-            row.contentDescription = page.title
-            ui.action(row) { open(index) }
-            page.row = row
-            nav.addView(row, ui.lp(Ui.MATCH, bottom = if (ui.phone) 0 else D.FINE))
+    override fun open(page: SettingsPage) {
+        path += opened(page)
+        show(1)
+    }
+
+    /** Opens a topic, which is a new beginning. */
+    private fun choose(page: SettingsPage) {
+        val down = page.ordinal > last.ordinal
+        last = page
+        if (search.text.isNotEmpty()) search.text = ""
+        if (path.size == 1 && path[0].page == page) return
+        path.clear()
+        path += opened(page)
+        show(if (down) 1 else -1)
+    }
+
+    private fun find(query: String) {
+        found.find(query)
+        if (path.size == 1 && path[0].page == null) {
+            pages.top()
+            return
         }
+        path.clear()
+        path += Opened(null, scrolling(found.view), found::refresh)
+        show(0)
     }
 
-    private fun open(index: Int, animate: Boolean = true) {
-        current = index
-        if (index >= 0) lastPage = index
-        for ((i, page) in pages.withIndex()) {
-            val on = i == index
-            if (on && page.view == null) {
-                val form = Form(ui)
-                page.form = form
-                page.build(form)
-                val scroll = ScrollView(context)
-                scroll.isVerticalScrollBarEnabled = false
-                scroll.clipToPadding = false
-                scroll.setPadding(0, 0, 0, ui.dp(D.END))
-                scroll.addView(form.column, LayoutParams(Ui.MATCH, Ui.WRAP))
-                host.addView(scroll, LayoutParams(Ui.MATCH, Ui.MATCH))
-                page.view = scroll
-            }
-            page.view?.visibility = if (on) View.VISIBLE else View.GONE
-            page.row?.background = ui.pressable(if (on && wide) ui.p.FILL_PRESSED else 0, ui.p.FILL_PRESSED, D.CONTROL)
-            if (on && animate) page.view?.let { ui.reveal(it) }
+    private fun endSearch() {
+        if (path.none { it.page == null }) return
+        path.clear()
+        path += opened(last)
+        show(0)
+    }
+
+    private fun opened(page: SettingsPage): Opened {
+        if (page == SettingsPage.SCREENS) {
+            val screens = ScreensPanel(context, ui)
+            return Opened(page, screens, screens::refresh)
         }
-        navScroll.visibility = if (wide || index < 0) View.VISIBLE else View.GONE
-        host.visibility = if (index >= 0) View.VISIBLE else View.GONE
-        onPage?.invoke(if (wide) null else pages.getOrNull(index)?.title)
-        refresh()
+        val form = Form(ui)
+        Settings.build(page, Rows(ui, form, this))
+        return Opened(page, scrolling(form.column), form::refresh)
     }
 
-    // ------------------------------------------------------------ topics
-
-    private fun Form.space() {
-        title("Рабочий стол")
-        choice(
-            "Где открывать приложения", listOf("В окнах" to WindowMode.SPACE, "Поверх всего" to WindowMode.NATIVE), { prefs.windowMode },
-        ) { prefs.windowMode = it }
-        note("«Поверх всего»: приложение рисует прямо на очки. Родные 120 Гц и защищённое видео, но без стабилизации и других окон рядом.")
-        slider("Ширина нового окна", 640..1920, 16, { "$it" }, { prefs.spaceWindowWidth }) {
-            prefs.batch {
-                spaceWindowWidth = it / 2 * 2
-                spaceWindowHeight = it * 9 / 16 / 2 * 2
-            }
-        }
-        slider("Масштаб содержимого", 120..360, 10, { "${it * 100 / 200} %" }, { prefs.spaceWindowDpi }) { prefs.spaceWindowDpi = it }
-        slider("Промежуток между окнами", 0..10, 1, { "$it°" }, { prefs.spaceGap }) { prefs.spaceGap = it }
-        gap()
-        choice(
-            "Окружение",
-            listOf("Комната" to Scenery.ROOM, "Закат" to Scenery.DUSK, "Сияние" to Scenery.AURORA, "Ночь" to Scenery.NIGHT, "Студия" to Scenery.STUDIO),
-            { prefs.scenery },
-        ) { prefs.scenery = it }
-        note("Чёрное на очках прозрачно, поэтому «Комната» — это ваша настоящая комната.")
-        choice("Частота экрана очков", listOf("60 Гц" to 60, "72 Гц" to 72, "90 Гц" to 90, "120 Гц" to 120), { prefs.refreshRate }) { prefs.refreshRate = it }
-        slider("Размер значков и кнопок", 60..180, 10, { "$it %" }, { (prefs.uiScale * 100).roundToInt() }) { prefs.uiScale = it / 100f }
+    private fun scrolling(content: View): View = ScrollView(context).also {
+        (content.parent as? ViewGroup)?.removeView(content)
+        it.isVerticalScrollBarEnabled = false
+        it.isVerticalFadingEdgeEnabled = true
+        it.setFadingEdgeLength(ui.dp(D.SECTION))
+        it.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        content.setPadding(0, 0, 0, ui.dp(D.GUTTER))
+        it.addView(content, LayoutParams(Ui.MATCH, Ui.WRAP))
     }
 
-    private fun Form.size() {
-        title("Размер и объём")
-        slider("Размер окон", 50..200, 5, { "$it %" }, { (prefs.windowSize * 100).roundToInt() }) { prefs.windowSize = it / 100f }
-        slider("Расстояние до окон", 70..400, 10, { metres(it) }, { prefs.windowDistanceCm }) { prefs.windowDistanceCm = it }
-        note("Размер окон от расстояния не меняется: оно чувствуется, когда двигаете головой, и в объёме.")
-        toggle("Объём", { prefs.stereoDepth }) { prefs.stereoDepth = it }
-        note("Каждый глаз получает свою картинку, и экран ощущается на заданном расстоянии. Очки переходят в 3D-режим, до 90 Гц.")
-        slider("Расстояние между зрачками", 50..80, 1, { "$it мм" }, { prefs.ipdMm }) { prefs.ipdMm = it }
-        slider("Где сходятся картинки очков", 100..1000, 10, { metres(it) }, { prefs.stereoZeroCm }) { prefs.stereoZeroCm = it }
-        note("Если двоится — приблизьте второе значение к выбранному расстоянию.")
-        slider("Поле зрения очков", 30..60, 1, { "$it°" }, { prefs.glassesFov }) { prefs.glassesFov = it }
-        note("Если картинка плывёт вслед за головой — уменьшите, если убегает навстречу — увеличьте.")
+    /** Brings the end of [path] to the front, from the right (1), from the left (-1) or from where it is (0). */
+    private fun show(from: Int) {
+        val now = path.last()
+        title.text = now.page?.title ?: "Найдено"
+        back.visibility = if (path.size > 1) View.VISIBLE else View.GONE
+        topics.mark(now.page?.let { path[0].page })
+        pages.turn(now.view, from)
+        now.refresh()
     }
-
-    private fun Form.stabilization() {
-        title("Стабилизация")
-        choice(
-            "Поведение",
-            listOf("Следует за мной" to Stabilization.FOLLOW, "Закреплено" to Stabilization.FIXED, "Как монитор" to Stabilization.OFF),
-            { prefs.stabilization },
-        ) { prefs.stabilization = it }
-        note("«Следует» — окна висят в воздухе, тряска при ходьбе пропадает, а за поворотом головы они мягко идут сами. «Закреплено» — стоят на месте, пока не нажать «По центру». Нужна связь с очками по USB.")
-        choice("Подавление дрожания", listOf("Выкл" to 0, "Слабое" to 1, "Среднее" to 2, "Сильное" to 3), { prefs.stabSmoothing }) { prefs.stabSmoothing = it }
-        slider("Плавность", 10..150, 5, { "%.2f с".format(it / 100f) }, { (prefs.stabFollowTime * 100).roundToInt() }) { prefs.stabFollowTime = it / 100f }
-        slider("Свободный поворот", 1..20, 1, { "$it°" }, { prefs.stabDeadZone }) { prefs.stabDeadZone = it }
-        slider("Упреждение", 0..80, 5, { if (it == 0) "Авто" else "$it мс" }, { prefs.stabPredictionMs }) { prefs.stabPredictionMs = it }
-        note("При ходьбе подавление само становится сильным. Если картинка сначала уезжает, а потом догоняет — прибавьте упреждение; если дрожит — убавьте.")
-        toggle("Держать по горизонту", { prefs.stabHorizonLock }) { prefs.stabHorizonLock = it }
-        action("Поставить по центру взгляда") { VisionSession.recenterView() }
-        gap()
-        toggle("Обратить поворот", { prefs.stabInvertYaw }) { prefs.stabInvertYaw = it }
-        toggle("Обратить наклон вверх-вниз", { prefs.stabInvertPitch }) { prefs.stabInvertPitch = it }
-        toggle("Обратить наклон к плечу", { prefs.stabInvertRoll }) { prefs.stabInvertRoll = it }
-        note("Только если по какой-то оси картинка убегает вдвое быстрее головы.")
-    }
-
-    private fun Form.video() {
-        title("3D-видео")
-        choice(
-            "Формат ролика",
-            listOf(
-                "Выкл" to Video3d.OFF, "Рядом (SBS)" to Video3d.SBS_HALF, "Рядом, полный" to Video3d.SBS_FULL,
-                "Одна над другой" to Video3d.TB_HALF, "Одна над другой, полный" to Video3d.TB_FULL,
-            ),
-            { prefs.video3d },
-        ) { prefs.video3d = it }
-        toggle("Поменять глаза местами", { prefs.video3dSwap }) { prefs.video3dSwap = it }
-        note("Для роликов с двумя картинками в кадре — в YouTube, браузере или плеере. Каждый глаз увидит свою. Обычно подходит «Рядом (SBS)». Для 360° и VR180 есть VR-плеер в приложении на телефоне.")
-        toggle("Приложения видят повороты головы", { prefs.headSensorsForApps }) { prefs.headSensorsForApps = it }
-        note("Эксперимент. Окна, открытые после включения, получают гироскоп очков вместо телефонного: ролики 360° поворачиваются за головой. Если телефон не разрешит, окно откроется обычным с пояснением.")
-    }
-
-    private fun Form.control() {
-        title("Управление")
-        choice(
-            "Чем водить курсор",
-            listOf("Тачпад" to ControlMode.TOUCHPAD, "Телефон как пульт" to ControlMode.AIR_MOUSE, "Голова" to ControlMode.HEAD),
-            { prefs.controlMode },
-        ) { prefs.controlMode = it }
-        choice("Приложения видят", listOf("Касания" to PointerStyle.TOUCH, "Мышь" to PointerStyle.MOUSE), { prefs.pointerStyle }) { prefs.pointerStyle = it }
-        note("«Касания» привычнее приложениям, «Мышь» даёт наведение и выделение текста.")
-        slider("Скорость курсора", 2..40, 1, { times(it) }, { (prefs.touchpadSensitivity * 10).roundToInt() }) { prefs.touchpadSensitivity = it / 10f }
-        slider("Ускорение", 0..30, 1, { times(it) }, { (prefs.touchpadAcceleration * 10).roundToInt() }) { prefs.touchpadAcceleration = it / 10f }
-        slider("Скорость прокрутки", 3..30, 1, { times(it) }, { (prefs.scrollSpeed * 10).roundToInt() }) { prefs.scrollSpeed = it / 10f }
-        choice("Вид курсора", listOf("Точка" to false, "Стрелка" to true), { prefs.cursorArrow }) { prefs.cursorArrow = it }
-        slider("Размер курсора", 50..300, 25, { "$it %" }, { (prefs.cursorScale * 100).roundToInt() }) { prefs.cursorScale = it / 100f }
-        slider("Прятать курсор через", 0..30, 2, { if (it == 0) "Никогда" else "$it с" }, { prefs.cursorAutoHideSeconds }) { prefs.cursorAutoHideSeconds = it }
-        gap()
-        toggle("Естественная прокрутка", { prefs.naturalScroll }) { prefs.naturalScroll = it }
-        toggle("Касание и перетаскивание", { prefs.tapDrag }) { prefs.tapDrag = it }
-        toggle("Виброотклик", { prefs.haptics }) { prefs.haptics = it }
-        toggle("Кнопки громкости управляют", { prefs.volumeKeysAsButtons }) { prefs.volumeKeysAsButtons = it }
-        note("«+» — нажать, «−» — назад, удержание «−» — домой, обе вместе — по центру. Нужна служба специальных возможностей.")
-        toggle("Мышь Bluetooth или USB", { prefs.externalMouse }) { prefs.externalMouse = it }
-        note("Левая кнопка — нажатие, правая — назад, средняя — домой. Нужны Android 14 и служба специальных возможностей.")
-    }
-
-    private fun Form.handsFree() {
-        title("Без рук")
-        toggle("Кивок — нажатие", { prefs.headNodClick }) { prefs.headNodClick = it }
-        toggle("Покачать головой — назад", { prefs.headShakeBack }) { prefs.headShakeBack = it }
-        choice(
-            "Нажатие задержкой взгляда",
-            listOf("Выкл" to DwellScope.OFF, "Только на панели" to DwellScope.DOCK, "Везде" to DwellScope.EVERYWHERE),
-            { prefs.dwellScope },
-        ) { prefs.dwellScope = it }
-        slider("Время задержки", 400..2500, 100, { "%.1f с".format(it / 1000f) }, { prefs.dwellMs }) { prefs.dwellMs = it }
-        slider("Усиление поворота", 10..30, 1, { times(it) }, { (prefs.headPointerGain * 10).roundToInt() }) { prefs.headPointerGain = it / 10f }
-        slider("Курсор засыпает через", 0..10, 1, { if (it == 0) "Никогда" else "$it с" }, { prefs.headRestSeconds }) { prefs.headRestSeconds = it }
-        note("Пока вы просто смотрите, курсор прячется и ничего не нажимает. Разбудить: кивнуть, нажать кнопку очков или коснуться телефона.")
-        choice("Кнопки яркости на очках", listOf("Яркость" to GlassesButtons.BRIGHTNESS, "Управление" to GlassesButtons.CONTROL), { prefs.glassesButtons }) { prefs.glassesButtons = it }
-        choice("Панель у левого края", listOf("Когда нужна" to DockMode.AUTO, "Всегда" to DockMode.ALWAYS, "Выкл" to DockMode.OFF), { prefs.dockMode }) { prefs.dockMode = it }
-        toggle("Не слушать касания в кармане", { prefs.pocketLock }) { prefs.pocketLock = it }
-    }
-
-    private fun Form.gyroscope() {
-        title("Гироскоп")
-        choice("Источник для «Телефон как пульт»", listOf("Телефон" to GyroSource.PHONE, "Очки" to GyroSource.GLASSES), { prefs.gyroSource }) { prefs.gyroSource = it }
-        slider("Чувствительность вбок", 2..40, 1, { times(it) }, { (prefs.gyroSensitivityX * 10).roundToInt() }) { prefs.gyroSensitivityX = it / 10f }
-        slider("Чувствительность вверх-вниз", 2..40, 1, { times(it) }, { (prefs.gyroSensitivityY * 10).roundToInt() }) { prefs.gyroSensitivityY = it / 10f }
-        slider("Сглаживание", 0..100, 5, { "$it %" }, { (prefs.gyroSmoothing * 100).roundToInt() }) { prefs.gyroSmoothing = it / 100f }
-        slider("Мёртвая зона", 0..100, 4, { "$it" }, { (prefs.gyroDeadZone * 1000).roundToInt() }) { prefs.gyroDeadZone = it / 1000f }
-        slider("Ускорение", 0..20, 1, { times(it) }, { (prefs.gyroAcceleration * 10).roundToInt() }) { prefs.gyroAcceleration = it / 10f }
-        gap()
-        toggle("Обратить вбок", { prefs.gyroInvertX }) { prefs.gyroInvertX = it }
-        toggle("Обратить вверх-вниз", { prefs.gyroInvertY }) { prefs.gyroInvertY = it }
-        toggle("Учитывать наклон кисти", { prefs.gyroRollCompensation }) { prefs.gyroRollCompensation = it }
-        action("Курсор в середину") { VisionSession.centerCursor() }
-    }
-
-    private fun Form.behaviour() {
-        title("Приложения")
-        toggle("Клавиатура на экране телефона", { prefs.keyboardOnPhone }) { prefs.keyboardOnPhone = it }
-        toggle("Закрывать приложение с окном", { prefs.closeAppsWithWindow }) { prefs.closeAppsWithWindow = it }
-        toggle("Тачпад при погасшем экране", { prefs.touchpadWhileScreenOff }) { prefs.touchpadWhileScreenOff = it }
-        gap()
-        readout("Открываются напрямую") { prefs.directApps.size.let { if (it == 0) "нет" else "$it" } }
-        action("Снова пробовать в окне") { prefs.directApps = emptySet() }
-        note("Приложения, которые запрещают захват картинки (Netflix, банки), в окне были бы чёрными, поэтому открываются прямо на очках.")
-    }
-
-    private fun metres(centimetres: Int) = if (centimetres < 100) "$centimetres см" else "%.1f м".format(centimetres / 100f)
-
-    private fun times(tenths: Int) = "×%.1f".format(tenths / 10f)
 
     private companion object {
-        const val NAV = 230
+        const val NAV = 214
+        const val LOOK_MS = 1000L
 
-        /** The topic last open, kept while the panel itself is rebuilt. */
-        var lastPage = 0
+        /** The topic last open, kept while the panel itself is made again. */
+        var last = SettingsPage.VIEW
+    }
+}
+
+/** The topics, one below the other; the patch behind the open one slides to the next. */
+@SuppressLint("ViewConstructor")
+private class Topics(private val ui: Ui, open: (SettingsPage) -> Unit) : LinearLayout(ui.context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var place = 0f
+    private val glide = Glide(this) {
+        place = it
+        invalidate()
+    }
+    private var there = false
+
+    init {
+        orientation = VERTICAL
+        setWillNotDraw(false)
+        for (page in SettingsPage.topics) {
+            val row = ui.row()
+            ui.pad(row, D.GAP, 0)
+            row.addView(ui.emblem(page.icon), ui.lp(D.ICON_SMALL, D.ICON_SMALL))
+            row.addView(ui.singleLine(ui.label(page.title, ui.rowSize)), ui.lp(0, Ui.WRAP, 1f, left = D.INSET))
+            row.contentDescription = page.title
+            row.background = ui.pressable(0, ui.p.FILL, D.PLATE)
+            ui.action(row) { open(page) }
+            addView(row, ui.lp(Ui.MATCH, ui.target, top = if (childCount == 0) 0 else D.TINY))
+        }
+    }
+
+    fun mark(page: SettingsPage?) {
+        val index = SettingsPage.topics.indexOf(page)
+        for (i in 0 until childCount) getChildAt(i).isSelected = i == index
+        val before = there
+        there = index >= 0
+        if (there) glide.to(index.toFloat(), jump = !before || !isShown) else invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val row = getChildAt(0) ?: return
+        if (!there) return
+        val top = place * (row.height + ui.dp(D.TINY))
+        val r = ui.dp(D.PLATE).toFloat()
+        paint.color = ui.p.FILL_PRESSED
+        canvas.drawRoundRect(0f, top, width.toFloat(), top + row.height, r, r, paint)
+    }
+}
+
+/** Shows one page; the next one comes a little from the side while the last one fades. */
+@SuppressLint("ViewConstructor")
+private class Turning(context: Context, private val ui: Ui) : FrameLayout(context), Motion.Moving {
+    private val spring = Spring(1.0)
+    private var side = 0
+    private var now: View? = null
+    private var gone: View? = null
+
+    fun turn(next: View, from: Int) {
+        if (next === now) return
+        gone?.let { removeView(it) }
+        gone = now
+        now = next
+        side = from
+        (next.parent as? ViewGroup)?.removeView(next)
+        addView(next, LayoutParams(Ui.MATCH, Ui.MATCH))
+        if (Motion.still || !isShown || !isLaidOut) {
+            rest()
+        } else {
+            spring.snap(0.0)
+            Motion.start(this)
+            place()
+        }
+    }
+
+    /** Back to the first line. */
+    fun top() {
+        (now as? ScrollView)?.scrollTo(0, 0)
+    }
+
+    override fun step(dt: Double): Boolean {
+        spring.step(1.0, dt, Feel.PLACE.response, 0.95)
+        if (spring.rests(1.0, 0.002) || !isAttachedToWindow) {
+            rest()
+            return false
+        }
+        place()
+        return true
+    }
+
+    private fun rest() {
+        spring.snap(1.0)
+        gone?.let { removeView(it) }
+        gone = null
+        place()
+    }
+
+    private fun place() {
+        val done = spring.value.toFloat()
+        val way = ui.dp(WAY) * side
+        now?.let {
+            it.alpha = ((done - 0.25f) / 0.6f).coerceIn(0f, 1f)
+            it.translationX = way * (1 - done)
+        }
+        gone?.let {
+            it.alpha = (1 - done / 0.35f).coerceIn(0f, 1f)
+            it.translationX = -way * done
+        }
+    }
+
+    private companion object {
+        const val WAY = 36
     }
 }
