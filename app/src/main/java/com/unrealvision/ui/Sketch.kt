@@ -159,8 +159,8 @@ class TextSketch(ui: Ui, private val scale: Float) : SketchView(ui) {
         pen.typeface = Fonts.get(500, Design.CAPTION)
         pen.textSize = height * 0.165f * scale
         var y = box.top + dp(6f) + pen.textSize * 0.8f
-        for (words in LINES) {
-            canvas.drawText(words, left + dp(7f), y, pen)
+        for (i in LINES.indices) {
+            canvas.drawText(LINES[i], left + dp(7f), y, pen)
             y += pen.textSize * 1.4f
         }
         canvas.restore()
