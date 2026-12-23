@@ -14,8 +14,8 @@ android {
         minSdk = 30
         targetSdk = 34
         testInstrumentationRunner = "com.unrealvision.preview.ScreenCapture"
-        versionCode = 10
-        versionName = "0.6.0"
+        versionCode = 11
+        versionName = "0.7.0"
 
         // Phones with a DisplayPort output are all 64-bit ARM; this keeps the bundled TLS
         // library (needed to pair with wireless debugging) from quadrupling the APK.

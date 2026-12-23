@@ -196,31 +196,31 @@ class SettingsShots : Stage() {
         idle(1200)
     }
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassView() = panel("g-view", SettingsPage.VIEW)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassView() = panel("set-view", SettingsPage.VIEW)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassViewDusk() = panel("g-view-dusk", SettingsPage.VIEW, Scenery.DUSK)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassViewDusk() = panel("set-view-dusk", SettingsPage.VIEW, Scenery.DUSK)
 
     /** Before a white page and in bright surroundings, where the least is to be read. */
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassWhite() = panel("g-white", SettingsPage.VIEW, Scenery.STUDIO, listOf("notes", "browser", "mail"))
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassWhite() = panel("set-white", SettingsPage.VIEW, Scenery.STUDIO, listOf("notes", "browser", "mail"))
 
     @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassWhiteRows() =
-        panel("g-white-rows", SettingsPage.MORE, Scenery.STUDIO, listOf("notes", "browser", "mail"))
+        panel("set-white-rows", SettingsPage.MORE, Scenery.STUDIO, listOf("notes", "browser", "mail"))
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassDesk() = panel("g-desk", SettingsPage.DESK)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassDesk() = panel("set-desk", SettingsPage.DESK)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassScreens() = panel("g-screens", SettingsPage.SCREENS)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassScreens() = panel("set-screens", SettingsPage.SCREENS)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassControl() = panel("g-control", SettingsPage.CONTROL)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassControl() = panel("set-control", SettingsPage.CONTROL)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassTouchpad() = panel("g-touchpad", SettingsPage.TOUCHPAD)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassTouchpad() = panel("set-touchpad", SettingsPage.TOUCHPAD)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassPad() = panel("g-pad", SettingsPage.GAMEPAD)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassPad() = panel("set-pad", SettingsPage.GAMEPAD)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassHead() = panel("g-head", SettingsPage.HEAD)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassHead() = panel("set-head", SettingsPage.HEAD)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassTrouble() = panel("g-trouble", SettingsPage.TROUBLE)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassTrouble() = panel("set-trouble", SettingsPage.TROUBLE)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassMore() = panel("g-more", SettingsPage.MORE)
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassMore() = panel("set-more", SettingsPage.MORE)
 
-    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassSearch() = panel("g-search", SettingsPage.VIEW) { type(it, "дёргается") }
+    @Test @Config(qualifiers = "w1920dp-h1080dp-land-mdpi") fun glassSearch() = panel("set-search", SettingsPage.VIEW) { type(it, "дёргается") }
 }

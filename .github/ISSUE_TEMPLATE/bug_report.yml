@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Спасибо! Если проблема со встроенным доступом — приложите журнал: экран «Встроенный доступ» → «Скопировать журнал».
-        Thanks! For built-in access problems, attach the log: “Built-in access” screen → “Copy log”.
+        Спасибо! Если проблема со встроенным доступом — приложите журнал: «Настройки» → «Система» → «Доступ» → «Журнал».
+        Thanks! For built-in access problems, attach the log: Settings → System → Access → Log.
   - type: input
     id: version
     attributes:
       label: Версия приложения / App version
-      placeholder: "0.6.0"
+      placeholder: "0.7.0"
     validations:
       required: true
   - type: input
@@ -31,8 +31,8 @@ body:
   - type: dropdown
     id: mode
     attributes:
-      label: Режим / Mode
-      options: [Прямой / Direct, Экран / Virtual screen, Окна / Floating windows, Сплит / Split, Мультидисплей / Multi-display, Мини / Mini window, Не важно / Any]
+      label: Что было открыто / What was open
+      options: [Окна / Windows, Экраны / Screens, Приложение прямо на очках / App straight on the glasses, VR-плеер / VR player, Только телефон / Only the phone, Не важно / Any]
   - type: textarea
     id: what
     attributes:
