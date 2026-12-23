@@ -724,6 +724,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     fun attachScene(created: GlassesScene, host: SceneHost) {
+        if (!active && !prefs.sessionWanted) {
+            // The session was ended while Android was still bringing it up.
+            host.close()
+            return
+        }
         cancelSceneCheck()
         handler.removeCallbacks(sceneRecover)
         engine.cancelGestures()
