@@ -84,6 +84,9 @@ class MainActivity : Activity() {
     /** Since when nothing has been heard of the access, neither good nor bad. */
     private var silentSince = NEVER
 
+    /** Since when the glasses are on the cable without a picture. */
+    private var darkSince = NEVER
+
     /** The glasses were just plugged in, which is what brought the app up. */
     private var plugged = false
 
@@ -307,10 +310,15 @@ class MainActivity : Activity() {
         }
 
         val access = access(now)
+        val glasses = VisionSession.glassesDisplay != null
+        val wired = !glasses && VisionSession.usb.isPresent
+        if (!wired) darkSince = NEVER else if (darkSince == NEVER) darkSince = now
+        // The picture takes its time after the cable, and goes away for a moment on the way to 3D.
+        val dark = wired && now - darkSince >= DARK_MS
         say(
             StartState.of(
                 Situation(
-                    access, glasses = VisionSession.glassesDisplay != null, running = running, ended = ended,
+                    access, glasses = glasses, dark = dark, running = running, ended = ended,
                     windows = windows.map { it.ifEmpty { "Окно" } }, autoStart = VisionSession.prefs.autoStart,
                     reason = PrivilegedClient.lastError,
                 ),
@@ -321,6 +329,7 @@ class MainActivity : Activity() {
 
         handler.removeCallbacks(later)
         if (ended) handler.postDelayed(later, endedAt + StartState.ENDED_MS - now)
+        else if (wired && !dark) handler.postDelayed(later, darkSince + DARK_MS - now)
         else if (silentSince != NEVER) handler.postDelayed(later, SILENCE_MS)
         if (plugged && running) {
             // The picture lights up first, then the phone becomes the remote.
@@ -442,6 +451,9 @@ class MainActivity : Activity() {
 
         /** Finding a helper that runs already takes no longer. */
         const val SILENCE_MS = 6_000L
+
+        /** By then a port that can has shown a picture. */
+        const val DARK_MS = 5_000L
         const val LIGHT_UP_MS = 900L
     }
 }

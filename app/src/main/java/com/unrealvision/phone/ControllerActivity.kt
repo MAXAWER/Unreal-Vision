@@ -520,8 +520,8 @@ class ControllerActivity : Activity() {
                 prefs.controlMode = mode
             }
         }
-        option(ControlMode.TOUCHPAD, R.drawable.uv_air, "Палец водит курсор")
-        option(ControlMode.AIR_MOUSE, R.drawable.uv_phone, "Телефон как пульт")
+        option(ControlMode.TOUCHPAD, R.drawable.uv_phone, "Палец водит курсор")
+        option(ControlMode.AIR_MOUSE, R.drawable.uv_air, "Телефон как пульт")
         option(ControlMode.HEAD, R.drawable.uv_glasses, "Курсор там, куда смотрите")
         choice.column.addView(ui.label("Жесты", D.SMALL, ui.p.TEXT_DIM, bold = true), ui.lp(Ui.MATCH, left = D.GUTTER, top = D.GUTTER, bottom = D.GAP))
         for ((gesture, does) in GESTURES) {

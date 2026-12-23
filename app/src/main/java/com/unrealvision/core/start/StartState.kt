@@ -71,6 +71,9 @@ enum class StartMove(val title: String) {
 data class Situation(
     val access: Access,
     val glasses: Boolean = false,
+
+    /** They hang on the cable, but the phone gives them no picture: not every one of its ports can. */
+    val dark: Boolean = false,
     val running: Boolean = false,
 
     /** The user has ended the session a moment ago. */
@@ -103,12 +106,16 @@ data class StartState(
     val lit: Boolean = false,
 ) {
     companion object {
+        private const val DARK = "Очки без картинки"
+        private const val OTHER_PORT = "Телефон их видит, но не выводит изображение. Попробуйте другой разъём."
+
         /** How long the page speaks of the session that was just ended. */
         const val ENDED_MS = 10_000L
 
         fun of(now: Situation): StartState = words(now).copy(lit = now.glasses)
 
         private fun words(now: Situation): StartState = when {
+            now.running && now.dark -> StartState(DARK, OTHER_PORT, StartMove.REMOTE, StartMove.END)
             now.running && !now.glasses ->
                 StartState("Очки отключены", "Вставьте кабель, и всё продолжится.", StartMove.REMOTE, StartMove.END)
             now.running -> StartState("Очки работают", running(now.windows), StartMove.REMOTE, StartMove.END)
@@ -125,6 +132,7 @@ data class StartState(
                 Words.count(now.windows.size, "окно вернётся", "окна вернутся", "окон вернутся") + " в следующий раз.",
                 StartMove.RESUME.takeIf { now.glasses },
             )
+            now.dark -> StartState(DARK, OTHER_PORT)
             !now.glasses ->
                 StartState("Подключите очки", if (now.autoStart) "Всё начнётся само." else "Кабель очков — в разъём телефона.")
             now.windows.isNotEmpty() ->
