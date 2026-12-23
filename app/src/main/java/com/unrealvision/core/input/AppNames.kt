@@ -28,7 +28,8 @@ object AppNames {
         else -> 0
     }
 
-    private fun latin(name: String): String = buildString {
+    /** [name] in Latin letters, the way it would be spelt by ear. */
+    fun latin(name: String): String = buildString {
         for (letter in name) append(LATIN[letter] ?: letter.toString())
     }
 
@@ -40,7 +41,7 @@ object AppNames {
     )
 
     /** Names whose spelling does not follow from how they are said. */
-    private val SPOKEN = mapOf(
+    val SPOKEN = mapOf(
         "ютуб" to "youtube", "ютюб" to "youtube", "телеграмм" to "telegram", "телега" to "telegram",
         "вотсап" to "whatsapp", "ватсап" to "whatsapp", "хром" to "chrome", "браузер" to "chrome",
         "гугл" to "google", "карты" to "maps", "почта" to "gmail", "вк" to "вконтакте", "дискорд" to "discord",

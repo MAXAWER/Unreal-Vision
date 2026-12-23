@@ -247,8 +247,8 @@ abstract class Stage {
         return plane()
     }
 
-    /** Clicks the control of the shell called [title]. */
-    protected fun click(scene: GlassesScene, title: String) {
+    /** Clicks the control of the shell called [title], and lets [ms] go by. */
+    protected fun click(scene: GlassesScene, title: String, ms: Long = 900) {
         val view = all(scene).first { it.isShown && it.isClickable && (it.contentDescription?.toString() == title || (it as? android.widget.TextView)?.text?.toString() == title) }
         val at = IntArray(2)
         view.getLocationInWindow(at)
@@ -257,7 +257,7 @@ abstract class Stage {
         engine.placeAt(at[0] - origin[0] + view.width / 2f, at[1] - origin[1] + view.height / 2f)
         idle(50)
         engine.click()
-        idle(900)
+        idle(ms)
     }
 
     /** The head turns at [yaw] and [pitch] degrees a second for [ms]: right and up are positive. */

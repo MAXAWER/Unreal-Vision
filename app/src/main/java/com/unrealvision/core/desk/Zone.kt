@@ -62,30 +62,12 @@ data class Zone(val left: Float, val top: Float, val right: Float, val bottom: F
         val RIGHT_THIRD = Zone(2 * THIRD, 0f, 1f, 1f)
         val LEFT_THIRD = Zone(0f, 0f, THIRD, 1f)
         val MIDDLE_THIRD = Zone(THIRD, 0f, 2 * THIRD, 1f)
-        val RIGHT_TWO_THIRDS = Zone(THIRD, 0f, 1f, 1f)
-        val MIDDLE_HALF = Zone(0.25f, 0f, 0.75f, 1f)
-        val LEFT_QUARTER = Zone(0f, 0f, 0.25f, 1f)
-        val RIGHT_QUARTER = Zone(0.75f, 0f, 1f, 1f)
 
-        /** The ways to divide a screen of [width] × [height] that are offered, most useful first. */
-        fun divisions(width: Int, height: Int): List<List<Zone>> {
-            val aspect = width.toFloat() / height.coerceAtLeast(1)
-            return when {
-                aspect < 1f -> listOf(
-                    listOf(FULL), listOf(TOP, BOTTOM),
-                    listOf(Zone(0f, 0f, 1f, 2 * THIRD), Zone(0f, 2 * THIRD, 1f, 1f)),
-                    listOf(Zone(0f, 0f, 1f, THIRD), Zone(0f, THIRD, 1f, 2 * THIRD), Zone(0f, 2 * THIRD, 1f, 1f)),
-                )
-                aspect > 2f -> listOf(
-                    listOf(FULL), listOf(LEFT, RIGHT), listOf(LEFT_THIRD, MIDDLE_THIRD, RIGHT_THIRD),
-                    listOf(LEFT_QUARTER, MIDDLE_HALF, RIGHT_QUARTER), listOf(LEFT_TWO_THIRDS, RIGHT_THIRD),
-                    listOf(LEFT, TOP_RIGHT, BOTTOM_RIGHT),
-                )
-                else -> listOf(
-                    listOf(FULL), listOf(LEFT, RIGHT), listOf(LEFT_TWO_THIRDS, RIGHT_THIRD),
-                    listOf(LEFT, TOP_RIGHT, BOTTOM_RIGHT), listOf(TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT),
-                )
-            }
+        /** The parts of a screen of [width] × [height] that are offered for a window, the whole of it first. */
+        fun places(width: Int, height: Int): List<Zone> = when {
+            width < height -> listOf(FULL, TOP, BOTTOM)
+            width > height * 2 -> listOf(FULL, LEFT, RIGHT, LEFT_THIRD, MIDDLE_THIRD, RIGHT_THIRD)
+            else -> listOf(FULL, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT)
         }
 
         /**

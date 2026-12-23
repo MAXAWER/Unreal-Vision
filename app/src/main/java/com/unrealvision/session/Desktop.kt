@@ -176,7 +176,7 @@ class Desktop(
     fun press(): Boolean {
         if (!host.inScene) return false
         val key = pointer.key
-        if (shell.panel && key != Desk.PANEL && key != Desk.DOCK) {
+        if (shell.panel && key != Desk.PANEL && key != Desk.DOCK && key != Desk.TOAST) {
             hidePanel()
             return true
         }
@@ -513,7 +513,7 @@ class Desktop(
 
     fun reshape(id: Int, size: Size) {
         val screen = desk.screen(id) ?: return
-        windows.change { change(screen.resized(size)) }
+        windows.change { resize(screen.resized(size)) }
     }
 
     /**

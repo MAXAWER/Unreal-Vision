@@ -224,7 +224,7 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
         PrivilegedClient.async(false, { it.setPhonePanelPower(true) }) { ok ->
             if (!ok && helperReady) {
                 SessionLog.add("панель не включается")
-                host.showMessage(LIGHT_BY_HAND)
+                host.showMessage(LIGHT_BY_BUTTON)
             }
         }
         changed()
@@ -437,7 +437,7 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
                     if (dark) setDark(false)
                 }
                 buttonArmed = false
-                if (text.startsWith(PowerKey.STAYED_DARK)) host.showMessage(LIGHT_BY_HAND)
+                if (text.startsWith(PowerKey.STAYED_DARK)) host.showMessage(LIGHT_BY_BUTTON)
             }
         }
     }
@@ -540,7 +540,7 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
     /** The helper died with the panel dark, and Android does not know about it. */
     private var lightWhenBack = false
     private val stillDark = Runnable {
-        if (lightWhenBack) host.showMessage(LIGHT_BY_HAND)
+        if (lightWhenBack) host.showMessage(ACCESS_GONE)
     }
 
     private fun onHelperChanged(ready: Boolean) {
@@ -641,7 +641,8 @@ class PhonePanel(context: Context, private val prefs: Prefs, private val host: H
     }
 
     private companion object {
-        const val LIGHT_BY_HAND = "Экран телефона остался тёмным? Нажмите кнопку блокировки. Не помогло — подождите немного и нажмите снова."
+        const val LIGHT_BY_BUTTON = "Экран телефона включается кнопкой блокировки. Иногда не сразу."
+        const val ACCESS_GONE = "Доступ прервался, возобновляю. Экран телефона включается кнопкой блокировки."
         const val GLASSES_AWAY_MS = 6_000L
         const val LIT_PACE_DELAY_MS = 6_000L
         const val DARK_CHECK_DELAY_MS = 900L

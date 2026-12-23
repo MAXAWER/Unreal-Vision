@@ -254,7 +254,7 @@ class WindowController(private val prefs: Prefs) {
         if (!hosting) return null
         val existing = windows.firstOrNull { it.packageName == app.packageName }
         if (existing == null && windows.size >= MAX_WINDOWS) {
-            listener?.onWindowError("Открыто слишком много окон. Закройте одно, и «${app.label}» откроется.")
+            listener?.onWindowError("Окон уже $MAX_WINDOWS. Закройте одно, и «${app.label}» откроется.")
             return null
         }
         val window = existing ?: VdWindow(nextKey++)

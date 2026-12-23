@@ -158,8 +158,9 @@ object SceneryPainter {
             val a = altitude(y, h)
             for (x in 0 until w) {
                 val u = x.toDouble() / w
-                val wall = 0.050 + 0.075 * exp(-((a - 0.18) / 0.42).pow(2)) * (0.72 + 0.28 * cos(2 * PI * (u - 0.5)))
-                val floor = 0.085 * exp(a * 2.4) + 0.012
+                // Black is nothing on the glasses: a dark room has to be grey to be there at all.
+                val wall = 0.095 + 0.135 * exp(-((a - 0.18) / 0.42).pow(2)) * (0.72 + 0.28 * cos(2 * PI * (u - 0.5)))
+                val floor = 0.135 * exp(a * 2.0) + 0.035
                 val mix = smooth(-0.13, 0.015, a)
                 val v = floor * (1 - mix) + wall * mix
                 c[0] = v * 0.98

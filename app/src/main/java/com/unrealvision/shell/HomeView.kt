@@ -2,71 +2,77 @@ package com.unrealvision.shell
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
-import android.view.MotionEvent
-import android.view.VelocityTracker
+import android.view.KeyEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.OverScroller
 import com.unrealvision.R
+import com.unrealvision.core.shell.AppSearch
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppEntry
 import com.unrealvision.ui.AppRepository
 import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.ScreensPanel
-import com.unrealvision.ui.PageDots
 import com.unrealvision.ui.SettingsPanel
-import com.unrealvision.ui.Touch
 import com.unrealvision.ui.Ui
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 /**
- * Home on the glasses: the time, the apps as round icons hanging in the air, and at the side the
- * way to the scenery, the screens and the settings. Nothing but the icons themselves is drawn, so
- * the room stays visible between them.
+ * Home on the glasses: the time, the apps as round icons hanging in the air with a field to find
+ * one by its first letters, and at the side the way to the screens, the windows, the surroundings
+ * and the settings. Nothing but the icons themselves is drawn, so the room stays visible between
+ * them.
  */
 @SuppressLint("ViewConstructor")
 class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
     enum class Tab(val title: String, val icon: Int) {
         APPS("Приложения", R.drawable.uv_apps),
-        RUNNING("Открытые", R.drawable.uv_tasks),
-        SCENERY("Окружение", R.drawable.uv_scenery),
         SCREENS("Экраны", R.drawable.uv_displays),
+        RUNNING("Окна", R.drawable.uv_tasks),
+        SCENERY("Окружение", R.drawable.uv_scenery),
         SETTINGS("Настройки", R.drawable.uv_settings),
     }
 
-    private val tabs = ui.column()
-    private val tabButtons = LinkedHashMap<Tab, ImageView>()
+    private val tabs = TabBar(context, ui, Tab.entries) { select(it) }
     private val body = FrameLayout(context)
-    private val clock = ui.label("", 44f, bold = true)
-    private val date = ui.label("", D.LEAD, ui.p.TEXT_DIM)
-    private val pager = AppPager(context, ui)
-    private val dots = PageDots(context, ui)
+    private val clock = ui.label("", CLOCK, bold = true)
+    private val date = ui.label("", D.LEAD)
+    private val search = ui.row()
+    private val field: EditText = ui.field("Найти приложение")
+    private val clear = ui.icon(R.drawable.uv_close, "Стереть") { field.setText("") }
+
+    /** Has the keys while Home is open, so that a name can simply be typed. It is no field itself, or the phone's keyboard would come up by itself. */
+    private val typing = View(context)
+    private val pager = AppPager(context, ui) { launch(it) }
+    private val dots = PageStrip(context, ui) { pager.turnTo(it) }
     private val appsPage = ui.column()
-    private val empty = ui.label("Собираю приложения…", D.BODY, ui.p.TEXT_DIM)
+    private val empty = EmptyState(context, ui)
     private var settings: SettingsPanel? = null
     private var screens: ScreensPanel? = null
-    private var scenery: View? = null
+    private var scenery: SceneryPicker? = null
     private var running: RunningView? = null
     private var tab = lastTab
     private var loaded = -1
+
+    /** It was put away since it was last seen. */
+    private var away = false
     private var apps: List<AppEntry> = emptyList()
+    private var found: List<AppEntry> = emptyList()
     private val time = SimpleDateFormat("H:mm", Locale("ru"))
     private val day = SimpleDateFormat("EEEE, d MMMM", Locale("ru"))
     private val tick = object : Runnable {
         override fun run() {
             val now = Date()
-            clock.text = time.format(now)
-            date.text = day.format(now).replaceFirstChar { it.uppercase() }
+            clock.say(time.format(now))
+            date.say(day.format(now).replaceFirstChar { it.uppercase() })
             postDelayed(this, 5000L)
         }
     }
@@ -74,31 +80,32 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
     init {
         // A click between the icons puts Home away, once there is something behind it.
         setOnClickListener { VisionSession.desktop.showHome(false) }
-
-        ui.pad(tabs, D.DENSE)
-        tabs.background = ui.glass(D.CAPSULE, 0.4f)
-        tabs.isClickable = true
-        for (entry in Tab.entries) {
-            val button = ui.icon(entry.icon, entry.title) { select(entry) }
-            tabButtons[entry] = button
-            tabs.addView(button, ui.lp(D.HIT, D.HIT, bottom = if (entry == Tab.entries.last()) 0 else D.TINY))
-        }
+        clipChildren = false
+        body.clipChildren = false
 
         appsPage.gravity = Gravity.CENTER_HORIZONTAL
-        val header = ui.column()
-        header.gravity = Gravity.CENTER_HORIZONTAL
-        clock.gravity = Gravity.CENTER
-        date.gravity = Gravity.CENTER
-        header.addView(clock, ui.lp(Ui.WRAP))
-        header.addView(date, ui.lp(Ui.WRAP, top = D.TINY))
-        appsPage.addView(header, ui.lp(Ui.MATCH, bottom = D.SPACE))
-        appsPage.addView(pager, ui.lp(Ui.MATCH, 0, 1f))
-        appsPage.addView(dots, ui.lp(Ui.WRAP, top = D.TINY))
-        pager.onScrolled = { dots.position = it }
-        pager.onPages = { dots.pages = it }
+        appsPage.clipChildren = false
+        clock.standOut(ui)
+        clock.fontFeatureSettings = "tnum"
+        date.standOut(ui)
+        appsPage.addView(clock, ui.lp(Ui.WRAP))
+        appsPage.addView(date, ui.lp(Ui.WRAP, top = D.FINE))
+        buildSearch()
+        appsPage.addView(search, ui.lp(SEARCH, D.ACTION, top = D.INSET, bottom = D.INSET))
+        val middle = FrameLayout(context)
+        middle.clipChildren = false
+        middle.addView(pager, LayoutParams(Ui.MATCH, Ui.MATCH))
+        middle.addView(empty, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
+        appsPage.addView(middle, ui.lp(Ui.MATCH, 0, 1f))
+        appsPage.addView(dots, ui.lp(DOTS, D.HIT, top = -D.INSET))
+        pager.onTurned = { pages, place -> dots.show(pages, place) }
         body.addView(appsPage, LayoutParams(Ui.MATCH, Ui.MATCH))
-        body.addView(empty, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER))
 
+        typing.isFocusable = true
+        typing.isFocusableInTouchMode = true
+        typing.defaultFocusHighlightEnabled = false
+        typing.setOnKeyListener { _, _, event -> type(event) }
+        addView(typing, LayoutParams(1, 1))
         addView(body, LayoutParams(Ui.MATCH, Ui.MATCH))
         addView(tabs, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.START or Gravity.CENTER_VERTICAL))
         select(tab)
@@ -107,22 +114,22 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val small = h < ui.dp(400)
-        clock.visibility = if (small) View.GONE else View.VISIBLE
-        val side = ui.dp(D.HIT + 2 * D.DENSE)
+        val small = h < ui.dp(LOW)
+        clock.show(!small)
+        date.show(!small)
         val edge = ui.dp(D.SECTION)
         (tabs.layoutParams as LayoutParams).leftMargin = edge
         val inner = body.layoutParams as LayoutParams
-        inner.leftMargin = edge + side + ui.dp(D.SPACE)
+        inner.leftMargin = edge + tabs.narrow + ui.dp(D.SPACE)
         // The icons are centred in the view, not in what the tabs leave.
         inner.rightMargin = inner.leftMargin.coerceAtMost(maxOf(edge, w / 6))
-        inner.topMargin = ui.dp(D.SPACE)
-        inner.bottomMargin = ui.dp(D.TINY)
+        inner.topMargin = ui.dp(D.INSET)
         post { requestLayout() }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        typing.requestFocus()
         removeCallbacks(tick)
         tick.run()
     }
@@ -130,6 +137,48 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
         super.onDetachedFromWindow()
+    }
+
+    // ------------------------------------------------------------ apps
+
+    private fun buildSearch() {
+        search.background = ui.glass(D.CAPSULE, 0.4f)
+        ui.pad(search, D.EDGE, 0)
+        val lens = ImageView(context)
+        lens.setImageDrawable(ui.glyph(R.drawable.uv_search, ui.p.TEXT_DIM, 18))
+        search.addView(lens)
+        field.background = null
+        field.minimumHeight = 0
+        field.setPadding(ui.dp(D.INSET), 0, ui.dp(D.TINY), 0)
+        field.isSingleLine = true
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        field.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        field.contentDescription = "Найти приложение"
+        search.addView(field, ui.lp(0, Ui.MATCH, 1f))
+        clear.background = ui.pressable(0, ui.p.FILL_PRESSED, D.CAPSULE)
+        clear.setImageDrawable(ui.glyph(R.drawable.uv_close, ui.p.TEXT_DIM, 14))
+        clear.show(false)
+        search.addView(clear, ui.lp(D.ACTION, D.ACTION, right = -D.EDGE))
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+
+            override fun afterTextChanged(s: Editable?) = showApps()
+        })
+        field.setOnEditorActionListener { _, action, event ->
+            if (action != EditorInfo.IME_ACTION_GO && event?.action != KeyEvent.ACTION_DOWN) return@setOnEditorActionListener false
+            if (field.text.isNotBlank()) found.firstOrNull()?.let { launch(it) }
+            true
+        }
+    }
+
+    /** Something was typed without going to the field first: that is where it is meant to go. */
+    private fun type(event: KeyEvent): Boolean {
+        if (tab != Tab.APPS || event.action != KeyEvent.ACTION_DOWN || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (event.unicodeChar <= ' '.code) return false
+        field.requestFocus()
+        return field.dispatchKeyEvent(event)
     }
 
     private fun load() {
@@ -140,68 +189,98 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         }
     }
 
-    /** Re-reads whatever can change behind Home's back. */
-    fun refresh() {
-        if (loaded != AppRepository.version) load()
-        pendingTab?.let {
-            pendingTab = null
-            if (it != tab) select(it)
-        }
-        pager.setApps(AppRepository.withRecentFirst(apps, VisionSession.prefs.recentApps))
-        empty.visibility = if (tab == Tab.APPS && apps.isEmpty()) View.VISIBLE else View.GONE
-        if (apps.isEmpty() && AppRepository.failed) {
-            empty.text = "Не удалось получить список приложений. Нажмите, чтобы повторить."
-            ui.action(empty) {
+    private fun showApps() {
+        val query = field.text.toString()
+        val searching = query.isNotBlank()
+        val all = AppRepository.withRecentFirst(apps, VisionSession.prefs.recentApps)
+        found = if (searching) AppSearch.find(query, all.map { it.label }).map { all[it] } else all
+        pager.setApps(found)
+        pager.firstMarked = searching
+        clear.show(query.isNotEmpty())
+        empty.show(found.isEmpty())
+        when {
+            found.isNotEmpty() -> Unit
+            searching -> empty.show(R.drawable.uv_search, "Такого приложения нет", "Показать все") { field.setText("") }
+            AppRepository.failed -> empty.show(R.drawable.uv_apps, "Не получилось собрать приложения", "Ещё раз") {
                 AppRepository.invalidate()
                 load()
             }
+            else -> empty.show(R.drawable.uv_apps, "Собираю приложения…")
         }
-        (scenery as? SceneryPicker)?.refresh()
+    }
+
+    private fun launch(app: AppEntry) {
+        VisionSession.launchApp(app)
+        field.setText("")
+    }
+
+    /** Home is not there any more: the next time it begins with the apps again. */
+    fun putAway() {
+        away = true
+    }
+
+    /** Re-reads whatever can change behind Home's back. */
+    fun refresh() {
+        if (loaded != AppRepository.version) load()
+        val wanted = pendingTab ?: if (away) Tab.APPS else tab
+        pendingTab = null
+        if (wanted != tab) select(wanted)
+        if (away) {
+            away = false
+            if (field.text.isNotEmpty()) field.setText("")
+            typing.requestFocus()
+        }
+        showApps()
+        scenery?.refresh()
         if (tab == Tab.RUNNING) running?.refresh(apps)
         if (tab == Tab.SCREENS) screens?.refresh()
     }
+
+    // ------------------------------------------------------------ tabs
 
     private fun select(next: Tab) {
         val changed = tab != next
         tab = next
         lastTab = next
-        for ((entry, button) in tabButtons) {
-            button.isSelected = entry == next
-            button.background = ui.pressable(if (entry == next) ui.p.FILL_PRESSED else 0, ui.p.FILL_PRESSED, D.CAPSULE)
-            button.setImageDrawable(ui.glyph(entry.icon, if (entry == next) ui.p.TEXT else ui.p.TEXT_DIM))
-        }
-        fun panel(content: View): View = FrameLayout(context).also { frame ->
-            frame.background = ui.glass(D.WINDOW)
-            frame.isClickable = true
-            ui.pad(frame, D.SECTION, D.GUTTER)
-            frame.addView(content, LayoutParams(Ui.MATCH, Ui.MATCH))
-        }
+        tabs.select(next)
         if (next == Tab.SCENERY && scenery == null) scenery = SceneryPicker(context, ui).also { body.addView(it, LayoutParams(Ui.MATCH, Ui.MATCH)) }
         if (next == Tab.RUNNING) {
-            if (running == null) running = RunningView(context, ui).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
+            if (running == null) running = RunningView(context, ui) { select(Tab.APPS) }.also { panel(it) }
             running?.refresh(apps)
         }
-        if (next == Tab.SCREENS && screens == null) {
-            screens = ScreensPanel(context, ui).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
-        }
-        if (next == Tab.SETTINGS && settings == null) {
-            settings = SettingsPanel(context, ui, VisionSession.prefs).also { body.addView(panel(it), LayoutParams(Ui.MATCH, Ui.MATCH)) }
-        }
-        fun show(view: View?, on: Boolean) {
+        if (next == Tab.SCREENS && screens == null) screens = ScreensPanel(context, ui).also { panel(it) }
+        if (next == Tab.SETTINGS && settings == null) settings = SettingsPanel(context, ui, VisionSession.prefs).also { panel(it) }
+        fun turn(view: View?, on: Boolean) {
             view ?: return
             val was = view.visibility == View.VISIBLE
-            view.visibility = if (on) View.VISIBLE else View.GONE
+            view.show(on)
             if (on && !was && changed) ui.reveal(view)
         }
-        show(appsPage, next == Tab.APPS)
-        empty.visibility = if (next == Tab.APPS && apps.isEmpty()) View.VISIBLE else View.GONE
-        show(scenery, next == Tab.SCENERY)
-        show(running?.parent as? View, next == Tab.RUNNING)
-        show(screens?.parent as? View, next == Tab.SCREENS)
-        show(settings?.parent as? View, next == Tab.SETTINGS)
+        turn(appsPage, next == Tab.APPS)
+        turn(scenery, next == Tab.SCENERY)
+        turn(running?.parent as? View, next == Tab.RUNNING)
+        turn(screens?.parent as? View, next == Tab.SCREENS)
+        turn(settings?.parent as? View, next == Tab.SETTINGS)
+        typing.requestFocus()
+    }
+
+    /** Lays [content] on a pane of glass that fills the page. */
+    private fun panel(content: View) {
+        val frame = FrameLayout(context)
+        frame.background = ui.glass(D.WINDOW)
+        frame.isClickable = true
+        ui.pad(frame, D.SECTION, D.GUTTER)
+        frame.addView(content, LayoutParams(Ui.MATCH, Ui.MATCH))
+        body.addView(frame, LayoutParams(Ui.MATCH, Ui.MATCH))
     }
 
     companion object {
+        private const val CLOCK = 44f
+        private const val SEARCH = 320
+        private const val DOTS = 220
+
+        /** Lower than this there is no room for the time. */
+        private const val LOW = 400
         private var lastTab = Tab.APPS
 
         /** The tab to open at the next refresh. */
@@ -210,197 +289,6 @@ class HomeView(context: Context, private val ui: Ui) : FrameLayout(context) {
         fun openNext(tab: Tab) {
             pendingTab = tab
             lastTab = tab
-        }
-    }
-}
-
-/** App icons in pages of a few rows that are swiped sideways and settle on a page. */
-@SuppressLint("ViewConstructor")
-private class AppPager(context: Context, private val ui: Ui) : ViewGroup(context) {
-    var onScrolled: ((Float) -> Unit)? = null
-    var onPages: ((Int) -> Unit)? = null
-
-    private var apps: List<AppEntry> = emptyList()
-    private var columns = 6
-    private var rows = 3
-    private val scroller = OverScroller(context, D.easing)
-    private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private var tracker: VelocityTracker? = null
-    private var downX = 0f
-    private var downY = 0f
-    private var dragStart = 0f
-    private var dragging = false
-
-    private val pages: Int get() = ceil(apps.size / (columns * rows).toDouble()).toInt().coerceAtLeast(1)
-
-    init {
-        clipToPadding = false
-    }
-
-    fun setApps(next: List<AppEntry>) {
-        if (next == apps && childCount == next.size) return
-        apps = next
-        while (childCount > next.size) removeViewAt(childCount - 1)
-        for (index in next.indices) {
-            val cell = (getChildAt(index) as? LinearLayout) ?: cell().also { addView(it) }
-            val entry = next[index]
-            if (cell.tag === entry) continue
-            cell.tag = entry
-            cell.contentDescription = entry.label
-            (cell.getChildAt(0) as ImageView).setImageBitmap(entry.icon)
-            (cell.getChildAt(1) as android.widget.TextView).text = entry.label
-        }
-        onPages?.invoke(pages)
-        requestLayout()
-    }
-
-    private fun cell(): LinearLayout {
-        val cell = ui.column()
-        cell.gravity = Gravity.CENTER_HORIZONTAL
-        val icon = ImageView(context)
-        cell.addView(icon, LinearLayout.LayoutParams(ui.dp(D.TILE_ICON), ui.dp(D.TILE_ICON)))
-        val label = ui.singleLine(ui.label("", D.CAPTION, bold = true))
-        label.gravity = Gravity.CENTER
-        cell.addView(label, ui.lp(Ui.MATCH, top = D.GAP))
-        ui.action(cell) { (cell.tag as? AppEntry)?.let { VisionSession.launchApp(it) } }
-        Touch.lively(cell, hover = 1.1f)
-        return cell
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val height = MeasureSpec.getSize(heightMeasureSpec)
-        setMeasuredDimension(width, height)
-        val cellHeight = ui.dp(D.TILE_ICON + 26)
-        columns = (width / ui.dp(118)).coerceIn(2, 7)
-        rows = ((height + ui.dp(D.INSET)) / (cellHeight + ui.dp(D.INSET))).coerceIn(1, 4)
-        val cell = MeasureSpec.makeMeasureSpec(minOf(width / columns, ui.dp(128)) - ui.dp(D.TINY), MeasureSpec.EXACTLY)
-        for (i in 0 until childCount) getChildAt(i).measure(cell, MeasureSpec.makeMeasureSpec(cellHeight, MeasureSpec.EXACTLY))
-        onPages?.invoke(pages)
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val width = r - l
-        val height = b - t
-        val perPage = columns * rows
-        val cellHeight = ui.dp(D.TILE_ICON + 26)
-        val stepX = minOf(width / columns, ui.dp(128))
-        val used = minOf(rows, ceil(minOf(apps.size, perPage) / columns.toDouble()).toInt().coerceAtLeast(1))
-        val spare = height - used * cellHeight
-        val gapY = if (used > 1) minOf(spare / (used - 1), ui.dp(D.SECTION)) else 0
-        val top = (height - used * cellHeight - gapY * (used - 1)) / 2
-        val left = (width - stepX * columns) / 2
-        for (i in 0 until childCount) {
-            val view = getChildAt(i)
-            val page = i / perPage
-            val inPage = i % perPage
-            val x = page * width + left + (inPage % columns) * stepX + (stepX - view.measuredWidth) / 2
-            val y = top + (inPage / columns) * (cellHeight + gapY)
-            view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
-        }
-        if (changed) scrollTo(0, 0)
-        fade()
-    }
-
-    /** Icons grow pale towards the edges instead of being cut off there. */
-    private fun fade() {
-        if (width == 0) return
-        val zone = ui.dp(64).toFloat()
-        for (i in 0 until childCount) {
-            val view = getChildAt(i)
-            val left = view.left - scrollX
-            val right = width - (view.right - scrollX)
-            val alpha = (minOf(left, right) / zone + 1f).coerceIn(0f, 1f)
-            if (view.alpha != alpha) view.alpha = alpha
-        }
-        onScrolled?.invoke(scrollX / width.toFloat())
-    }
-
-    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-        super.onScrollChanged(l, t, oldl, oldt)
-        fade()
-    }
-
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                val moving = !scroller.isFinished
-                scroller.abortAnimation()
-                if (moving) startDrag() else dragging = false
-            }
-            MotionEvent.ACTION_MOVE ->
-                if (!dragging && maxOf(abs(event.x - downX), abs(event.y - downY)) > slop && pages > 1) startDrag()
-        }
-        return dragging
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (pages < 2) return false
-        val velocity = tracker ?: VelocityTracker.obtain().also { tracker = it }
-        velocity.addMovement(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                if (!dragging && maxOf(abs(event.x - downX), abs(event.y - downY)) > slop) startDrag()
-                if (dragging) {
-                    // A vertical swipe turns pages just as well: that is what a wheel or two
-                    // fingers on the touchpad send.
-                    val across = downX - event.x
-                    val along = downY - event.y
-                    val wanted = dragStart + if (abs(along) > abs(across)) along else across
-                    val limit = ((pages - 1) * width).toFloat()
-                    val held = wanted.coerceIn(0f, limit)
-                    scrollTo((held + (wanted - held) * 0.35f).roundToInt(), 0)
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                velocity.computeCurrentVelocity(1000)
-                val sideways = abs(event.x - downX) >= abs(event.y - downY)
-                val speed = if (sideways) -velocity.xVelocity else -velocity.yVelocity
-                if (dragging) settle(speed) else if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
-                dragging = false
-                tracker?.recycle()
-                tracker = null
-            }
-        }
-        return true
-    }
-
-    private fun startDrag() {
-        dragging = true
-        dragStart = scrollX.toFloat()
-    }
-
-    override fun performClick(): Boolean {
-        // Between the icons: the same as a click beside them.
-        (parent?.parent?.parent as? View)?.performClick()
-        return super.performClick()
-    }
-
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked != MotionEvent.ACTION_SCROLL || pages < 2) return super.onGenericMotionEvent(event)
-        val turn = event.getAxisValue(MotionEvent.AXIS_HSCROLL) - event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-        if (turn != 0f && scroller.isFinished) settle(if (turn > 0) 2000f else -2000f)
-        return true
-    }
-
-    private fun settle(speed: Float) {
-        val at = scrollX / width.toFloat()
-        val page = when {
-            speed > ui.dp(300) -> ceil(at.toDouble()).toInt()
-            speed < -ui.dp(300) -> kotlin.math.floor(at.toDouble()).toInt()
-            else -> at.roundToInt()
-        }.let { if (abs(speed) > ui.dp(300) && it.toFloat() == at) it + if (speed > 0) 1 else -1 else it }.coerceIn(0, pages - 1)
-        scroller.startScroll(scrollX, 0, page * width - scrollX, 0, 520)
-        postInvalidateOnAnimation()
-    }
-
-    override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            scrollTo(scroller.currX, 0)
-            postInvalidateOnAnimation()
         }
     }
 }

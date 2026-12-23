@@ -115,6 +115,10 @@ data class ShellState(
     val panel: Boolean = false,
     val overview: Boolean = false,
     val toast: Boolean = false,
+    /** The message has a button, so the pointer can go there. */
+    val toastActs: Boolean = false,
+    /** The message hangs above the dock: at the top it would cover what the pointer is on. */
+    val toastLow: Boolean = false,
     /** The dock steps back while a window fills the view, until the pointer looks for it. */
     val dockHidden: Boolean = false,
     val dockSize: Size = Size(720, 104),
@@ -325,8 +329,10 @@ class Desk<W : DeskWindow> {
             reachable = s.panel, alpha = if (s.panel) 1f else 0f, scale = if (s.panel) 1.0 else 0.94,
         )
         planes += SpacePlane(
-            TOAST, s.toastSize, 0.0, atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal), hold = Hold.SHELL, near = NEAR_PANEL,
-            reachable = false, alpha = if (s.toast) 1f else 0f,
+            TOAST, s.toastSize, 0.0,
+            if (s.toastLow) -atan((view.height / 2.0 - zone - s.toastSize.height / 2.0) / focal) else atan((view.height / 2.0 - m.margin - s.toastSize.height / 2.0) / focal),
+            hold = Hold.SHELL, near = NEAR_PANEL,
+            reachable = s.toast && s.toastActs, alpha = if (s.toast) 1f else 0f, scale = if (s.toast) 1.0 else 0.94,
         )
         if (s.overview && !s.home) {
             // Every window by itself, small, the ones put away last.
@@ -487,6 +493,50 @@ class Desk<W : DeskWindow> {
     /** Replaces the screen of the same id. */
     fun change(screen: DeskScreen) {
         screens = screens.map { if (it.id == screen.id) screen else it }
+        layOut()
+    }
+
+    /**
+     * Gives a screen the size it has in [screen], where it stands. What stands beside it, above or
+     * below moves as far as that edge does, so that nothing is covered and nothing else changes.
+     */
+    fun resize(screen: DeskScreen) {
+        val old = screen(screen.id) ?: return
+        val was = place(old)
+        val now = place(screen.copy(yaw = old.yaw, pitch = old.pitch))
+        val aside = now.halfWidth - was.halfWidth
+        val above = now.halfHeight - was.halfHeight
+        fun beside(other: Placing.Taken) = abs(other.pitch - was.pitch) < other.halfHeight + was.halfHeight - 1e-9
+        fun yaw(other: Placing.Taken) = if (beside(other)) around(other.yaw + sign(other.yaw - was.yaw) * aside) else other.yaw
+        fun pitch(other: Placing.Taken) =
+            if (beside(other)) other.pitch else (other.pitch + sign(other.pitch - was.pitch) * above).coerceIn(-MAX_PITCH, MAX_PITCH)
+        for (window in windows) {
+            if (window.minimized || window.pinned || window.screen != 0 || window.fills) continue
+            val there = place(window)
+            window.yaw = yaw(there)
+            if (!beside(there)) window.pitch = pitch(there)
+        }
+        screens = screens.map { if (it.id == screen.id) screen.copy(yaw = old.yaw, pitch = old.pitch) else place(it).let { there -> it.copy(yaw = yaw(there), pitch = pitch(there)) } }
+        layOut()
+    }
+
+    /** The screen next to [screen] at its height, on the right (+1) or on the left (-1). */
+    fun neighbour(screen: DeskScreen, step: Int): DeskScreen? = screens
+        .filter { it.id != screen.id && (it.yaw - screen.yaw) * step > 1e-6 && abs(it.pitch - screen.pitch) < place(it).halfHeight }
+        .minByOrNull { abs(it.yaw - screen.yaw) }
+
+    /** The two neighbours change places; between them they take the same room as before. */
+    fun swap(one: DeskScreen, other: DeskScreen) {
+        val (left, right) = if (one.yaw < other.yaw) one to other else other to one
+        val from = left.yaw - place(left).halfWidth
+        val to = right.yaw + place(right).halfWidth
+        screens = screens.map {
+            when (it.id) {
+                left.id -> it.copy(yaw = to - place(left).halfWidth, pitch = right.pitch)
+                right.id -> it.copy(yaw = from + place(right).halfWidth, pitch = left.pitch)
+                else -> it
+            }
+        }
         layOut()
     }
 
@@ -1084,7 +1134,7 @@ class Desk<W : DeskWindow> {
         const val WINDOWS = 100
 
         /** The shell's planes the pointer can be on, the uppermost first. */
-        private val SHELL_ORDER = intArrayOf(PANEL, DOCK, HOME)
+        private val SHELL_ORDER = intArrayOf(TOAST, PANEL, DOCK, HOME)
 
         const val MIN_WIDTH = 480
         const val MAX_WIDTH = 3840

@@ -136,22 +136,25 @@ class DockWave(private val cell: () -> Double) : Motion.Moving {
     private var shifts = DoubleArray(0)
     private var pointer = Double.NaN
 
-    fun clear() {
+    /** The apps are [views] now, from the first; those that were there before go on as they were. */
+    fun arrange(views: List<View>) {
+        val before = ArrayList(items)
         items.clear()
-        pointer = Double.NaN
+        for (view in views) items += before.firstOrNull { it.view === view } ?: made(view)
+        if (scales.size < items.size) {
+            scales = DoubleArray(items.size + 8)
+            shifts = DoubleArray(items.size + 8)
+        }
+        if (items.isNotEmpty()) Motion.start(this)
     }
 
-    fun add(view: View) {
+    private fun made(view: View): Item {
         view.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
             // They stand on the bar and grow upwards.
             v.pivotX = (r - l) / 2f
             v.pivotY = (b - t) * 0.92f
         }
-        items += Item(view, Squish(view, 1.0, 0.86).also { it.follow() })
-        if (scales.size < items.size) {
-            scales = DoubleArray(items.size + 8)
-            shifts = DoubleArray(items.size + 8)
-        }
+        return Item(view, Squish(view, 1.0, 0.86).also { it.follow() })
     }
 
     /** The pointer is [x] pixels from the first one's left edge; NaN: not over the dock. */
