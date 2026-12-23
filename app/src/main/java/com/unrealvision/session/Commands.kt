@@ -68,6 +68,7 @@ class Commands(
             Act.SWITCH_COMMIT -> desktop.commitChoice()
             Act.CLOSE_WINDOW -> window?.let { windows.close(it) }
             Act.SNAP -> window?.let { snap(it, argument) }
+            Act.WINDOW_SIZE -> window?.let { size(it, argument) }
             Act.WINDOW_TO_SCREEN -> window?.let { desktop.toNextScreen(it, argument) }
             Act.LOOK -> desktop.look(argument)
             Act.ZOOM -> window?.let { zoom(it, argument) }
@@ -93,6 +94,15 @@ class Commands(
             else -> Direction.DOWN
         },
     )
+
+    private fun size(window: VdWindow, to: Int) {
+        when {
+            to < 0 -> desktop.minimize(window)
+            to > 0 -> if (!window.fills) desktop.toggleFill(window)
+            window.screen != 0 -> windows.change { loosen(window) }
+            window.fills -> desktop.toggleFill(window)
+        }
+    }
 
     /** A window by itself comes nearer or goes away; what lies on a screen makes its own text larger. */
     private fun zoom(window: VdWindow, direction: Int) {

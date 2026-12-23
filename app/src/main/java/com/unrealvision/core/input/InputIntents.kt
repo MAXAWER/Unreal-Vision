@@ -13,8 +13,11 @@ enum class Act {
     SWITCH_STEP, SWITCH_COMMIT,
     CLOSE_WINDOW,
 
-    /** -1 left half, +1 right half, 2 whole screen, 0 back to its own size. */
+    /** A step as with the arrows of a PC: to the left (-1), to the right (+1), up (2) or down (0). */
     SNAP,
+
+    /** The whole screen (1), the window's own size (0) or into the dock (-1), wherever it is now. */
+    WINDOW_SIZE,
 
     /** The active window goes to the screen on the left (-1) or right (+1). */
     WINDOW_TO_SCREEN,
