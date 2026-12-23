@@ -350,7 +350,8 @@ class Desk<W : DeskWindow> {
                 near = far, reachable = !s.home, alpha = alpha,
             )
         }
-        for (window in windows) {
+        // By their keys: brought to the top, a window stays where it is on the canvas, and so does a click under way.
+        for (window in windows.sortedBy { it.key }) {
             if (window.minimized || window.screen != 0) continue
             if (window.pinned) {
                 planes += SpacePlane(
@@ -374,7 +375,11 @@ class Desk<W : DeskWindow> {
 
     /** Computes the planes and every window's frame anew. */
     fun layOut() {
-        for (window in windows) if (window.width <= 0 || window.height <= 0) firstSize(window)
+        for (window in windows) {
+            if (window.width <= 0 || window.height <= 0) firstSize(window)
+            // Its first place on a screen is its own from then on, whatever others come and go.
+            if (window.zone == null && window.loose == null) window.loose = frameOnScreen(window)
+        }
         val next = plan()
         next.shellYaw = shellYaw
         next.viewYaw = viewYaw
@@ -632,21 +637,16 @@ class Desk<W : DeskWindow> {
     fun toggleFill(window: W) {
         if (window !in windows) return
         if (window.pinned) pin(window, false)
-        val back = window.before
         if (window.screen != 0) {
             if (!window.fills) {
                 setZone(window, Zone.FULL)
                 return
             }
-            window.zone = back?.zone
-            window.loose = back?.loose ?: window.loose
+            window.zone = window.before?.zone
+            window.loose = window.before?.loose ?: window.loose
             window.before = null
-        } else if (back != null) {
-            window.width = back.width
-            window.height = back.height
-            window.zoom = back.zoom
-            window.pitch = back.pitch
-            window.before = null
+        } else if (window.before != null) {
+            unfill(window)
         } else {
             window.before = remember(window)
             window.pitch = null
@@ -657,6 +657,16 @@ class Desk<W : DeskWindow> {
         }
         raise(window)
         layOut()
+    }
+
+    /** Gives a free [window] that fills the view the size and height back that it had. */
+    private fun unfill(window: DeskWindow) {
+        val back = window.before ?: return
+        window.width = back.width
+        window.height = back.height
+        window.zoom = back.zoom
+        window.pitch = back.pitch
+        window.before = null
     }
 
     /** Gives a free window a picture of [width] × [height] seen [zoom] times larger; a loose one that size. */
@@ -752,7 +762,7 @@ class Desk<W : DeskWindow> {
     /** Puts everything side by side again: screens as they stand, free windows in a row beside them. */
     fun tidy() {
         frontYaw = 0.0
-        for (window in windows.toList()) if (window.screen == 0 && window.fills) toggleFill(window)
+        for (window in windows) if (window.screen == 0 && window.fills) unfill(window)
         val free = row.filter { it.screen == 0 && !it.pinned }
         if (screens.isEmpty()) {
             val yaws = SpaceArranger.row(free.map { place(it).halfWidth * 2 }, metrics.gap)

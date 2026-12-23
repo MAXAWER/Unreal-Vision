@@ -180,6 +180,17 @@ class DeskTest {
     }
 
     @Test
+    fun `loose windows stay where they are when one of them goes`() {
+        val desk = desk()
+        desk.apply(DeskPreset.ONE)
+        val tall = List(3) { DeskWindow(keys++).also { it.upright = true; desk.open(it) } }
+        val places = tall.map { it.bounds }
+        assertEquals(3, places.toSet().size)
+        desk.remove(tall[0])
+        assertEquals(places.drop(1), tall.drop(1).map { it.bounds })
+    }
+
+    @Test
     fun `parts of a screen meet with a gap and stay inside it`() {
         val desk = desk()
         desk.apply(DeskPreset.ONE)
@@ -449,6 +460,42 @@ class DeskTest {
         assertEquals("two rows still", 2, desk.screens.map { Math.round(it.pitch * 100) }.toSet().size)
         assertEquals(DeskPreset.FOUR, desk.preset)
         assertTrue(desk.windows.all { it.screen == 0 && it.pitch == null })
+    }
+
+    @Test
+    fun `tidying does not turn to a window that was put away`() {
+        val desk = desk()
+        val full = desk.open()
+        val used = desk.open()
+        desk.toggleFill(full)
+        desk.setMinimized(full, true)
+        assertSame(used, desk.focused)
+        desk.tidy()
+        assertSame(used, desk.focused)
+        assertFalse(full.fills)
+        assertEquals(1392, full.width)
+    }
+
+    @Test
+    fun `a window that is always in view is not the one put away for want of use`() {
+        val desk = desk()
+        val pinned = desk.open()
+        desk.pin(pinned, true)
+        val idle = desk.open()
+        desk.open()
+        assertSame(idle, desk.idlest())
+    }
+
+    @Test
+    fun `a window brought to the top stays where it is on the canvas`() {
+        val desk = desk()
+        val windows = List(5) { desk.open() }
+        val places = windows.map { it.bounds }
+        for (window in windows) {
+            desk.focus(window)
+            desk.layOut()
+            assertEquals(places, windows.map { it.bounds })
+        }
     }
 
     @Test
