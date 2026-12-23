@@ -130,18 +130,24 @@ object PcLink : UvLinkClient.Listener, WindowController.RemoteHost, VisionSessio
         client().connect(target, request, null)
     }
 
+    /** Where SteamVR's picture goes now; the view of an earlier scene may only go away later. */
+    private var headset: SurfaceHolder? = null
+
     /** The surface SteamVR's picture is decoded into, over both eyes of the glasses. */
     private fun headsetView(context: Context): SurfaceView {
         val view = SurfaceView(context)
         view.setZOrderOnTop(true)
         view.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
+                headset = holder
                 client?.setSurface(holder.surface)
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                if (headset !== holder) return
+                headset = null
                 client?.setSurface(null)
             }
         })

@@ -23,7 +23,6 @@ import com.unrealvision.core.workspace.SaveScheduler
 import com.unrealvision.core.workspace.TaskLine
 import com.unrealvision.core.workspace.TaskWatch
 import com.unrealvision.core.workspace.WindowPhase
-import com.unrealvision.phone.SavedDesk
 import com.unrealvision.privileged.ITaskWatcher
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.VdWindow
@@ -65,7 +64,6 @@ class WorkspaceKeeper(
 
     private val app = context.applicationContext
     private val folder = File(app.filesDir, "workspace")
-    private val current = SavedDesk.file(app)
     private val guardFile = SafeFile(File(folder, "guard.txt"))
     private val pictures = File(folder, "pictures")
     private val files = Executors.newSingleThreadExecutor { Thread(it, "workspace").apply { isDaemon = true } }
@@ -79,6 +77,12 @@ class WorkspaceKeeper(
     private var queue: RestoreQueue? = null
     private var running = false
     private var adopting = false
+
+    /** The last desktop went down again and again: no app is started before it is asked for. */
+    private var quiet = false
+
+    /** Windows of the last desktop that were not even shown. They stay in the file for the next time. */
+    private var unopened: List<SavedWindow> = emptyList()
     private val tasks = TaskWatch()
     private val openedAt = HashMap<Int, Long>()
     private var picturesTaken = 0
@@ -117,8 +121,10 @@ class WorkspaceKeeper(
     /** The session starts: reads the desktop. [putBack] follows once the scene is there. */
     fun begin() {
         running = true
+        quiet = false
+        unopened = emptyList()
         if (waiting == null) {
-            val kept = if (prefs.restoreDesk) current.load { Workspace.parse(it) } else null
+            val kept = if (prefs.restoreDesk) SavedDesk.load(app) else null
             waiting = kept ?: Workspace()
             written = kept?.format().orEmpty()
         }
@@ -145,6 +151,7 @@ class WorkspaceKeeper(
         if (!running || !session.showing) return
         waiting = null
         if (saved.isEmpty) {
+            forgetPictures()
             // Nothing kept yet: the screens the user had before, or one to begin with.
             windows.change { apply(prefs.firstScreens) }
             session.onPutBack()
@@ -157,7 +164,9 @@ class WorkspaceKeeper(
         Log.i(TAG, "putting back ${saved.windows.size} windows on ${saved.screens.size} screens, level $level, boot ${saved.boot} -> ${bootCount()}")
         val there = ArrayList<SavedWindow>()
         var focused = -1
+        quiet = level != RestoreLevel.FULL
         if (level == RestoreLevel.EMPTY) {
+            unopened = saved.windows
             session.say("Прошлые окна не открыты: из-за них всё закрывалось.")
         } else {
             saved.windows.forEachIndexed { index, window ->
@@ -167,8 +176,8 @@ class WorkspaceKeeper(
             }
         }
         windows.putBack(saved.copy(windows = there, focused = focused))
+        forgetPictures()
         session.onPutBack()
-        if (level != RestoreLevel.FULL) queue = RestoreQueue(emptyList(), emptySet())
         onHelper()
     }
 
@@ -206,13 +215,14 @@ class WorkspaceKeeper(
             service.listVirtualDisplays() to service.listTasks().mapNotNull { TaskLine.decode(it) }
         }) { found ->
             adopting = false
-            if (found == null || !running) return@async
+            // Asked before the session was ended and begun anew: the windows are yet to be put back.
+            if (found == null || !running || waiting != null) return@async
             val (displays, tasks) = found
             Log.i(TAG, "helper keeps ${displays.size} displays")
             for (orphan in windows.adopt(displays, tasks)) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(orphan, prefs.closeAppsWithWindow) })
             // Windows that slept since before, or fell asleep when the helper went, are woken in turn.
             if (queue == null || queue?.isDone == true) {
-                val asleep = windows.windows.filter { it.phase == WindowPhase.ASLEEP && !it.minimized }
+                val asleep = windows.windows.filter { it.phase == WindowPhase.ASLEEP && !it.minimized && (it.fell || !quiet) }
                 queue = RestoreQueue(
                     RestoreQueue.order(asleep.associate { it.key to session.distanceTo(it) }, windows.focused?.key ?: -1),
                     asleep.filter { it === windows.focused || session.inView(it) }.map { it.key }.toSet(),
@@ -263,6 +273,7 @@ class WorkspaceKeeper(
 
     fun onClosed(window: VdWindow) {
         queue?.remove(window.key, SystemClock.uptimeMillis())
+        unopened = unopened.filter { it.packageName != window.packageName }
         files.execute { picture(window.key).delete() }
     }
 
@@ -275,7 +286,8 @@ class WorkspaceKeeper(
         looking = true
         PrivilegedClient.async<List<TaskLine>?>(null, { it.listTasks().mapNotNull { line -> TaskLine.decode(line) } }) { found ->
             looking = false
-            if (found.isNullOrEmpty() || !running) return@async
+            // Something always runs. A list without it means that Android would not say, not that all are gone.
+            if (found == null || found.none { it.running } || !running) return@async
             compare(found)
         }
     }
@@ -348,16 +360,12 @@ class WorkspaceKeeper(
         if (!scheduler.pending) return
         scheduler.written()
         if (waiting != null) return
-        val text = windows.snapshot(bootCount()).format()
+        val desk = windows.snapshot(bootCount()).withUnopened(unopened)
+        // Compared as text, which says nothing of a hair's breadth.
+        val text = desk.format()
         if (text == written) return
         written = text
-        files.execute {
-            try {
-                current.write(text)
-            } catch (t: Throwable) {
-                Log.w(TAG, "workspace not written: $t")
-            }
-        }
+        SavedDesk.keep(app, desk)
     }
 
     private fun keepGuard() {
@@ -392,6 +400,12 @@ class WorkspaceKeeper(
                 bitmap.recycle()
             }
         }
+    }
+
+    /** A new window may get the number of one that is gone, but must not show its picture. */
+    private fun forgetPictures() {
+        val kept = windows.windows.map { picture(it.key) }.toSet()
+        files.execute { pictures.listFiles()?.forEach { if (it !in kept) it.delete() } }
     }
 
     fun loadPicture(window: VdWindow, done: (Bitmap) -> Unit) {

@@ -30,6 +30,7 @@ import com.unrealvision.core.start.StartMove
 import com.unrealvision.core.start.StartState
 import com.unrealvision.core.start.Words
 import com.unrealvision.privileged.PrivilegedClient
+import com.unrealvision.session.SavedDesk
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.PhonePage

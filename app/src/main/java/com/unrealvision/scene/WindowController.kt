@@ -31,6 +31,9 @@ class VdWindow(key: Int) : DeskWindow(key) {
     var displayId = -1
     var released = false
 
+    /** Released only because the session ended: its display stays with the helper, for the next one. */
+    var left = false
+
     /** Resolution and density of the virtual display. */
     var contentWidth = 0
     var contentHeight = 0
@@ -346,7 +349,7 @@ class WindowController(private val prefs: Prefs) {
             }
             // Closed in the meantime, or asked for once more by a helper that has gone since.
             if (window.released || window.life != life) {
-                if (id >= 0) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(id, false) })
+                if (id >= 0 && !window.left) PrivilegedClient.async(Unit, { it.closeVirtualDisplay(id, false) })
                 return@async
             }
             window.creating = false
@@ -435,6 +438,7 @@ class WindowController(private val prefs: Prefs) {
     fun leaveAll() {
         for (window in windows) {
             window.released = true
+            window.left = true
             if (window.remote) remoteHost?.onRemoteClosed(window)
         }
         change { clear() }
@@ -449,7 +453,8 @@ class WindowController(private val prefs: Prefs) {
 
     /**
      * The helper is gone and took every virtual display with it. The windows keep their places,
-     * asleep; their apps went to the phone's screen and are fetched when it is back.
+     * asleep; their apps went to the phone's screen and are fetched when it is back. One that was in
+     * use there all along, or had closed by itself, still waits to be asked for.
      */
     fun onPrivilegesLost() {
         var changed = false
@@ -459,8 +464,10 @@ class WindowController(private val prefs: Prefs) {
             window.headSensors = false
             window.creating = false
             window.life++
-            window.fell = true
-            window.phase = WindowPhase.ASLEEP
+            if (window.phase == WindowPhase.LIVE || window.phase == WindowPhase.STARTING) {
+                window.fell = true
+                window.phase = WindowPhase.ASLEEP
+            }
             changed = true
         }
         if (changed) listener?.onWindowsChanged()
@@ -521,7 +528,8 @@ class WindowController(private val prefs: Prefs) {
             var used: VdWindow? = null
             workspace.windows.take(MAX_WINDOWS).forEachIndexed { index, saved ->
                 if (windows.any { it.packageName == saved.packageName }) return@forEachIndexed
-                val window = VdWindow(if (saved.key > 0) saved.key else nextKey++)
+                // One that was opened before the desktop was back may have the key by now.
+                val window = VdWindow(if (saved.key > 0 && windows.none { it.key == saved.key }) saved.key else nextKey++)
                 window.title = saved.title
                 window.packageName = saved.packageName
                 window.component = saved.app

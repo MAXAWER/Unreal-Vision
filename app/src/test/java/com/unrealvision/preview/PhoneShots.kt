@@ -17,7 +17,6 @@ import com.unrealvision.phone.ControllerActivity
 import com.unrealvision.phone.DeskPicture
 import com.unrealvision.phone.MainActivity
 import com.unrealvision.phone.PcActivity
-import com.unrealvision.phone.SavedDesk
 import com.unrealvision.phone.ScreensActivity
 import com.unrealvision.phone.SetupActivity
 import com.unrealvision.phone.TouchpadView
@@ -25,6 +24,7 @@ import com.unrealvision.phone.VrPlayerActivity
 import com.unrealvision.privileged.IPrivilegedService
 import com.unrealvision.privileged.PrivilegedClient
 import com.unrealvision.scene.VdWindow
+import com.unrealvision.session.SavedDesk
 import com.unrealvision.session.VisionSession
 import com.unrealvision.ui.AppRepository
 import org.junit.After
@@ -94,8 +94,8 @@ class PhoneShots : Stage() {
         if (there) app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY) else null,
     )
 
-    private fun saved(preset: DeskPreset, vararg names: String) = SavedDesk.file(app).write(
-        Workspace(DeskPicture.screensOf(preset), names.mapIndexed { index, it -> SavedWindow("demo.app$index/Main", title = it, width = 1392, height = 784) }, focused = names.size - 1).format(),
+    private fun saved(preset: DeskPreset, vararg names: String) = SavedDesk.keep(
+        app, Workspace(DeskPicture.screensOf(preset), names.mapIndexed { index, it -> SavedWindow("demo.app$index/Main", title = it, width = 1392, height = 784) }, focused = names.size - 1),
     )
 
     private fun open(vararg names: String) {

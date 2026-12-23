@@ -211,8 +211,8 @@ object PrivilegedClient {
             setState(State.READY)
             return
         }
-        service = null
-        if (state == State.READY) setState(idleState())
+        // A call that failed can tell of the helper's end before Android does.
+        service?.let { onHelperDied(it.asBinder()) }
         start(throughAdb = false, userInitiated = false, patient = false, done = null)
         writeStartScript()
     }
@@ -750,8 +750,9 @@ object PrivilegedClient {
         service = null
         setState(idleState())
         // A replacement (after an update) reports in by itself; anything else gets one automatic
-        // restart attempt.
-        mainHandler.postDelayed({ if (!isReady) ensureStarted() }, 1500)
+        // restart attempt, no sooner after the last one than [start] allows.
+        val allowed = if (lastAutoStart == 0L) 0L else lastAutoStart + AUTO_START_INTERVAL_MS - SystemClock.elapsedRealtime()
+        mainHandler.postDelayed({ if (!isReady) ensureStarted() }, maxOf(1500L, allowed))
     }
 
     // ---------------------------------------------------------------- calls

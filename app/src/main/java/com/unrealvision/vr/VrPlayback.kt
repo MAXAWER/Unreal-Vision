@@ -119,6 +119,11 @@ object VrPlayback {
         changed()
     }
 
+    /** Also a film that is still loading and would begin by itself; [togglePlay] goes on. */
+    fun pause() {
+        player?.playWhenReady = false
+    }
+
     fun togglePlay() {
         val current = player ?: return
         if (current.playbackState == Player.STATE_ENDED) current.seekTo(0)

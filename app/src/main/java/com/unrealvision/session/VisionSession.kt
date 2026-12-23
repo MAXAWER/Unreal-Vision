@@ -2,12 +2,14 @@ package com.unrealvision.session
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -226,6 +228,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             app.registerReceiver(packagesChanged, packages)
         }
 
+        (app as Application).registerActivityLifecycleCallbacks(phonePages)
         PrivilegedClient.init(app)
         PrivilegedClient.addListener { onPrivilegesChanged() }
         prefs.addListener { applySettings() }
@@ -262,13 +265,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             PrivilegedClient.ensureStarted()
         }
         refreshDisplay()
-        if (usb.isPresent && !usb.isConnected) {
-            if (usb.hasPermission()) {
-                usb.connect()
-            } else if (!usbPermissionAsked) {
-                usbPermissionAsked = true
-                usb.requestPermission()
-            }
+        if (usb.isPresent) {
+            // The end of the last session may still be closing it: then it is opened again after that.
+            if (usb.hasPermission()) usb.connect() else if (PrivilegedClient.isReady) allowGlassesUsb() else askForUsb()
         }
         if (fresh) {
             applyGlassesTiming()
@@ -280,8 +279,20 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         followFocus()
         voice.prepare()
         // Only a missing scene is (re)created here: a running app on the glasses stays in front.
-        if (scene == null) showScene()
+        if (scene == null) {
+            showScene()
+        } else if (fresh) {
+            // Android brought it back before the session, or it has yet to go after the last one.
+            keeper.putBack()
+            keeper.onHelper()
+        }
         notifyChanged()
+    }
+
+    private fun askForUsb() {
+        if (usbPermissionAsked) return
+        usbPermissionAsked = true
+        usb.requestPermission()
     }
 
     /** False while the app comes up: glasses that were there already did not just arrive. */
@@ -350,8 +361,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
 
     /** Keeps how the windows look and where they are, before their pictures go away. */
     private fun keepDesktop() {
-        for (window in windows.windows) keeper.keepPicture(window)
+        // Where things stand comes first: it matters more, and the pictures take their time.
         keeper.flush()
+        for (window in windows.windows) keeper.keepPicture(window)
     }
 
     /** The desktop goes away for a while: the user is done, but nothing is thrown away. */
@@ -369,6 +381,9 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         keys.stop()
         keysFollow = -1
         handsFree.release()
+        opening = null
+        if (externalImmersive != null) PcLink.disconnect()
+        com.unrealvision.vr.VrPlayback.pause()
         syncHelpers()
         engine.cancelGestures()
         engine.hide()
@@ -381,6 +396,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         sceneHost?.close()
         removeOverlay()
         resetDisplayOverrides()
+        // Left in 3D they would show the phone's own picture torn in two.
+        if (usb.displayMode?.sideBySide == true || pendingGlassesMode?.sideBySide == true) usb.setDisplayMode(GlassesDisplayMode.pick(false, prefs.refreshRate))
         usb.disconnect()
         VisionService.stop(app)
         notifyChanged()
@@ -393,6 +410,25 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         // The touchpad lit up or went away.
         devices.sync(active && glassesDisplay != null)
         updateAirMouse()
+    }
+
+    /** From a page that is not in front Android drops a start without a word, so one that goes is forgotten. */
+    private val phonePages = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPaused(activity: Activity) {
+            if (phoneActivity.get() === activity) setPhoneActivity(null)
+        }
+
+        override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+
+        override fun onActivityStarted(activity: Activity) {}
+
+        override fun onActivityResumed(activity: Activity) {}
+
+        override fun onActivityStopped(activity: Activity) {}
+
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+
+        override fun onActivityDestroyed(activity: Activity) {}
     }
 
     // ------------------------------------------------------------ the glasses' display
@@ -461,7 +497,7 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             desktop.pointAtFront()
             if (!active && (ready || SystemClock.uptimeMillis() < pluggedUntil)) handler.post { autoStart() }
             if (active) {
-                if (usb.hasPermission()) usb.connect()
+                if (usb.hasPermission()) usb.connect() else if (PrivilegedClient.isReady) allowGlassesUsb()
                 applyNativeDensity()
                 applyNativeImePolicy()
                 // A scene that outlived the previous display sits on the phone now; starting the
@@ -665,10 +701,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     /** The glasses activity landed on the phone's screen (or never started). */
     fun onSceneMisplaced() {
         if (presentationFallback) return
+        // Switching to 3D takes the display away for a moment: then it is not the phone that refuses.
+        val display = glassesDisplay ?: return
         Log.w(TAG, "activity could not be shown on the glasses; falling back to a presentation")
         presentationFallback = true
         cancelSceneCheck()
-        val display = glassesDisplay ?: return
         if (active && scene == null) showPresentation(display)
     }
 
@@ -688,6 +725,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
     }
 
     fun attachScene(created: GlassesScene, host: SceneHost) {
+        if (!active && !prefs.sessionWanted) {
+            // The session was ended while Android was still bringing it up.
+            host.close()
+            return
+        }
         cancelSceneCheck()
         handler.removeCallbacks(sceneRecover)
         engine.cancelGestures()
@@ -851,8 +893,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
             keeper.onHelper()
             offerScreens()
             followFocus(always = true)
-        } else if (PrivilegedClient.isReady) {
-            resumeIfWanted()
+        } else {
+            // The phone may still be dark from a session that ended while there was no helper.
+            panel.sync()
+            if (PrivilegedClient.isReady) resumeIfWanted()
         }
         if (PrivilegedClient.isReady) {
             allowGlassesUsb()
@@ -869,7 +913,8 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (usb.hasPermission()) return
         PrivilegedClient.async(false, { it.allowUsb(device) }) { allowed ->
             Log.i(TAG, "USB access through the helper: $allowed")
-            if (allowed && active) usb.connect()
+            if (!active) return@async
+            if (allowed) usb.connect() else askForUsb()
         }
     }
 
@@ -1609,10 +1654,11 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
                 desktop.activate(window)
                 Notices.open(this.app, notice.key, notification, window.displayId)
             }
-            app != null && windows.hosting -> {
+            app != null && windows.hosting && prefs.windowMode == WindowMode.SPACE && app.packageName !in prefs.directApps -> {
                 // Its window first; what the notification is about is opened in it.
                 opening = Triple(notice.packageName, notice.key, notification)
                 launchApp(app)
+                if (windows.windows.none { it.packageName == notice.packageName }) opening = null
             }
             else -> Notices.open(this.app, notice.key, notification, glassesDisplay?.displayId ?: -1)
         }
@@ -1891,7 +1937,10 @@ object VisionSession : CursorEngine.Host, WindowController.Listener, NrealAirUsb
         if (window.phase == WindowPhase.LIVE) Notices.open(app, key, notification, window.displayId)
     }
 
-    override fun onWindowClosed(window: VdWindow) = keeper.onClosed(window)
+    override fun onWindowClosed(window: VdWindow) {
+        if (opening?.first == window.packageName) opening = null
+        keeper.onClosed(window)
+    }
 
     /** It answers the opening of an app, every time. */
     override fun onWindowError(message: String) = showMessage(message, null, asked = true)

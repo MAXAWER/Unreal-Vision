@@ -61,7 +61,19 @@ class TaskWatchTest {
         )
         // On its way: said once, not at every change.
         assertEquals(listOf(Event.Runs(1, 10), Event.Runs(2, 19)), look(200, listOf(mail, browser), *tasks))
-        assertEquals(3, look(5000, listOf(mail, browser), *tasks).size)
+        // It could not be moved: asking again every few seconds would only take the focus every few seconds.
+        assertEquals(listOf(Event.Runs(1, 10), Event.Runs(2, 19)), look(5000, listOf(mail, browser), *tasks))
+        // It went, and later came up there once more.
+        look(6000, listOf(mail, browser), TaskLine(20, 22, "browser"), TaskLine(10, 21, "mail"))
+        assertEquals(3, look(9000, listOf(mail, browser), *tasks).size)
+    }
+
+    @Test
+    fun `an app there was no room for is spoken of again once a window was closed`() {
+        val tasks = arrayOf(TaskLine(30, 21, "maps"), TaskLine(10, 21, "mail"))
+        assertEquals(Event.Stray(30, "maps"), look(0, listOf(mail, browser), *tasks, TaskLine(19, 22, "browser")).first())
+        assertEquals(2, look(5000, listOf(mail, browser), *tasks, TaskLine(19, 22, "browser")).size)
+        assertEquals(Event.Stray(30, "maps"), look(6000, listOf(mail), *tasks).first())
     }
 
     @Test

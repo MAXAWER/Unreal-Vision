@@ -98,9 +98,11 @@ class VisionService : Service() {
             if (watching == on) return
             watching = on
             if (!VisionSession.active) return
+            startPending = true
             try {
                 context.startForegroundService(Intent(context, VisionService::class.java).setAction(ACTION_WATCH))
             } catch (t: Throwable) {
+                startPending = false
                 Log.w(TAG, "the session service was not told about the camera: $t")
             }
         }

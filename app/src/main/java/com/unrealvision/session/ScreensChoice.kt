@@ -1,13 +1,11 @@
 package com.unrealvision.session
 
 import android.content.Context
-import android.util.Log
 import com.unrealvision.core.desk.Desk
 import com.unrealvision.core.desk.DeskPreset
 import com.unrealvision.core.desk.DeskScreen
 import com.unrealvision.core.desk.DeskWindow
 import com.unrealvision.core.desk.Workspace
-import com.unrealvision.phone.SavedDesk
 
 /**
  * The screens of the desktop, wherever they are chosen: on the one that stands on the glasses now,
@@ -81,10 +79,6 @@ class ScreensChoice(context: Context) {
             windows = before.windows.mapIndexed { index, window -> changed.save(windows[index], window.app, window.title, window.task) },
         )
         kept = next
-        try {
-            if (next.isEmpty) SavedDesk.forget(app) else SavedDesk.file(app).write(next.format())
-        } catch (t: Exception) {
-            Log.w("UnrealVision", "the desktop to come was not written: $t")
-        }
+        if (next.isEmpty) SavedDesk.forget(app) else SavedDesk.keep(app, next)
     }
 }
