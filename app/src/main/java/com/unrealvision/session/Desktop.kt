@@ -379,6 +379,8 @@ class Desktop(
     private fun dockShouldHide(): Boolean = when {
         shell.home || shell.overview || shell.panel -> false
         windows.windows.all { it.minimized } -> false
+        // What is put down there is not taken out of the hand by the dock.
+        held != null -> desk.dockInTheWay
         pointer.key == Desk.DOCK || called && atLowerEdge -> false
         else -> desk.dockInTheWay && !desk.callsDock(pointer.plane, pointer.heading)
     }

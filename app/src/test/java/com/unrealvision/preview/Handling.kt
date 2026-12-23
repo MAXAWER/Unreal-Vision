@@ -129,6 +129,18 @@ class Handling : Stage() {
     }
 
     @Test
+    fun `a window put down where the dock is stays under the hand`() = desktop("low") {
+        take("youtube", 0.5f)
+        move(2, 0f, 60f)
+        idle(400)
+        engine.primaryUp()
+        idle(500)
+        assertTrue(desk.dockInTheWay && desk.shell.dockHidden)
+        assertEquals(keyOf("youtube"), pointer.key)
+        assertTrue("on the strip it is held by", pointer.y > desk.contentRect(window("youtube")).bottom)
+    }
+
+    @Test
     fun `what is carried does not leave the picture and takes the view along`() = desktop("carry") {
         take("youtube", 0.5f)
         move(20, 100f, 0f)
