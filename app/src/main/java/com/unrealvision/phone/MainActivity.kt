@@ -19,6 +19,7 @@ import com.unrealvision.CrashNote
 import com.unrealvision.R
 import com.unrealvision.a11y.VisionAccessibilityService
 import com.unrealvision.core.desk.Workspace
+import com.unrealvision.core.input.DeviceList
 import com.unrealvision.core.input.NodeKind
 import com.unrealvision.core.start.Access
 import com.unrealvision.core.start.AccessFacts
@@ -29,14 +30,14 @@ import com.unrealvision.core.start.StartMove
 import com.unrealvision.core.start.StartState
 import com.unrealvision.core.start.Words
 import com.unrealvision.privileged.PrivilegedClient
-import com.unrealvision.session.PcLink
 import com.unrealvision.session.VisionSession
-import com.unrealvision.ui.Design as D
 import com.unrealvision.ui.Palette
 import com.unrealvision.ui.PhonePage
 import com.unrealvision.ui.Ui
+import com.unrealvision.ui.settings.SettingsPage
 import com.unrealvision.ui.spread
 import com.unrealvision.vr.VrPlayback
+import com.unrealvision.ui.Design as D
 
 /**
  * The first page: one picture that says how things stand, with the one button that makes sense
@@ -61,7 +62,7 @@ class MainActivity : Activity() {
     private lateinit var faultSwap: Swap
     private lateinit var screens: Tile
     private lateinit var cinema: Tile
-    private lateinit var computer: Tile
+    private lateinit var control: Tile
     private lateinit var desk: DeskPicture
     private lateinit var wifi: WifiWatch
 
@@ -119,7 +120,6 @@ class MainActivity : Activity() {
         VisionSession.addListener(listener)
         PrivilegedClient.addListener(listener)
         VrPlayback.addListener(listener)
-        PcLink.addListener(listener)
     }
 
     override fun onResume() {
@@ -159,7 +159,6 @@ class MainActivity : Activity() {
         VisionSession.removeListener(listener)
         PrivilegedClient.removeListener(listener)
         VrPlayback.removeListener(listener)
-        PcLink.removeListener(listener)
         handler.removeCallbacksAndMessages(null)
         super.onStop()
     }
@@ -241,11 +240,11 @@ class MainActivity : Activity() {
         screens = Tile("Экраны", null) { open(ScreensActivity::class.java) }
         rest.addView(screens.wide(desk), ui.lp(Ui.MATCH, bottom = D.INSET))
         cinema = Tile("Кино и VR", R.drawable.uv_film) { open(VrPlayerActivity::class.java) }
-        computer = Tile("Компьютер", R.drawable.uv_computer) { open(PcActivity::class.java) }
+        control = Tile("Управление", R.drawable.uv_mouse) { SettingsActivity.open(this, SettingsPage.CONTROL) }
         val pair = ui.row(Gravity.TOP)
         pair.clipChildren = false
         pair.addView(cinema.upright(), ui.lp(0, Ui.MATCH, 1f, right = D.INSET))
-        pair.addView(computer.upright(), ui.lp(0, Ui.MATCH, 1f))
+        pair.addView(control.upright(), ui.lp(0, Ui.MATCH, 1f))
         rest.addView(pair, ui.lp(Ui.MATCH))
         return rest
     }
@@ -378,7 +377,8 @@ class MainActivity : Activity() {
         desk.screens = shown
         screens.say(if (shown.isEmpty()) "Окна стоят сами по себе" else Words.count(shown.size, "экран", "экрана", "экранов") + (if (shown.size == 1) " перед вами" else " вокруг вас"))
         cinema.say(if (VrPlayback.active) "Сейчас: ${VrPlayback.title.ifEmpty { "видео" }}" else "Фильмы в 3D и видео вокруг вас")
-        computer.say(if (PcLink.connected) "Подключён «${PcLink.host?.name.orEmpty()}»" else "Экран ПК в очках")
+        VisionSession.devices.look()
+        control.say(DeviceList.names(VisionSession.devices.devices).ifEmpty { "Мышь, клавиатура, голова или телефон" })
     }
 
     // ------------------------------------------------------------ what can be done

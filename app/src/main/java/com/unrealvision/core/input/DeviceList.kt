@@ -33,6 +33,14 @@ object DeviceList {
         return result.sortedWith(compareBy({ ORDER.indexOf(it.kind) }, { it.name }))
     }
 
+    /** The kinds that are there, each once, as a line: «Мышь и клавиатура». Empty when there are none. */
+    fun names(devices: List<ConnectedDevice>): String {
+        val names = ORDER.filter { kind -> devices.any { it.kind == kind } }.map { NAMES.getValue(it) }
+        if (names.isEmpty()) return ""
+        val line = if (names.size == 1) names[0] else names.dropLast(1).joinToString(", ") + " и " + names.last()
+        return line.replaceFirstChar { it.uppercase() }
+    }
+
     /** Android makes one device of a keyboard and the mouse that came with it. */
     private fun kinds(device: Listed): List<NodeKind> {
         fun has(source: Int) = device.sources and source == source
@@ -49,6 +57,9 @@ object DeviceList {
         name.removeSuffix(" Mouse").removeSuffix(" Keyboard").trim().ifEmpty { name.trim() }
 
     private val ORDER = listOf(NodeKind.MOUSE, NodeKind.TOUCHPAD, NodeKind.KEYBOARD, NodeKind.GAMEPAD)
+    private val NAMES = mapOf(
+        NodeKind.MOUSE to "мышь", NodeKind.TOUCHPAD to "тачпад", NodeKind.KEYBOARD to "клавиатура", NodeKind.GAMEPAD to "геймпад",
+    )
 
     // android.view.InputDevice.SOURCE_*
     private const val SOURCE_MOUSE = 0x2002

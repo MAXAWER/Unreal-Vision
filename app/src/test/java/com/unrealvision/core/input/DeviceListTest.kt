@@ -41,4 +41,13 @@ class DeviceListTest {
         val list = DeviceList.of(listOf(listed("Xbox", gamepad), listed("Headset", 0x101), listed("Remote", 0x401)), emptyList())
         assertEquals(listOf(ConnectedDevice(NodeKind.GAMEPAD, "Xbox", false)), list)
     }
+
+    @Test
+    fun `what is connected is told in one line`() {
+        fun one(kind: NodeKind) = ConnectedDevice(kind, "Logitech", taken = false)
+        assertEquals("", DeviceList.names(emptyList()))
+        assertEquals("Мышь", DeviceList.names(listOf(one(NodeKind.MOUSE), one(NodeKind.MOUSE))))
+        assertEquals("Мышь и клавиатура", DeviceList.names(listOf(one(NodeKind.KEYBOARD), one(NodeKind.MOUSE))))
+        assertEquals("Мышь, клавиатура и геймпад", DeviceList.names(listOf(one(NodeKind.GAMEPAD), one(NodeKind.KEYBOARD), one(NodeKind.MOUSE))))
+    }
 }
