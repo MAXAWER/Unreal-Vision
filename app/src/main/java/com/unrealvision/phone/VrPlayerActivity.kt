@@ -43,6 +43,7 @@ class VrPlayerActivity : Activity() {
     private lateinit var time: TextView
     private lateinit var transport: View
     private lateinit var options: View
+    private lateinit var formatRow: LinearLayout
     private lateinit var formatValue: TextView
     private lateinit var begin: LinearLayout
     private lateinit var pick: TextView
@@ -179,6 +180,7 @@ class VrPlayerActivity : Activity() {
             val row = ui.row()
             ui.pad(row, D.SPACE, D.TINY)
             row.addView(ui.label(name, D.LEAD, colour), ui.lp(0, Ui.WRAP, 1f, right = D.INSET))
+            row.contentDescription = name
             row.background = ui.pressable(0, ui.p.FILL, 0f)
             ui.action(row, run)
             row.minimumHeight = ui.dp(56)
@@ -187,9 +189,9 @@ class VrPlayerActivity : Activity() {
         }
         formatValue = ui.label("", D.SMALL, ui.p.TEXT_DIM)
         formatValue.gravity = Gravity.END
-        val format = row("Вид картинки") { chooseFormat() }
-        format.addView(formatValue, ui.lp(0, Ui.WRAP, 1.3f, right = D.GAP))
-        format.addView(ui.onward())
+        formatRow = row("Вид картинки") { chooseFormat() }
+        formatRow.addView(formatValue, ui.lp(0, Ui.WRAP, 1.3f, right = D.GAP))
+        formatRow.addView(ui.onward())
         row("Вперёд — туда, куда смотрю") { VisionSession.recenterView() }
         row("Закрыть видео", ui.p.DANGER) { VrPlayback.close() }
         return card
@@ -199,7 +201,7 @@ class VrPlayerActivity : Activity() {
         val sheet = Sheet(ui, page, "Вид картинки")
         val now = if (VrPlayback.autoFormat) null else VrPlayback.format
         for ((name, format) in listOf<Pair<String, VrFormat?>>("Определить самому" to null) + VrFormat.CHOICES) {
-            sheet.row(if (format == now) R.drawable.uv_check else 0, name) { VrPlayback.setFormat(format) }.isSelected = format == now
+            sheet.row(if (format == now) R.drawable.uv_check else 0, name, chosen = format == now) { VrPlayback.setFormat(format) }
         }
         sheet.end()
         sheet.show()
@@ -254,7 +256,11 @@ class VrPlayerActivity : Activity() {
     private fun refresh() {
         val active = VrPlayback.active
         val name = if (active) VrPlayback.title.ifEmpty { "Видео" } else "Кинозал на диване"
-        val line = VrPlayback.error ?: if (active) "" else "Фильмы, 3D и видео вокруг вас"
+        val line = VrPlayback.error ?: when {
+            !active -> "Фильмы, 3D и видео вокруг вас"
+            VisionSession.glassesDisplay == null -> "Подключите очки, и видео появится в них."
+            else -> ""
+        }
         naming.to(name to line) {
             title.text = name
             status.text = line
@@ -262,6 +268,7 @@ class VrPlayerActivity : Activity() {
         }
         val format = VrFormat.CHOICES.firstOrNull { it.second == VrPlayback.format }?.first.orEmpty()
         formatValue.text = if (VrPlayback.autoFormat) "Само: ${format.lowercase()}" else format
+        formatRow.contentDescription = "Вид картинки. ${formatValue.text}"
         transport.visibility = if (active) View.VISIBLE else View.GONE
         options.visibility = transport.visibility
         begin.visibility = if (active && !VisionSession.active && VisionSession.glassesDisplay != null) View.VISIBLE else View.GONE

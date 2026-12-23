@@ -44,7 +44,10 @@ class PcActivity : Activity() {
     private val found = LinkedHashMap<String, HostInfo>()
     private val typedAddresses = ArrayList<String>()
     private var codeSheet: Sheet? = null
-    private val listener: () -> Unit = { refresh() }
+    private val listener: () -> Unit = {
+        refresh()
+        askForCode()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +88,7 @@ class PcActivity : Activity() {
         PcLink.addListener(listener)
         rescan()
         refresh()
+        askForCode()
     }
 
     override fun onPause() {
@@ -133,7 +137,7 @@ class PcActivity : Activity() {
         if (trouble.text.toString() != problem) trouble.text = problem
         trouble.setTextColor(if (state == UvLinkClient.State.ERROR) ui.p.WARN else ui.p.TEXT_DIM)
         trouble.visibility = if (problem.isEmpty()) View.GONE else View.VISIBLE
-        if (state == UvLinkClient.State.PAIRING_WAIT_PIN) askCode(name) else codeSheet?.leave()
+        if (state != UvLinkClient.State.PAIRING_WAIT_PIN) codeSheet?.leave()
         showHosts()
     }
 
@@ -230,11 +234,18 @@ class PcActivity : Activity() {
         refresh()
     }
 
-    private fun askCode(name: String) {
-        if (codeSheet?.isUp == true) return
+    /**
+     * Asks when the computer does, not whenever the page is shown anew: between a code that was sent
+     * and the answer to it nothing is to be typed.
+     */
+    private fun askForCode() {
+        if (PcLink.state != UvLinkClient.State.PAIRING_WAIT_PIN || codeSheet?.isUp == true) return
+        // What was wrong with the code before, where there was one.
+        val trouble = PcLink.message?.let { "$it. " }.orEmpty()
+        val name = PcLink.host?.name ?: "Компьютер"
         var sent = false
         val sheet = Sheet.input(
-            ui, page, "Код с экрана компьютера", "«$name» показывает шесть цифр.", "Шесть цифр", InputType.TYPE_CLASS_NUMBER, "Подключить",
+            ui, page, "Код с экрана компьютера", "$trouble«$name» показывает шесть цифр.", "Шесть цифр", InputType.TYPE_CLASS_NUMBER, "Подключить",
         ) { code ->
             sent = code.length == CODE_LENGTH
             if (sent) PcLink.submitPin(code)
@@ -282,7 +293,7 @@ class PcActivity : Activity() {
         }
         form {
             choice(
-                "Чёткость", listOf("Обычная" to (1920 to 1080), "Высокая" to (2560 to 1440), "4K" to (3840 to 2160), "Книжная" to (1080 to 1920)),
+                "Экран", listOf("Обычный" to (1920 to 1080), "Чёткий" to (2560 to 1440), "4K" to (3840 to 2160), "Высокий" to (1080 to 1920)),
                 { prefs.pcWidth to prefs.pcHeight },
             ) {
                 prefs.batch {
